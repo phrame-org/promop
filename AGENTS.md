@@ -1621,6 +1621,12 @@ sentence on what the section's numbers show and two or three specific, doable re
   `GET /api/v1/patient-records/<id>/workouts/` (web session, as `wearable-summaries/`) and
   `GET /api/v1/sdk/users/<user_id>/workouts/` (phone token, as `wearable-summary/`). Only sessions synced after
   this shipped are listed; a past sync is read again to fill them in.
+  **One session is one entry** (`workouts.listing`; the stored rows stay one per device): a recording
+  at least half inside a longer one of another device joins it, several pieces from one device included,
+  overlapping recordings of one device stay apart, and so do Garmin's pieces of different activities.
+  Where Garmin's recordings add up to at least half the longest, their times, name and figures stand
+  (several pieces added up) and the others fill what Garmin lacks; a shorter piece never names the
+  session (#3416).
 - **Workout tips** (#3359, `omop_core/services/workout_insights.py`, `WorkoutInsights.tsx`): above the
   Workouts list, a panel written by Claude from the sessions themselves: the pattern of the last 30 days, the
   last three days (today and the two before), and up to four typed tips (`do_more`, `ease_off`, `keep_up`,
@@ -2513,8 +2519,8 @@ redirect that would add one.
   one, an Android phone's days are **counted and stored**, unresolved or
   provisional, and become accepted when the mapping is approved (#2835; see
   [Wearables — Readings Come In as Source Codes](#wearables--readings-come-in-as-source-codes)).
-  HRV (RMSSD) has no seeded Health Connect mapping: its first reading queues
-  `HeartRateVariabilityRmssdRecord` for a curator.
+  HRV (RMSSD) is seeded *proposed* as `HeartRateVariabilityRmssdRecord` at
+  `phrame-wear-hrv-rmssd` (#3319), like Garmin's, Oura's and Apple's.
 - **What is read.** From an iPhone, the HealthKit types of `_APPLE_TYPE_MAP`
   that the SDK sends; it does not send Apple Exercise Time or Walking Heart
   Rate Average, so active minutes and walking heart rate come only from an

@@ -170,6 +170,26 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
   const setupId = useId();
   // Changes when the record's readings do, so the charts drawn in place read again.
   const lastSync = formData?.wearable_last_sync_at as string | undefined;
+  // Readings changed here (a sync, an upload or a delete): the charts read their rows again at
+  // once (the record's last-sync day does not move for a second change of one day), and the
+  // record is read now and once more when its derivation, which runs behind the change on a
+  // worker, has had time to finish.
+  const [syncs, setSyncs] = useState(0);
+  const lateRefresh = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(lateRefresh.current), []);
+  const readingsChanged = useCallback(() => {
+    setSyncs((n) => n + 1);
+    onRefresh?.();
+    clearTimeout(lateRefresh.current);
+    lateRefresh.current = setTimeout(() => onRefresh?.(), DERIVATION_WAIT_MS);
+  }, [onRefresh]);
+  // The record's wearable values: a later read that brings different ones redraws the charts too.
+  const valuesKey = Object.keys(formData ?? {})
+    .filter((name) => name.startsWith('wearable_') || name.endsWith('_30d'))
+    .sort()
+    .map((name) => `${name}=${String((formData as Record<string, unknown>)[name])}`)
+    .join('|');
+  const chartKey = `${lastSync ?? ''}|${syncs}|${valuesKey}`;
   // The device setup panels (phone app, Garmin, Oura, WHOOP) stay out of sight
   // until the gear is pressed, so the page opens on the patient's data. They
   // open by themselves when the browser comes back from a Garmin, Oura or WHOOP
@@ -243,7 +263,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
       await clinicalClient().delete(clinicalUrl(`/v1/patient-records/wearable-uploads/${uploadId}/`));
       setUploads(prev => prev.filter(u => u.id !== uploadId));
       if (expandedUpload === uploadId) setExpandedUpload(null);
-      if (onRefresh) onRefresh();
+      readingsChanged();
     } catch {
       // A refusal is told in the section the upload is listed in.
       setMessageAt(uploads.find(u => u.id === uploadId)?.device_type === 'oura' ? 'oura' : 'top');
@@ -252,7 +272,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
     } finally {
       setDeletingId(null);
     }
-  }, [expandedUpload, onRefresh, uploads]);
+  }, [expandedUpload, readingsChanged, uploads]);
 
   /** Upload a list of files with a given device type. Shared by file-picker and drag-and-drop. */
   const uploadFiles = useCallback(async (files: File[], deviceType: string, at: 'top' | 'oura' = 'top') => {
@@ -302,9 +322,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
       // rows were stored, and also when the upload settled earlier readings
       // whose mapping has been approved or proposed since (#2835).
       fetchUploads();
-      if ((totalCreated > 0 || totalSettled > 0) && onRefresh) {
-        onRefresh();
-      }
+      if (totalCreated > 0 || totalSettled > 0) readingsChanged();
     } catch (err: unknown) {
       const msg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error
         || 'Upload failed. Please try again.';
@@ -312,12 +330,12 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
         ? `${msg} ${storedFiles} of ${files.length} files were stored before it failed.` : msg);
       if (storedFiles > 0) {
         fetchUploads();
-        if (onRefresh) onRefresh();
+        readingsChanged();
       }
     } finally {
       setUploading(false);
     }
-  }, [onRefresh, fetchUploads, personId]);
+  }, [readingsChanged, fetchUploads, personId]);
 
   // Each upload sits in the section of its device (#2861): Garmin's in the
   // Garmin section, Apple Health's and Android's in the phone-app section, and
@@ -388,20 +406,10 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
     formData?.walking_double_support_pct_avg_30d, formData?.walking_hr_avg_30d,
   ].some((value) => value != null && value !== '');
 
-  // A sync that stored something: the charts read their rows again at once (the
-  // record's last-sync day does not move for a second sync of one day), and the
-  // record is read now and once more when its derivation, which runs behind the
-  // sync on a worker, has had time to finish.
-  const [syncs, setSyncs] = useState(0);
-  const lateRefresh = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => clearTimeout(lateRefresh.current), []);
+  // A sync that stored something: the history is read again and the readings reread.
   const afterSync = (changed: boolean) => {
     fetchUploads();
-    if (!changed) return;
-    setSyncs((n) => n + 1);
-    onRefresh?.();
-    clearTimeout(lateRefresh.current);
-    lateRefresh.current = setTimeout(() => onRefresh?.(), DERIVATION_WAIT_MS);
+    if (changed) readingsChanged();
   };
 
   // One section at a time keeps the page short. The choice rides in the address
@@ -445,7 +453,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
   const shown: SubTabKey = tab === 'gait' && !hasGait ? 'activity' : tab;
 
   return (
-    <WearableMetricProvider value={{ personId, onOpenOmopRows, canOpenMappings, inlineCharts: true, refreshKey: `${lastSync ?? ''}|${syncs}` }}>
+    <WearableMetricProvider value={{ personId, onOpenOmopRows, canOpenMappings, inlineCharts: true, refreshKey: chartKey }}>
     <SectionSummaryProvider personId={personId} refreshKey={lastSync}>
     <KeyMetricsProvider>
     <div className="relative">
@@ -591,7 +599,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
       <WearableSubTabs tabs={subTabs} selected={shown} onSelect={selectTab} />
       <div role="tabpanel" id={subTabPanelId(shown)} aria-labelledby={subTabId(shown)} tabIndex={0}>
 
-      {shown === 'workouts' && <WearableWorkouts key={personId} personId={personId} refreshKey={`${lastSync ?? ''}|${syncs}`} />}
+      {shown === 'workouts' && <WearableWorkouts key={personId} personId={personId} refreshKey={chartKey} />}
 
       {shown === 'activity' && (
       <Section title="Activity & Energy (30-Day)" aside={<SectionSummary section="activity" />}>

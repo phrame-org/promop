@@ -885,6 +885,16 @@ that arrived later stands. That value is
 written through the wearable writer, so the row, its unit and its place in the
 upload history are those of the [row shape](#row-shape-written-today) below.
 
+Across devices, sleep and energy are read from one device a day, so that a
+night's stages, time awake and time in bed (and a day's active, basal and total
+energy) come from the same source: Oura first, then Apple Watch, WHOOP and
+Garmin, then the phone's health store, then rows no device holds. A device with
+the day's headline figure (time asleep; total energy, reported or active +
+basal) comes before one with only part of the group. Every other summed metric
+takes the device with the larger total. An Oura night with under three hours
+asleep is treated as missing: none of that day's Oura sleep figures count in the
+combined value (Oura's own chart line still shows them).
+
 The iPhone SDK does not send Apple Exercise Time or Walking Heart Rate
 Average, so active minutes and walking heart rate come only from an
 `export.zip`.

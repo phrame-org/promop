@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import re
 from datetime import datetime, timedelta, timezone as dt_timezone
+from types import SimpleNamespace
 from typing import NamedTuple
 
 from django.utils import timezone
@@ -242,22 +243,82 @@ def _same_workout(longest, row) -> bool:
     return covered > 0 and covered >= MERGE_OVERLAP * min(longest.duration_minutes, row.duration_minutes)
 
 
+def _overlaps(a, b) -> bool:
+    return min(a.end, b.end) > max(a.start, b.start)
+
+
+def _covered_minutes(longest, row) -> float:
+    return (min(longest.end, row.end) - max(longest.start, row.start)).total_seconds() / 60.0
+
+
+def _without_copies(rows) -> list:
+    """Rows with one source's copies of a recording counted once.
+
+    An app that saves a workout to a health store again gives it a new id, so
+    the same session arrives as a second row: same source, activity, start and
+    end. The copy with the most figures stands, the newest among equals.
+    """
+    kept = {}
+    for row in rows:
+        key = (row.source, row.activity_type, row.start, row.end)
+        held = kept.get(key)
+        if held is None or (_metric_count(row), row.pk or 0) > (_metric_count(held), held.pk or 0):
+            kept[key] = row
+    return list(kept.values())
+
+
 def _group(rows) -> list[list]:
     """Rows grouped so one session recorded by several devices is one group.
 
-    Two rows of the same source are never one workout (two runs back to
-    back); a row joins the first group whose longest member it overlaps.
+    The longest recordings are placed first, and each other one joins the
+    group whose longest member covers most of it. A device that recorded a
+    session in pieces has every piece in that group. Recordings of one device
+    that overlap each other are never one workout, nor is one of the same
+    device as the group's longest (two runs back to back). Garmin names each
+    activity deliberately, so its pieces join one group only when they are the
+    same activity: a run and a strength session stay two.
     """
     groups: list[list] = []
-    for row in sorted(rows, key=lambda w: (w.start, w.pk)):
-        for group in groups:
-            longest = max(group, key=lambda w: w.duration_minutes)
-            if all(m.source != row.source for m in group) and _same_workout(longest, row):
-                group.append(row)
-                break
+    for row in sorted(rows, key=lambda w: (-w.duration_minutes, w.source != GARMIN, w.start, w.pk)):
+        fits = [g for g in groups
+                if g[0].source != row.source and _same_workout(g[0], row)
+                and not any(m.source == row.source and (
+                    _overlaps(m, row) or (row.source == GARMIN and m.activity_type != row.activity_type))
+                    for m in g)]
+        if fits:
+            max(fits, key=lambda g: _covered_minutes(g[0], row)).append(row)
         else:
             groups.append([row])
     return groups
+
+
+#: How much of a group's longest recording another must be to speak for the session.
+SPEAKS_FOR_SESSION = 0.5
+
+
+def _joined(pieces):
+    """One recording from a device's pieces of a session: totals added, the rest as recorded."""
+    if len(pieces) == 1:
+        return pieces[0]
+    first_piece = min(pieces, key=lambda w: (w.start, w.pk or 0))
+
+    def total(name):
+        values = [getattr(w, name) for w in pieces if getattr(w, name) is not None]
+        return round(sum(values), 3) if values else None
+
+    rated = [w for w in pieces if w.avg_heart_rate is not None]
+    peaks = [w.max_heart_rate for w in pieces if w.max_heart_rate is not None]
+    return SimpleNamespace(
+        source=first_piece.source, external_id=first_piece.external_id, pk=first_piece.pk,
+        activity_type=first_piece.activity_type,
+        title=next((w.title for w in sorted(pieces, key=lambda w: w.start) if w.title), ''),
+        start=first_piece.start, end=max(w.end for w in pieces),
+        duration_minutes=total('duration_minutes'),
+        distance_km=total('distance_km'), active_energy_kcal=total('active_energy_kcal'),
+        avg_heart_rate=(round(sum(w.avg_heart_rate * w.duration_minutes for w in rated)
+                              / sum(w.duration_minutes for w in rated), 1) if rated else None),
+        max_heart_rate=max(peaks) if peaks else None,
+    )
 
 
 def _metric_count(w) -> int:
@@ -267,21 +328,33 @@ def _metric_count(w) -> int:
 
 
 def _merged(group) -> dict:
-    """One workout from a group: the longest member's times, every device, the superset of the figures.
+    """One workout from a group: every device, the superset of the figures.
 
-    The activity is named by the recording with the most figures (the longest on a tie).
+    Where Garmin recorded the session (not just a part of it, its pieces
+    counted together) its times, name and figures stand, and other devices fill only what it lacks. Otherwise the
+    longest recording gives the times, the highest figure wins, and the
+    activity is named by the recording with the most figures.
     """
     ordered = sorted(group, key=lambda w: (-w.duration_minutes, w.source, w.pk))
+    enough = SPEAKS_FOR_SESSION * ordered[0].duration_minutes
+    pieces = [w for w in ordered if w.source == GARMIN]
+    garmin = None
+    if pieces and sum(w.duration_minutes for w in pieces) >= enough:
+        garmin = _joined(pieces)
+        ordered = [garmin] + [w for w in ordered if w.source != GARMIN]
     lead = ordered[0]
 
     def first(name):
         return next((getattr(w, name) for w in ordered if getattr(w, name) not in (None, '')), None)
 
     def highest(name):
+        if garmin is not None and getattr(garmin, name) is not None:
+            return getattr(garmin, name)
         values = [getattr(w, name) for w in ordered if getattr(w, name) is not None]
         return max(values) if values else None
 
-    richest = sorted(ordered, key=lambda w: -_metric_count(w))     # stable: the longest first among equals
+    # A short piece never names the session. Stable: the longest first among equals.
+    richest = sorted(ordered, key=lambda w: (w is not garmin, w.duration_minutes < enough, -_metric_count(w)))
     kind = next((w.activity_type for w in richest if w.activity_type != 'other'), 'other')
     sources = []
     for w in ordered:
@@ -309,7 +382,8 @@ def listing(person, now=None) -> dict:
     """``{"workouts": [...]}``: the person's sessions of the last 90 days, newest first.
 
     A session more than one device recorded is one entry (``sources`` names
-    every device; ``source`` is the one with the longest recording). The
+    every device; ``source`` is Garmin where it recorded the session, else the
+    one with the longest recording). The
     stored rows stay one per device, so a sync read again changes nothing here.
     """
     from omop_core.models import WearableWorkout
@@ -317,6 +391,6 @@ def listing(person, now=None) -> dict:
     now = now or timezone.now()
     rows = list(WearableWorkout.objects.filter(person=person, start__gte=now - timedelta(days=WINDOW_DAYS))
                 .order_by('-start', '-pk')[:MAX_LISTED])
-    merged = [_merged(group) for group in _group(rows)]
+    merged = [_merged(group) for group in _group(_without_copies(rows))]
     merged.sort(key=lambda w: (w['start'], w['id']), reverse=True)
     return {'workouts': merged}

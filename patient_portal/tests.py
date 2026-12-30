@@ -37116,9 +37116,10 @@ class OpenWearablesEndpointTest(TestCase):
         self.assertEqual((one['source'], one['id'], one['duration_minutes']), ('Garmin', 'Garmin:g1', 45.0))
         self.assertEqual([s['source'] for s in one['sources']], ['Garmin', 'Apple', 'Oura'])
         self.assertEqual([s['source_label'] for s in one['sources']], ['Garmin', 'Apple Health', 'Oura Ring'])
-        # The superset: the highest distance, energy and max heart rate, the longest's average, any title.
+        # Garmin recorded the session, so its figures stand over Oura's higher max (#3416);
+        # the title it lacks comes from another device.
         self.assertEqual((one['distance_km'], one['active_energy_kcal'], one['avg_heart_rate'],
-                          one['max_heart_rate'], one['title']), (7.1, 480.0, 151.0, 181.0, 'Morning run'))
+                          one['max_heart_rate'], one['title']), (7.1, 480.0, 151.0, 178.0, 'Morning run'))
 
     def test_a_figure_only_the_shorter_recording_has_is_kept(self):
         [one] = self._workout_rows(
@@ -37693,7 +37694,7 @@ class OpenWearablesEndpointTest(TestCase):
         self.assertEqual(self._values('steps'), [4000.0])
         self.assertEqual(self._as(self.identity).get(self.STATUS).data['providers'], ['samsung'])
 
-    def test_the_seeded_health_connect_mappings_cover_all_but_hrv_once_approved(self):
+    def test_the_seeded_health_connect_mappings_cover_every_metric_once_approved(self):
         """Which Android metrics a curator can switch on by approving the seed."""
         from django.core.management import call_command
         from omop_core.models import SourceCodeConceptMapping
@@ -37710,9 +37711,8 @@ class OpenWearablesEndpointTest(TestCase):
                 row.save(update_fields=['target_concept', 'status'])
         resolved = set(resolve_wearable_mappings('android'))
         read = set(open_wearables._ANDROID_TYPE_MAP.values()) | {'sleep_duration'}
-        # No Health Connect code is seeded for HRV RMSSD: a curator adds one,
-        # with metric key hrv_rmssd, to have it stored.
-        self.assertEqual(read - resolved, {'hrv_rmssd'})
+        # HRV RMSSD is seeded too (#3319), so approving the seed covers every metric read.
+        self.assertEqual(read - resolved, set())
 
     def test_two_approved_rows_for_a_metric_resolve_to_the_later_one(self):
         from omop_core.services.mappings import resolve_wearable_mappings
