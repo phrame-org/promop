@@ -85,7 +85,6 @@ from omop_core.services.chemistry_units import (
     canonical_in_range as chemistry_canonical_in_range,
     normalize_unit as normalize_chemistry_unit,
 )
-from omop_core.services import clearance_units
 from omop_core.services.canonical_units import value_in_source_unit
 from omop_core.services.clinical_units import blood_count_to_canonical, count_unit, wbc_to_canonical
 from omop_core.services.creatinine_units import (
@@ -95,15 +94,15 @@ from omop_core.services.creatinine_units import (
     normalize_unit as normalize_creatinine_unit,
 )
 from omop_core.services.hemoglobin_units import (
-    DEFAULT_UNIT as HEMOGLOBIN_DEFAULT_UNIT,
     canonical_from_pair as hemoglobin_canonical_from_pair,
     canonical_in_range as hemoglobin_canonical_in_range,
     imported_pair as hemoglobin_imported_pair,
-    normalize_import_unit as normalize_hemoglobin_import_unit,
 )
 from omop_core.services.patient_record_service import (
     STAGE_BOOLEAN_ANSWERS,
     _LOINC_CODE_RE,
+    _clearance_canonical,
+    _resolve_hemoglobin_unit,
     _resolve_reported_unit,
     resolve_lab_code_fields,
 )
@@ -378,8 +377,8 @@ def _latest_measurement_pair_subquery(concept_codes):
     source value. Matching either column, as this query did before #2475, read a
     row through a source value that names a different analyte. The payload keeps
     both identifiers: a molar code in either one has no default unit (#3423).
-    A unitless molar row still wins its day here, where the derivation prefers a
-    readable result of the same day.
+    A row that states no number still wins its day here, where the derivation
+    prefers a usable result of the same day.
 
     The number builders use the same effective code. The text fields follow
     their own extractors instead: stage reads concept or source value, the
@@ -427,7 +426,7 @@ def _reading(payload):
     )
 
 
-def _canonical_pair(payload, normalize, default_unit, from_pair, in_range):
+def _canonical_pair(payload, resolve_unit, from_pair, in_range):
     """A measurement payload in its canonical unit, or None (no evidence).
 
     Read exactly as the derivation does: first put the number back in
@@ -443,13 +442,19 @@ def _canonical_pair(payload, normalize, default_unit, from_pair, in_range):
     sent = value_in_source_unit(reading)
     if sent is None:
         return None
-    _reported, code = _resolve_reported_unit(reading, normalize, default_unit)
+    _reported, code = resolve_unit(reading)
     if code is None:
         return None
     recognised, canonical = from_pair(sent, code)
     if not recognised or not in_range(canonical):
         return None
     return canonical
+
+
+def _chemistry_unit_resolver(field):
+    return lambda reading: _resolve_reported_unit(
+        reading, lambda unit: normalize_chemistry_unit(field, unit),
+        CHEMISTRY_PAIRS[field]['canonical_unit'])
 
 
 def _canonical_blood_count(payload):
@@ -672,8 +677,7 @@ def _fetch_omop_trial_row(person_id, code_fields=None):
         'ecog_performance_status': row['ecog_performance_status'],
         'karnofsky_performance_score': row['karnofsky_performance_score'],
         'hemoglobin_g_dl': _canonical_pair(
-            row['hemoglobin_g_dl'], normalize_hemoglobin_import_unit,
-            HEMOGLOBIN_DEFAULT_UNIT,
+            row['hemoglobin_g_dl'], _resolve_hemoglobin_unit,
             lambda value, unit: hemoglobin_canonical_from_pair(
                 *hemoglobin_imported_pair(value, unit)),
             hemoglobin_canonical_in_range),
@@ -683,24 +687,23 @@ def _fetch_omop_trial_row(person_id, code_fields=None):
         # cell count with no readable unit is not a value in 10^3/uL.
         'wbc_count_thousand_per_ul': _canonical_wbc(row['wbc_count_thousand_per_ul']),
         'serum_creatinine_mg_dl': _canonical_pair(
-            row['serum_creatinine_mg_dl'], normalize_creatinine_unit,
-            CREATININE_DEFAULT_UNIT, creatinine_canonical_from_pair,
+            row['serum_creatinine_mg_dl'],
+            lambda reading: _resolve_reported_unit(
+                reading, normalize_creatinine_unit, CREATININE_DEFAULT_UNIT),
+            creatinine_canonical_from_pair,
             creatinine_canonical_in_range),
-        'creatinine_clearance_ml_min': _canonical_pair(
-            row['creatinine_clearance_ml_min'], clearance_units.normalize_unit,
-            clearance_units.DEFAULT_UNIT, clearance_units.canonical_from_source,
-            lambda value: True),
+        'creatinine_clearance_ml_min': (
+            _clearance_canonical(_reading(row['creatinine_clearance_ml_min']))
+            if row['creatinine_clearance_ml_min'] else None),
         'serum_calcium_mg_dl': _canonical_pair(
             row['serum_calcium_mg_dl'],
-            lambda unit: normalize_chemistry_unit('serum_calcium_mg_dl', unit),
-            CHEMISTRY_PAIRS['serum_calcium_mg_dl']['canonical_unit'],
+            _chemistry_unit_resolver('serum_calcium_mg_dl'),
             lambda value, unit: chemistry_canonical_from_pair(
                 'serum_calcium_mg_dl', value, unit),
             lambda value: chemistry_canonical_in_range('serum_calcium_mg_dl', value)),
         'bilirubin_total_mg_dl': _canonical_pair(
             row['bilirubin_total_mg_dl'],
-            lambda unit: normalize_chemistry_unit('bilirubin_total_mg_dl', unit),
-            CHEMISTRY_PAIRS['bilirubin_total_mg_dl']['canonical_unit'],
+            _chemistry_unit_resolver('bilirubin_total_mg_dl'),
             lambda value, unit: chemistry_canonical_from_pair(
                 'bilirubin_total_mg_dl', value, unit),
             lambda value: chemistry_canonical_in_range('bilirubin_total_mg_dl', value)),
@@ -708,8 +711,7 @@ def _fetch_omop_trial_row(person_id, code_fields=None):
         'alt_u_l': row['alt_u_l'],
         'albumin_g_dl': _canonical_pair(
             row['albumin_g_dl'],
-            lambda unit: normalize_chemistry_unit('albumin_g_dl', unit),
-            CHEMISTRY_PAIRS['albumin_g_dl']['canonical_unit'],
+            _chemistry_unit_resolver('albumin_g_dl'),
             lambda value, unit: chemistry_canonical_from_pair(
                 'albumin_g_dl', value, unit),
             lambda value: chemistry_canonical_in_range('albumin_g_dl', value)),

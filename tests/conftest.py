@@ -41,6 +41,9 @@ def lab_field_mappings(db):
             vocabulary=vocabulary, concept_name=f"LOINC {row['concept_code']}",
             **kwargs,
         )
+        for extra in row.get('additional_concepts', ()):
+            ConceptFactory(concept_code=extra['concept_code'], vocabulary=vocabulary,
+                           concept_name=f"LOINC {extra['concept_code']}")
     apply_payload({'mappings': rows}, tables=('mappings',))
     run_data_migration('0285_approve_lab_extractor_aliases', 'approve_aliases')
     # 0285 also approved an alias for 32730-5, a code no LOINC release has;
@@ -51,7 +54,6 @@ def lab_field_mappings(db):
     retire = import_module('omop_core.migrations.0385_retire_invented_generator_codes')
     retire._delete_retired_source_mappings(global_apps, connection.alias)
     run_data_migration('0423_approve_calcium_aliases', 'approve_calcium_aliases')
-    run_data_migration('0432_approve_molar_crab_lab_aliases', 'approve_molar_aliases')
     return resolve_lab_code_fields()
 
 

@@ -41,9 +41,12 @@ _MAPPING_COLUMNS = (
     'source_value', 'value_kind', 'type_concept_id', 'value_vocabulary',
     'multiple', 'status', 'reviewed_at', 'notes',
 )
-# Fixture keys 0240 resolves or derives rather than copying verbatim.
+# Fixture keys 0240 resolves or derives rather than copying verbatim, and the
+# one it leaves to ``resolve_field_concept_mappings``: an additional concept
+# needs its Concept row, which loads after the migrations (#3423).
 _RESOLVED_FIXTURE_KEYS = {
     'concept_id', 'concept_vocabulary_id', 'concept_code_resolved',
+    'additional_concepts',
 }
 
 # cb-v2's 0240 seeds per table; the custom-field seeder is the branch under test.

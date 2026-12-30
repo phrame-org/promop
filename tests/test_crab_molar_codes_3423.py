@@ -32,10 +32,10 @@ NORMAL = {
 }
 
 
-@pytest.fixture(params=['checked-in table', 'curated aliases'])
+@pytest.fixture(params=['checked-in table', 'curated mappings'])
 def routing(request):
     """Both sources of the lab routing answer the same way."""
-    if request.param == 'curated aliases':
+    if request.param == 'curated mappings':
         request.getfixturevalue('lab_field_mappings')
 
 
@@ -143,8 +143,8 @@ def test_a_unitless_molar_row_does_not_hide_a_readable_one_of_its_day(
 ])
 def test_a_resolved_alias_keeps_its_molar_code_unit_rule(
         routing, mass_code, molar_code, value, field):
-    """An import that resolves the approved alias stores the mass concept and
-    the lab's code as the source value: 80 with no unit is still not mg/dL."""
+    """Where a curator aliases the code, a row carries the mass concept and the
+    lab's code as its source value: 80 with no unit is still not mg/dL."""
     from omop_core.models import Concept
 
     person = PersonFactory()
@@ -210,11 +210,11 @@ def test_a_display_name_clearance_is_converted_too():
 @pytest.mark.parametrize('unit, expected', [
     (None, 'mL/min'), ('', 'mL/min'), ('mL/min', 'mL/min'), ('ML / MIN', 'mL/min'),
     ('mL/minute', 'mL/min'), ('ml/sec', 'mL/s'), ('mL/s', 'mL/s'),
-    ('mL/min/1.73m2', None), ('L/h', None),
+    ('mL/min/1.73m2', None), ('mL/min/{1.73_m2}', None), ('L/h', None),
 ])
 def test_clearance_units(unit, expected):
     recognised, canonical = clearance_units.canonical_from_source(2, unit)
-    factor = {'mL/min': 1, 'mL/s': 60}.get(expected)
+    factor = clearance_units.UNIT_FACTORS.get(expected)
     assert recognised is (expected is not None)
     assert canonical == (None if factor is None else Decimal(2 * factor))
 
@@ -222,6 +222,154 @@ def test_clearance_units(unit, expected):
 def test_a_clearance_the_column_cannot_hold_is_not_a_number():
     assert clearance_units.canonical_from_source(99999.9, 'mL/min') == (True, Decimal('99999.9'))
     assert clearance_units.canonical_from_source(99999.9, 'mL/s') == (False, None)
+
+
+@pytest.mark.parametrize('old, new, expected', [
+    (('2164-2', 90, 'mL/min/1.73m2'), ('Creatinine Clearance', 25, 'mL/min'), 25),
+    (('Creatinine Clearance', 25, 'mL/min'), ('2164-2', 90, 'mL/min/1.73m2'), None),
+    (('2164-2', 25, 'mL/min'), ('Creatinine Clearance', 90, 'units-unknown'), None),
+])
+def test_the_newest_clearance_decides_whatever_names_it(old, new, expected):
+    person = PersonFactory()
+    _measure(person, *old, day=OLD)
+    newest = _measure(person, *new, day=NEW)
+    value = _refresh(person).creatinine_clearance_ml_min
+    assert value == (None if expected is None else Decimal(expected))
+    field = 'creatinine_clearance_ml_min'
+    assert selected_lab_measurements(person, [field])[field] == newest
+
+
+@pytest.mark.parametrize('second', [
+    (30, 'mL/min/1.73m2', None), (40, 'mL/min', '<')])
+def test_a_clearance_without_a_number_does_not_hide_one_of_its_day(second):
+    person = PersonFactory()
+    kept = _measure(person, '2164-2', 25, 'mL/min')
+    value, unit, operator = second
+    _measure(person, '2164-2', value, unit, operator_concept=(
+        ConceptFactory(concept_code=operator) if operator else None))
+    field = 'creatinine_clearance_ml_min'
+    assert getattr(_refresh(person), field) == Decimal('25.0')
+    assert selected_lab_measurements(person, [field])[field] == kept
+
+
+@pytest.mark.parametrize('stored, text, concept, sent, expected', [
+    (30, 'mL/s', 'mL/min', '0.5', 30),     # converted on load, text kept
+    (0.5, 'mL/s', 'mL/min', '0.5', 30),    # not converted
+    (30, 'mL/s', 'mL/min', '', None),      # neither can be shown
+    (30, 'mL/s', 'mL/min', '7', None),
+    (30, 'mL/min/1.73m2', 'mL/min', '30', None),  # the text says indexed
+    (30, 'mL/minute', 'mL/min', '', 30),   # one unit spelled two ways
+])
+def test_a_clearance_with_two_units_needs_the_number_as_sent(
+        stored, text, concept, sent, expected):
+    person = PersonFactory()
+    _measure(person, '2164-2', stored, text, unit_concept=_ucum(concept),
+             value_source_value=sent)
+    value = _refresh(person).creatinine_clearance_ml_min
+    assert value == (None if expected is None else Decimal(expected))
+
+
+@pytest.mark.parametrize('stored, sent, expected', [
+    (8.1, '5.0', None), (8.1, '', None), (8.1, '8.1', Decimal('13.1'))])
+def test_a_molar_text_beside_a_mass_unit_concept_needs_the_number_as_sent(
+        stored, sent, expected):
+    """A load that converted 5.0 mmol/L to 8.1 g/dL and kept the text must not
+    be converted again into a normal 13.1."""
+    person = PersonFactory()
+    _measure(person, '718-7', stored, 'mmol/L', unit_concept=_ucum('g/dL'),
+             value_source_value=sent)
+    assert _refresh(person).hemoglobin_g_dl == expected
+
+
+MOLAR_LABS = [
+    ('14682-9', 'Creatinine [Moles/volume] in Serum or Plasma', 80, 'serum_creatinine_mg_dl'),
+    ('2000-8', 'Calcium [Moles/volume] in Serum or Plasma', 2.3, 'serum_calcium_mg_dl'),
+    ('59260-0', 'Hemoglobin [Moles/volume] in Blood', 8.5, 'hemoglobin_g_dl'),
+]
+
+
+def _observation(code, display, quantity):
+    return {
+        'resourceType': 'Observation', 'status': 'final',
+        'effectiveDateTime': '2026-10-01',
+        'code': {'coding': [{'system': 'http://loinc.org', 'code': code,
+                             'display': display}]},
+        'valueQuantity': quantity,
+    }
+
+
+@pytest.mark.parametrize('code, display, value, field', MOLAR_LABS)
+def test_a_fhir_sync_without_a_unit_is_no_evidence(
+        lab_field_mappings, code, display, value, field):
+    """The sync stores the display text, not the code, as the source value, so
+    the row's own concept is all that says the result is molar."""
+    from omop_core.models import Measurement
+    from patient_portal.api.fhir.sync import FhirSyncView
+
+    person = PersonFactory()
+    observations = [_observation(code, display, {'value': value})]
+    view = FhirSyncView()
+    for _ in range(2):  # a repeated sync adds nothing
+        cache = view._preload_concepts(observations)
+        view._ingest_observations(
+            person, observations, ConceptFactory(), cache, 'tester', None, {})
+
+    row = Measurement.objects.get(person=person)
+    assert row.measurement_concept.concept_code == code
+    assert row.measurement_source_value == display
+    record = _refresh(person)
+    assert getattr(record, field) is None
+    assert record.meets_crab is None
+
+
+def _bulk_import(tmp_path, monkeypatch, *observations):
+    import json
+    from io import StringIO
+
+    from django.core.management import call_command
+    from django.db import connection
+
+    from omop_core.models import Measurement
+    from patient_portal.models import Identity
+
+    # The command reconnects between batches, which would end the transaction.
+    monkeypatch.setattr(connection, 'close', lambda: None)
+    Identity.objects.create_user(email='importer@example.test', is_staff=True)
+    path = tmp_path / 'bundle.json'
+    path.write_text(json.dumps({'resourceType': 'Bundle', 'entry': [
+        {'fullUrl': 'urn:uuid:p1', 'resource': {
+            'resourceType': 'Patient', 'id': 'p1', 'gender': 'female',
+            'birthDate': '1960-01-01',
+            'name': [{'family': 'Molar', 'given': ['Lab']}]}},
+        *({'resource': {**observation, 'subject': {'reference': 'Patient/p1'}}}
+          for observation in observations),
+    ]}))
+    call_command('bulk_import_fhir_bundle', file=str(path), org_slug='molar-labs',
+                 skip_refresh=True, stdout=StringIO(), stderr=StringIO())
+    return Measurement.objects.get()
+
+
+def test_the_bulk_importer_reads_a_coded_unit(tmp_path, monkeypatch):
+    """FHIR's display unit is optional; without the coded one the result would
+    be unitless and no evidence."""
+    row = _bulk_import(tmp_path, monkeypatch, _observation(
+        '59260-0', 'Hemoglobin', {'value': 5.0, 'code': 'mmol/L',
+                                  'system': 'http://unitsofmeasure.org'}))
+    assert row.unit_source_value == 'mmol/L'
+    assert _refresh(row.person).meets_crab is True
+
+
+@pytest.mark.parametrize('operator_loaded', [True, False])
+def test_the_bulk_importer_keeps_a_comparator(tmp_path, monkeypatch, operator_loaded):
+    """`>5 mmol/L` is a bound: read as 5 it would be anemia."""
+    if operator_loaded:
+        ConceptFactory(concept_id=4172704, concept_code='>')
+    row = _bulk_import(tmp_path, monkeypatch, _observation(
+        '59260-0', 'Hemoglobin', {'value': 5, 'comparator': '>', 'unit': 'mmol/L'}))
+    assert row.value_as_string == '>5'
+    assert (row.value_as_number, row.operator_concept_id) == (
+        (Decimal('5'), 4172704) if operator_loaded else (None, None))
+    assert _refresh(row.person).meets_crab is None
 
 
 def test_an_edit_still_cannot_state_mmol_per_litre():

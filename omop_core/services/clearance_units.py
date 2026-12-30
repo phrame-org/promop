@@ -6,8 +6,9 @@ whatever its unit, so a normal 1.5 mL/s (90 mL/min) read as renal failure.
 
 A clearance indexed to 1.73 m2 of body surface is **not** the stored scale: it
 differs from the absolute clearance by the patient's own body surface, which
-the row does not state. An unlisted unit leaves the field unknown rather than
-guessing, as ``egfr_units`` does the other way round.
+the row does not state. It is still a unit the reader knows, so that its text is
+not overruled by a plain mL/min unit concept beside it. Any other unit leaves
+the field unknown rather than guessing.
 """
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
@@ -22,6 +23,9 @@ UNIT_FACTORS = {'mL/min': Decimal('1'), 'mL/s': Decimal('60')}
 CANONICAL_QUANTUM = Decimal('0.1')
 CANONICAL_LIMIT = Decimal('99999.9')
 
+#: A clearance per body surface: recognised, with no factor into mL/min.
+INDEXED = 'indexed'
+
 _SPELLINGS = {
     'ml/min': 'mL/min', 'ml/minute': 'mL/min', 'cc/min': 'mL/min',
     'ml/s': 'mL/s', 'ml/sec': 'mL/s', 'ml/second': 'mL/s',
@@ -29,8 +33,10 @@ _SPELLINGS = {
 
 
 def normalize_unit(value):
-    """The stored code for a unit code or label, or None if unknown."""
+    """The code for a unit or label, ``INDEXED`` per 1.73 m2, None if unknown."""
     text = ''.join(str(value or '').split()).casefold()
+    if '1.73' in text:
+        return INDEXED
     return _SPELLINGS.get(text)
 
 

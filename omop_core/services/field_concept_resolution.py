@@ -38,11 +38,17 @@ the genomics seeds park a field on, already points at a Concept and is not
 a candidate either, so "0 still unresolved" after a load means every
 candidate's code was found, not that every field has a real concept.
 
-Only ``FieldConceptMapping`` needs this. The other curation tables either
-keep their concept FKs unconstrained (``SourceCodeConceptMapping``,
-``SourceCodeAxisVariant``: ``db_constraint=False``, so the seed can store the
-id before the Concept exists), carry text only (``FieldChoiceCode``), or are
-keyed on the Concept itself (``ConceptMappingPriority``).
+The same pass attaches the additional concepts the fixture gives a mapping
+(#3008; the molar lab codes of #3423): their row needs a loaded Concept too, so
+no migration can create it on a fresh instance. A concept already attached is
+left alone whatever its status, so a curator turns one off by rejecting it; a
+deleted one comes back with the next load.
+
+The other curation tables need neither. They keep their concept FKs
+unconstrained (``SourceCodeConceptMapping``, ``SourceCodeAxisVariant``:
+``db_constraint=False``, so the seed can store the id before the Concept
+exists), carry text only (``FieldChoiceCode``), or are keyed on the Concept
+itself (``ConceptMappingPriority``).
 """
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -53,7 +59,7 @@ from pathlib import Path
 from django.db import transaction
 from django.db.models import QuerySet
 
-from omop_core.models import Concept, FieldConceptMapping
+from omop_core.models import Concept, FieldConceptMapping, FieldConceptMappingConcept
 
 logger = logging.getLogger(__name__)
 
@@ -85,6 +91,8 @@ class ResolutionResult:
 
     resolved: int = 0
     unresolved: int = 0
+    # Additional concepts attached to a mapping (#3008).
+    attached: int = 0
     # A dry run reports what a pass would do; the summary then says "would".
     dry_run: bool = False
     # (field_name, vocabulary_id, concept_code) of every row left unresolved,
@@ -101,12 +109,12 @@ class ResolutionResult:
 
     def rollout_note(self) -> str:
         """What an operator must do after rows came into force, or '' if none did."""
-        if self.dry_run or not self.resolved:
+        if self.dry_run or not (self.resolved or self.attached):
             return ''
         return ROLLOUT_NOTE
 
     def summary(self) -> str:
-        if not self.total:
+        if not self.total and not self.attached:
             return 'field mappings: every row with a concept code already names its Concept.'
         verb = 'would point' if self.dry_run else 'now point'
         text = (f'field mappings: {self.resolved} row(s) {verb} at their Concept, '
@@ -117,6 +125,9 @@ class ResolutionResult:
             more = len(self.unresolved_refs) - _LOGGED_REFS
             text += f': {shown}' + (f', and {more} more' if more > 0 else '')
         text += '.'
+        if self.attached:
+            verb = 'would be' if self.dry_run else 'were'
+            text += f' {self.attached} additional concept(s) {verb} attached.'
         if self.retired_refs:
             shown = ', '.join(f'{name} ({vocab}:{code})'
                               for name, vocab, code in self.retired_refs[:_LOGGED_REFS])
@@ -147,6 +158,48 @@ def fixture_concept_refs() -> dict[str, tuple[str, str]]:
         if all(pair) and pair != _NO_CONCEPT:
             refs[row['field_name']] = pair
     return refs
+
+
+@lru_cache(maxsize=1)
+def fixture_additional_concepts() -> dict[str, list[dict]]:
+    """field_name → the additional concepts the fixture gives its mapping."""
+    if not FIXTURE_PATH.exists():
+        return {}
+    data = json.loads(FIXTURE_PATH.read_text(encoding='utf-8'))
+    return {row['field_name']: row['additional_concepts']
+            for row in data.get('mappings', []) if row.get('additional_concepts')}
+
+
+def _attach_additional_concepts(*, dry_run: bool) -> int:
+    """Attach the fixture's approved additional concepts that are missing.
+
+    Only to an approved mapping that still names the fixture's own concept: a
+    curator who re-pointed the field decided what feeds it.
+    """
+    wanted = fixture_additional_concepts()
+    refs = fixture_concept_refs()
+    attached = 0
+    for mapping in FieldConceptMapping.objects.filter(
+        field_name__in=wanted, status='approved', concept__isnull=False,
+    ).select_related('concept'):
+        pair = (mapping.concept.vocabulary_id, mapping.concept.concept_code)
+        if pair != refs.get(mapping.field_name):
+            continue
+        for item in wanted[mapping.field_name]:
+            concept = Concept.objects.filter(
+                vocabulary_id=item['vocabulary_id'],
+                concept_code=item['concept_code']).first()
+            if item['status'] != 'approved' or concept is None:
+                continue
+            key = {'mapping': mapping, 'concept': concept,
+                   'source_value': item['source_value']}
+            if dry_run:
+                attached += not FieldConceptMappingConcept.objects.filter(**key).exists()
+                continue
+            _, created = FieldConceptMappingConcept.objects.get_or_create(
+                **key, defaults={'status': 'approved'})
+            attached += created
+    return attached
 
 
 def unresolved_mappings() -> QuerySet:
@@ -246,4 +299,5 @@ def resolve_field_concept_mappings(
                 mapping.concept_id = concept_by_pk[pk]
                 mapping.save(update_fields=['concept'])
                 result.resolved += 1
+    result.attached = _attach_additional_concepts(dry_run=dry_run)
     return result

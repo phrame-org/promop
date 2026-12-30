@@ -70,8 +70,10 @@ from omop_core.services.hemoglobin_units import (
     converted_from_pair as hemoglobin_converted_from_pair,
     canonical_in_range as hemoglobin_canonical_in_range,
     bound_from_pair as hemoglobin_bound_from_pair,
+    IMPORT_MOLAR_UNIT as HEMOGLOBIN_MOLAR_UNIT,
     imported_pair as hemoglobin_imported_pair,
     normalize_import_unit as normalize_hemoglobin_import_unit,
+    normalize_unit as normalize_hemoglobin_unit,
     stored_pair_value as hemoglobin_stored_pair_value,
     same_number,
 )
@@ -225,8 +227,9 @@ def _concept_unit_code(measurement):
 def _names_unit_required_code(measurement) -> bool:
     """Whether the row was reported under a molar code with no default unit.
 
-    Either identifier counts: an import that resolves the approved alias stores
-    the canonical mass concept and keeps the lab's own code as the source value.
+    Either identifier counts: where a curator aliases the code to the mass
+    concept, the row carries that concept and only its source value still names
+    the lab's own code.
     """
     if measurement.measurement_source_value in _UNIT_REQUIRED_LOINC_CODES:
         return True
@@ -242,19 +245,35 @@ def _is_unitless_molar_row(measurement) -> bool:
             and _concept_unit_code(measurement) is None)
 
 
-def _unitless_molar_last_in_day(measurements):
-    """Newest-first rows, with each day's unitless molar rows after its others.
+def _filtration_field(measurement, code_fields):
+    """The filtration column a row answers, by its routed code or its name."""
+    for field in (code_fields.get(_measurement_code(measurement), (None,))[0],
+                  _SOURCE_VALUE_LAB_FIELDS.get(measurement.measurement_source_value)):
+        if field in _FILTRATION_READERS:
+            return field
+    return None
 
-    Such a row says nothing a reader can use, so it must not hide a result of
-    the same day that does (#2482). It keeps its place between days: a newer
-    unreadable result still blocks the older ones, which are no longer current.
+
+def _uninformative_last_in_day(measurements, code_fields):
+    """Newest-first rows, with each day's rows that state no number put last.
+
+    A unitless molar result (#2482) or a filtration rate in no unit its column
+    is read in must not hide a usable result of the same day: a lab may report
+    an absolute and an indexed clearance together. Between days it keeps its
+    place: a newer unreadable result still blocks the older ones, which are no
+    longer current.
     """
-    rows = list(measurements)
-    if not any(map(_is_unitless_molar_row, rows)):
-        return rows
+    def uninformative(row):
+        if row.value_as_number is None:
+            return False
+        if _is_unitless_molar_row(row):
+            return True
+        field = _filtration_field(row, code_fields)
+        return field is not None and _FILTRATION_READERS[field](row) is None
+
     ordered = []
-    for _day, group in groupby(rows, key=lambda row: row.measurement_date):
-        ordered.extend(sorted(group, key=_is_unitless_molar_row))
+    for _day, group in groupby(measurements, key=lambda row: row.measurement_date):
+        ordered.extend(sorted(group, key=uninformative))
     return ordered
 
 
@@ -303,16 +322,49 @@ def _clearance_canonical(measurement):
     `CrCl < 40` says CRAB's renal criterion may be met; read as 40 it would
     answer the arm negative (#3101 review). A unit that is not a clearance's
     leaves the field unknown rather than copying the raw number (#3423).
+
+    When the text and the unit concept name different clearance units, the row
+    may have been converted on load with its text kept. ``canonical_units`` does
+    not relate flow rates, so the number as sent decides here, by its own rule
+    (#2249): without it, neither unit is proven.
     """
     if _operator_is_bounded(measurement):
         return None
     _reported, unit_code = _resolve_reported_unit(
         measurement, clearance_units.normalize_unit, clearance_units.DEFAULT_UNIT)
-    recognised, canonical = clearance_units.canonical_from_source(
-        measurement.value_as_number, unit_code)
+    value = measurement.value_as_number
+    recognised, canonical = clearance_units.canonical_from_source(value, unit_code)
     if unit_code is None or not recognised:
         return None
+    concept_unit = clearance_units.normalize_unit(_concept_unit_code(measurement))
+    if concept_unit in clearance_units.UNIT_FACTORS and concept_unit != unit_code:
+        sent = _decimal_or_none(measurement.value_source_value)
+        if sent is None:
+            return None
+        if sent != _decimal_or_none(value):
+            _, converted = clearance_units.canonical_from_source(value, concept_unit)
+            if converted != clearance_units.canonical_from_source(sent, unit_code)[1]:
+                return None
+            return converted
     return canonical
+
+
+def _resolve_hemoglobin_unit(measurement):
+    """``_resolve_reported_unit`` for hemoglobin, whose import may state mmol/L.
+
+    mmol/L text beside a g/dL or g/L unit concept says the load may have
+    converted the number and kept the text. No unit table relates the two, so
+    the text is believed only when the number as sent is the stored one;
+    otherwise 8.1 g/dL would be multiplied into a normal 13.1 (#3423 review).
+    """
+    reported, code = _resolve_reported_unit(
+        measurement, normalize_hemoglobin_import_unit, HEMOGLOBIN_DEFAULT_UNIT)
+    if (code == HEMOGLOBIN_MOLAR_UNIT
+            and normalize_hemoglobin_unit(_concept_unit_code(measurement)) is not None
+            and _decimal_or_none(measurement.value_source_value)
+            != _decimal_or_none(measurement.value_as_number)):
+        return None, None
+    return reported, code
 
 
 def _egfr_canonical(measurement):
@@ -580,11 +632,12 @@ PATIENT_RECORD_OMOP_MAPPED_FIELDS = frozenset(_OMOP_DERIVED_FIELDS) | frozenset(
 # The checked-in inventory of lab fields the extractor derives from OMOP
 # Measurement rows, and the seed for the curation tables: migration 0240 loads
 # every field here as a FieldConceptMapping from field_curation_v1.json, 0285
-# approves the alias codes as SourceCodeConceptMapping rows, and 0327 approves
-# what was still proposed. Routing at derivation time reads those tables
-# (``resolve_lab_code_fields``); this table decides a field's codes only while
-# the field has no approved, concept-resolved mapping -- a fresh install before
-# Athena loads, or a test database built without migrations. The cast per
+# approves the alias codes as SourceCodeConceptMapping rows, 0327 approves what
+# was still proposed, and 0432 attaches the molar codes as additional concepts.
+# Routing at derivation time reads those tables (``resolve_lab_code_fields``);
+# this table decides a field's codes only while the field has no approved,
+# concept-resolved mapping -- a fresh install before Athena loads, or a test
+# database built without migrations. The cast per
 # field lives only here (``_LAB_FIELD_CASTS``).
 _LOINC_LAB_FIELDS = {
     # CBC
@@ -868,7 +921,9 @@ def resolve_lab_code_fields(
     The curation tables are the authority (#1796): an approved, concept-resolved
     FieldConceptMapping decides which code feeds each field in ``LAB_FIELDS``,
     and approved global SourceCodeConceptMapping LOINC aliases whose target is
-    that mapping's concept add further codes for it. ``_LOINC_LAB_FIELDS``
+    that mapping's concept add further codes for it, as do the mapping's
+    approved additional LOINC concepts (#3008), whose rows keep their own
+    concept. ``_LOINC_LAB_FIELDS``
     supplies a field only while it has no such mapping: a fresh install before
     Athena loads (migration 0240 seeds the rows with no concept), or a test
     database built without migrations.
@@ -885,25 +940,35 @@ def resolve_lab_code_fields(
         ) for m in measurements
     ):
         return code_fields
-    from omop_core.models import FieldConceptMapping, SourceCodeConceptMapping
+    from django.contrib.postgres.expressions import ArraySubquery
+    from omop_core.models import (
+        FieldConceptMapping, FieldConceptMappingConcept, SourceCodeConceptMapping,
+    )
     # A row's own concept_code column may be blank; the concept's code is the
     # same thing and is never blank, so the field cannot silently route nothing.
     approved = [
-        (field, code or concept_code, concept_id)
-        for field, code, concept_id, concept_code in FieldConceptMapping.objects.filter(
+        (field, code or concept_code, concept_id, extra_codes)
+        for field, code, concept_id, concept_code, extra_codes
+        in FieldConceptMapping.objects.filter(
             field_name__in=LAB_FIELDS,
             status='approved', vocabulary_id='LOINC', omop_table__iexact='measurement',
             concept_id__isnull=False,
-        ).values_list('field_name', 'concept_code', 'concept_id', 'concept__concept_code')
+        ).annotate(extra_codes=ArraySubquery(
+            FieldConceptMappingConcept.objects.filter(
+                mapping=models.OuterRef('pk'), status='approved',
+                concept__vocabulary_id='LOINC',
+            ).values('concept__concept_code')
+        )).values_list('field_name', 'concept_code', 'concept_id',
+                       'concept__concept_code', 'extra_codes')
     ]
     if not approved:
         return code_fields
-    mapped = {field for field, _, _ in approved}
+    mapped = {field for field, _, _, _ in approved}
     code_fields = {code: entry for code, entry in code_fields.items()
                    if entry[0] not in mapped}
-    field_by_target = {concept_id: field for field, _, concept_id in approved}
+    field_by_target = {concept_id: field for field, _, concept_id, _ in approved}
     # Every routed field is in LAB_FIELDS, so its cast is in the table.
-    for field, code, _ in approved:
+    for field, code, _, _ in approved:
         code_fields[code] = (field, _LAB_FIELD_CASTS[field])
     for code, target_id in SourceCodeConceptMapping.objects.filter(
         organization_id=None, source_vocabulary_id='LOINC',
@@ -912,6 +977,10 @@ def resolve_lab_code_fields(
     ).values_list('source_code', 'target_concept_id'):
         field = field_by_target[target_id]
         code_fields[code] = (field, _LAB_FIELD_CASTS[field])
+    for field, _, _, extra_codes in approved:
+        for code in extra_codes:
+            # A primary code or an alias already names its own field.
+            code_fields.setdefault(code, (field, _LAB_FIELD_CASTS[field]))
     return code_fields
 
 
@@ -1257,7 +1326,8 @@ def selected_lab_measurements(
                                     'operator_concept')
                     .order_by('-measurement_date', '-measurement_id'))
     _read_values_in_source_units(person, rows)
-    rows = _unitless_molar_last_in_day(without_cleared_history(rows, 'measurement'))
+    rows = _uninformative_last_in_day(
+        without_cleared_history(rows, 'measurement'), code_fields)
     selected: dict[str, Measurement] = {}
     routed_qtcf = None
     concept_qtcf = None
@@ -8106,6 +8176,28 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
     data['_flc_pair'] = _select_flc_pair(measurements, code_fields)
     data['_flc_component'] = _select_flc_component(measurements, code_fields)
 
+    # --- Filtration rates: one chronological pass across both representations ---
+    # The newest row decides even when it cannot state a number: an older one
+    # must not stand in for a row whose unit is unreadable or whose value is
+    # only a bound, and the explicit None stops the curated fallback restoring
+    # it. Deciding per representation let an old unreadable coded row block a
+    # newer readable display-name one (#3423 review).
+    ordered_measurements = _uninformative_last_in_day(measurements, code_fields)
+    for m in ordered_measurements:
+        field = _filtration_field(m, code_fields)
+        if field is None or field in data or m.value_as_number is None:
+            continue
+        canonical_value = _FILTRATION_READERS[field](m)
+        if canonical_value is None:
+            data[field] = None
+            logger.warning(
+                '%s projection skipped for person_id=%s: unusable unit '
+                'or a stated comparison (unit %s)',
+                field, person.person_id, unit_presence(m.unit_source_value),
+            )
+        elif select_lab_value(field, float(canonical_value), m):
+            _trace(snapshot, field, m)
+
     # --- New UI fields via LOINC concept code (primary path) ---
     # Lazy unit_system: queried at most once, outside the per-measurement loop.
     _unit_system_cache = []  # sentinel: empty = not yet fetched
@@ -8122,7 +8214,6 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
     loinc_ms = [m for m in measurements if m.value_as_number is not None]
     wbc_projection_blocked = False
     wbc_blocked_date = None
-    filtration_blocked = set()
     for m in loinc_ms:
         code = _measurement_code(m)
         if code not in code_fields:
@@ -8137,28 +8228,6 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
             # unit; the raw cast here would land the lab's own scale.
             continue
         if field in _FILTRATION_READERS:
-            if field in filtration_blocked:
-                continue
-            canonical_value = _FILTRATION_READERS[field](m)
-            if canonical_value is None:
-                if field in data:
-                    # A newer result already answered the field; an older row
-                    # that cannot state a number must not erase it.
-                    continue
-                # The newest result owns the field even when it cannot state
-                # a number: an older one must not stand in for a row whose
-                # unit is unreadable or whose value is only a bound, and the
-                # explicit None stops the curated fallback restoring it.
-                filtration_blocked.add(field)
-                data[field] = None
-                logger.warning(
-                    '%s projection skipped for person_id=%s: unusable unit '
-                    'or a stated comparison (unit %s)',
-                    field, person.person_id, unit_presence(m.unit_source_value),
-                )
-                continue
-            if select_lab_value(field, float(canonical_value), m):
-                _trace(snapshot, field, m)
             continue
         canonical_value = None
         if code == '6690-2':
@@ -8193,7 +8262,8 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
     for source_value, field in _SOURCE_VALUE_LAB_FIELDS.items():
         if field in blood_count_fields:
             continue
-        if field in _FLC_FIELDS or field in _UNIT_PAIR_SELECTED_FIELDS:
+        if (field in _FLC_FIELDS or field in _UNIT_PAIR_SELECTED_FIELDS
+                or field in _FILTRATION_READERS):
             continue
         for m in snapshot.meas_by_source.get(source_value, ()):
             if m.value_as_number is not None:
@@ -8229,20 +8299,6 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
                             dates_out['white_blood_cell_count'] = m.measurement_date
                         _trace(snapshot, field, m)
                         _trace(snapshot, 'white_blood_cell_count', m)
-                elif field in _FILTRATION_READERS:
-                    if field in filtration_blocked:
-                        break
-                    canonical_value = _FILTRATION_READERS[field](m)
-                    if canonical_value is None:
-                        # As in the LOINC pass: the newest result owns the
-                        # field, and an older one must not stand in for it.
-                        selected_date = selected_dates.get(field)
-                        if selected_date is None or m.measurement_date > selected_date:
-                            filtration_blocked.add(field)
-                            data[field] = None
-                        break
-                    if select_lab_value(field, float(canonical_value), m):
-                        _trace(snapshot, field, m)
                 else:
                     selected = select_lab_value(field, float(m.value_as_number), m)
                     if selected:
@@ -8256,7 +8312,7 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
     # an older convertible one from another path. Measurements are newest-first.
     chemistry_winners = {}
     chemistry_by_date = defaultdict(dict)
-    for measurement in _unitless_molar_last_in_day(measurements):
+    for measurement in ordered_measurements:
         if measurement.value_as_number is None:
             continue
         field = None
@@ -8301,9 +8357,7 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
             )
             continue
         if field == HEMOGLOBIN_CANONICAL:
-            reported_unit, reported_code = _resolve_reported_unit(
-                measurement, normalize_hemoglobin_import_unit,
-                HEMOGLOBIN_DEFAULT_UNIT)
+            reported_unit, reported_code = _resolve_hemoglobin_unit(measurement)
             pair_value, unit_code = hemoglobin_imported_pair(
                 measurement.value_as_number, reported_code)
             recognised, canonical_value = hemoglobin_canonical_from_pair(

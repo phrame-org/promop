@@ -236,10 +236,11 @@ def test_resolution_batches_its_queries():
 
     assert result.resolved == 6
     # 1 candidate select + 1 concept select per batch, then 1 locking select
-    # and 1 UPDATE per row; savepoints are neither.
+    # and 1 UPDATE per row; savepoints are neither. The last select looks for
+    # the fields the fixture gives additional concepts to; there are none here.
     selects = [q for q in queries.captured_queries if q['sql'].startswith('SELECT')]
     updates = [q for q in queries.captured_queries if q['sql'].startswith('UPDATE')]
-    assert len(selects) == 1 + 2 + 6
+    assert len(selects) == 1 + 2 + 6 + 1
     assert len(updates) == 6
     assert sum('FOR UPDATE' in q['sql'] for q in selects) == 6
 
