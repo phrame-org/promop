@@ -9,6 +9,7 @@ import ClinicalField from '../ClinicalField';
 import ProvisionalBadge from '../ProvisionalBadge';
 import type { OmopFocus } from '@/components/Patient/omopRows';
 import { MetricContext } from './wearableMetricContext';
+import { latestDayLabel, latestOf } from './wearableLatest';
 import metricKeys from './wearableMetricKeys.json';
 import { wearableMetricMappingsUrl } from '@/components/CodeMappings/mappingLinks';
 import {
@@ -292,6 +293,31 @@ function formatValue(value: number | null) {
   return value == null ? 'no value' : value.toLocaleString(undefined, { maximumFractionDigits: 2 });
 }
 
+const TREND_COLOR = { good: '#2e7d32', bad: '#c62828', neutral: '#1565c0' } as const;
+const TREND_SPOKEN = { good: ', better than your average', bad: ', worse than your average', neutral: '' } as const;
+const ARROW = { up: '\u2191', down: '\u2193', flat: '\u2014' } as const;
+const MOVEMENT_SPOKEN = { up: ', up', down: ', down', flat: ', about the same' } as const;
+
+/** The newest day's number at the right of the 30-day value, coloured, with its arrow. */
+function LatestValue({ field, days }: { field: string; days: MetricDay[] }) {
+  const latest = latestOf(field, days);
+  if (!latest) return null;
+  const { day, movement, trend } = latest;
+  const signed = AGAINST_BASELINE.has(field) && day.value > 0 ? '+' : '';
+  const shown = `${signed}${formatValue(day.value)}`;
+  const when = latestDayLabel(day.date);
+  const spoken = `${when}: ${shown}${movement ? MOVEMENT_SPOKEN[movement] : ''}${TREND_SPOKEN[trend]}`;
+  return (
+    <div className="shrink-0 text-right" role="img" aria-label={spoken}>
+      <div className="text-xl font-semibold leading-none" style={{ color: TREND_COLOR[trend] }}>
+        {movement && <span className="mr-1">{ARROW[movement]}</span>}
+        {shown}
+      </div>
+      <div className="mt-1 text-[11px] text-muted-foreground">{when}</div>
+    </div>
+  );
+}
+
 /** Every device's days on one chart: a line each, so the devices can be read against each other. */
 function MultiChart({ series, sources, compact = false, bare = false }: {
   series: MetricSeries; sources: SourceSeries[]; compact?: boolean; bare?: boolean;
@@ -412,7 +438,9 @@ function InlineChart({ personId, field, label, value, refreshKey }: {
   return (
     <div className="relative mt-2 rounded-md border border-border bg-muted/20"
       role="group" aria-label={`${label} over time`}>
-      <div className="pointer-events-none absolute left-3 top-2 z-10">
+      {/* The numbers stand over the chart, not on it: the newest days are at its right. */}
+      <div className="flex items-start justify-between gap-3 px-3 pt-2">
+      <div className="min-w-0">
         <div className="text-2xl font-semibold leading-none text-foreground/80">{String(value)}</div>
         {named.length > 0 && (
           <ul className="mt-1 space-y-0.5 text-[11px]">
@@ -427,6 +455,8 @@ function InlineChart({ personId, field, label, value, refreshKey }: {
             ))}
           </ul>
         )}
+      </div>
+      <LatestValue field={field} days={series.days} />
       </div>
       {named.length > 0
         ? <MultiChart series={series} sources={named} compact />
