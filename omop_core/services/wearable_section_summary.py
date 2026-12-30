@@ -7,7 +7,8 @@ compares with the weeks before it.
 What leaves this deployment is numbers under their field labels: no name, no
 identifier, no date, no diagnosis. Only approved values are sent, never a
 provisional one. The text is cached under a digest of exactly what was sent,
-so it is written again only when a value changes.
+so it is written again only when a value changes, or, for Sleep, when the
+newest nights do.
 """
 import hashlib
 import json
@@ -41,6 +42,11 @@ DEADLINE_SECONDS = 18
 MIN_REWRITE_SECONDS = 12 * 3600
 # A section that could not be written is not asked for again for this long.
 RETRY_SECONDS = 2 * 60
+# The sections whose note names a night, each with the field that says which nights there are. A
+# night arrives once, hours after it ends, and hardly moves the 30-day figures: its note is written
+# again as soon as the newest nights differ, however new the note is. Totals that grow through the
+# day are not listed here, or every sync would write their notes again.
+NIGHT_FIELDS = {'sleep': 'sleep_duration_hours_avg_30d'}
 RECENT_DAYS = 7
 # How many of the newest days the model is shown by name, so a note can speak of today or last night.
 NEWEST_DAYS = 3
@@ -176,11 +182,12 @@ def cache_key(person_id, section: str) -> str:
     return f'wearable-section-summary:{person_id}:{section}'
 
 
-def _usable(entry, digest: str, now: float, today: str = ''):
+def _usable(entry, digest: str, now: float, today: str = '', nights: str = ''):
     """What a cached entry says: a note, ``False`` for "do not ask yet", or None for "write it".
 
     A note names days ("last night", "so far today"), so one written on an earlier day is not
     shown, whatever its figures: the 30-day values are in the digest, the day it was written is not.
+    Nor is one written from other newest nights than there are now (*nights*, ``NIGHT_FIELDS``).
     """
     if not isinstance(entry, dict):
         return None
@@ -188,6 +195,8 @@ def _usable(entry, digest: str, now: float, today: str = ''):
     if entry.get('note') is None:
         return False if age < RETRY_SECONDS else None
     if today and entry.get('day') != today:
+        return None
+    if nights and entry.get('nights') != nights:
         return None
     if entry.get('digest') == digest or age < MIN_REWRITE_SECONDS:
         return entry['note']
@@ -228,6 +237,15 @@ def _recent_change(person, field: str, anchor):
     result.update({'last_7_days_mean': mean(recent), 'earlier_days_mean': mean(earlier),
                    'days_with_data': len(days)})
     return result
+
+
+def _nights(person, key: str, fields: dict, anchor) -> str:
+    """A digest of the newest nights a section's note would name, '' where it names none."""
+    name = NIGHT_FIELDS.get(key)
+    if name not in fields:
+        return ''
+    newest = (_recent_change(person, name, anchor) or {}).get('newest_days')
+    return _digest(newest) if newest else ''
 
 
 def _evidence(person, key: str, fields: dict, anchor) -> dict:
@@ -298,7 +316,8 @@ def summaries(person, record, anchor) -> dict:
     """``{available, sections: {key: {summary, recommendations}}}`` for *record*'s approved values.
 
     A section's note comes from the cache while its values are what it was
-    written from, or it is under twelve hours old. The others are written at
+    written from, or it is under twelve hours old, and for Sleep only while the
+    newest nights are the same too. The others are written at
     once, each by its own request, and kept as each arrives. One that fails or
     is not back by the deadline is left out; a failure is not tried again for
     two minutes.
@@ -311,7 +330,8 @@ def summaries(person, record, anchor) -> dict:
     digests = {section: _digest(fields) for section, fields in values.items()}
     cached = cache.get_many(list(keys.values()))
     today = date.today().isoformat()
-    found = {section: _usable(cached.get(key), digests[section], now, today)
+    nights = {section: _nights(person, section, values[section], anchor) for section in values}
+    found = {section: _usable(cached.get(key), digests[section], now, today, nights[section])
              for section, key in keys.items()}
     sections = {section: note for section, note in found.items() if note}
     missing = [section for section, note in found.items() if note is None]
@@ -323,7 +343,7 @@ def summaries(person, record, anchor) -> dict:
         def write(section):
             note = _write(client, evidence[section])
             cache.set(keys[section], {'digest': digests[section], 'note': note, 'at': time.time(),
-                                      'day': today}, CACHE_SECONDS)
+                                      'day': today, 'nights': nights[section]}, CACHE_SECONDS)
             return note
 
         pool = ThreadPoolExecutor(max_workers=len(missing))
