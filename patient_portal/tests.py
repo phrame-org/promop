@@ -36105,6 +36105,33 @@ class GarminOAuthEndpointTest(TestCase):
         self.assertEqual((float(row.duration_minutes), float(row.distance_km)), (61.1, 25.0))
         self.assertEqual((float(row.avg_heart_rate), float(row.max_heart_rate)), (132, 165))
 
+    def test_a_multisport_activity_is_listed_once_without_its_legs(self):
+        from omop_core.models import WearableWorkout
+        self._connect()
+        parent = self._ride(activityType='MULTI_SPORT', isParent=True)
+        leg = self._ride(activityId=556, summaryId='556', parentSummaryId=parent['summaryId'])
+        self._push({'activities': [parent, leg]})
+        self.assertEqual([r.external_id for r in WearableWorkout.objects.filter(person=self.person)], ['555'])
+
+    def test_a_push_without_a_figure_keeps_the_one_already_stored(self):
+        from omop_core.models import WearableWorkout
+        self._connect()
+        self._push({'activities': [self._ride()]})
+        bare = self._ride()
+        del bare['activityName'], bare['maxHeartRateInBeatsPerMinute']
+        self._push({'activities': [bare]})
+        row = WearableWorkout.objects.get(person=self.person)
+        self.assertEqual((row.title, float(row.max_heart_rate)), ('Indoor Cycling', 165))
+
+    def test_a_figure_or_title_the_database_would_refuse_does_not_fail_the_push(self):
+        from omop_core.models import WearableWorkout
+        self._connect()
+        response, _ = self._push({'activities': [
+            self._ride(activityName='a\x00b\ud800', distanceInMeters=10 ** 400)]})
+        self.assertEqual(response.status_code, 200)
+        row = WearableWorkout.objects.get(person=self.person)
+        self.assertEqual((row.title, row.distance_km), ('ab', None))
+
     def test_an_activity_the_key_sync_already_stored_is_not_listed_twice(self):
         from omop_core.models import WearableWorkout
         from omop_core.services import workouts

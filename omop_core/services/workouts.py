@@ -60,7 +60,10 @@ def label(activity_type: str) -> str:
 def _num(value, *, low=0.0, high=None) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    value = float(value)
+    try:
+        value = float(value)
+    except OverflowError:     # a JSON integer hundreds of digits long
+        return None
     if value != value or value <= low or (high is not None and value > high):
         return None
     return value
@@ -76,8 +79,13 @@ def _instant(raw) -> datetime | None:
     return moment.astimezone(dt_timezone.utc) if moment.tzinfo else moment.replace(tzinfo=dt_timezone.utc)
 
 
+def _clean(text: str) -> str:
+    """Less what PostgreSQL will not store: a NUL, or half a surrogate pair."""
+    return text.replace('\x00', '').encode('utf-8', 'ignore').decode('utf-8')
+
+
 def _text(raw, limit=200) -> str:
-    return raw.strip()[:limit] if isinstance(raw, str) else ''
+    return _clean(raw).strip()[:limit] if isinstance(raw, str) else ''
 
 
 def _draft(source, external_id, activity, start, end, **extra) -> WorkoutDraft | None:
@@ -89,7 +97,7 @@ def _draft(source, external_id, activity, start, end, **extra) -> WorkoutDraft |
         return None
     km = _num(extra.pop('distance_m', None), high=5_000_000)
     return WorkoutDraft(
-        source=source, external_id=str(external_id).strip()[:128], activity_type=slug(activity),
+        source=source, external_id=_clean(str(external_id)).strip()[:128], activity_type=slug(activity),
         start=start, end=end, title=_text(extra.pop('title', '')),
         distance_km=None if km is None else round(km / 1000.0, 3),
         active_energy_kcal=_num(extra.pop('kcal', None), high=50_000),
@@ -193,8 +201,12 @@ def from_garmin_push(entry) -> WorkoutDraft | None:
     """One ``activities`` summary of Garmin's push (the Health API).
 
     ``activityId`` is the number the activity search gives (:func:`from_garmin`), so an
-    activity read both ways is one row.
+    activity read both ways is one row. A multisport activity's legs (each names its
+    ``parentSummaryId``) are left out: the parent is the session, and listing both
+    would count it twice.
     """
+    if entry.get('parentSummaryId'):
+        return None
     start = _num(entry.get('startTimeInSeconds'), high=4102444800)   # before 2100
     seconds = _num(entry.get('durationInSeconds'), high=MAX_MINUTES * 60)
     if start is None or seconds is None:
@@ -235,7 +247,12 @@ def store(person, drafts) -> int:
         row = held.get(key)
         if row is None:
             new.append(WearableWorkout(person=person, source=d.source, external_id=d.external_id, **values))
-        elif any(getattr(row, name) != value for name, value in values.items()):
+            continue
+        if d.source == GARMIN:
+            # Garmin is read two ways (the push and the key sync), and one may lack a
+            # figure the other gave: nothing does not replace something.
+            values = {name: value for name, value in values.items() if value not in (None, '')}
+        if any(getattr(row, name) != value for name, value in values.items()):
             for name, value in values.items():
                 setattr(row, name, value)
             row.updated_at = timezone.now()     # bulk_update does not run auto_now
