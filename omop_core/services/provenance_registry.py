@@ -226,7 +226,7 @@ _MANUAL_ENTRIES: dict[str, FieldProvenance] = {
         omop_table="Measurement,Observation",
         lookup_strategy="loinc",
         concept_codes=["21908-9"],
-        source_values=["21908-9", "21908-9-riss"],
+        source_values=["21908-9", "hko:r-iss-stage"],
         extractor="_get_staging_data",
         selection_rule="latest",
         description="Overall cancer stage by LOINC 21908-9",
@@ -366,7 +366,7 @@ _MANUAL_ENTRIES: dict[str, FieldProvenance] = {
         ),
     ),
     "bone_lesions": FieldProvenance(
-        omop_table="Observation",
+        omop_table="Measurement,Observation",
         lookup_strategy="source_value",
         concept_codes=["hko:number-of-bone-lesions"],
         source_values=["hko:number-of-bone-lesions"],
@@ -374,19 +374,21 @@ _MANUAL_ENTRIES: dict[str, FieldProvenance] = {
         selection_rule="latest",
         description=(
             "Bone-lesion count bucket (1/2/more than 2) from the local count "
-            "concept. A presence-only fact does not populate it (#3076)."
+            "concept. A presence-only fact answers bone_lesion_presence instead "
+            "(#3076)."
         ),
     ),
     "bone_lesion_presence": FieldProvenance(
         omop_table="Measurement,Observation",
         lookup_strategy="source_value",
-        concept_codes=["24646-7", "hko:number-of-bone-lesions"],
-        source_values=["24646-7", "hko:number-of-bone-lesions"],
+        concept_codes=["hko:number-of-bone-lesions", "hko:bone-lesions", "24646-7"],
+        source_values=["hko:number-of-bone-lesions", "hko:bone-lesions", "24646-7"],
         extractor="_get_mm_specific_data",
         selection_rule="latest",
         description=(
             "Whether a bone lesion is present: a count fact when one answers "
-            "(see bone_lesions), otherwise a presence-only 24646-7 fact (#3076)."
+            "(see bone_lesions), otherwise a presence-only hko:bone-lesions fact "
+            "(24646-7 before migration 0385) (#3076)."
         ),
     ),
 
@@ -585,7 +587,7 @@ _MANUAL_ENTRIES: dict[str, FieldProvenance] = {
             "hemoglobin < 10 g/dL or > 2 g/dL below its own LLN, calcium > 11 mg/dL "
             "or > 1 mg/dL above its own ULN, a renal OR — clearance < 40 mL/min, "
             "else eGFR < 40 when no clearance is recorded, or creatinine > 2 mg/dL — "
-            "and bone lesions; an explicit 89599-5 fact wins on refresh (#2520, #3101)"
+            "and bone lesions; an explicit hko:meets-crab-criteria fact wins on refresh (#2520, #3101)"
         ),
         constituent_fields=[
             "serum_calcium_mg_dl", "creatinine_clearance_ml_min",
@@ -598,11 +600,15 @@ _MANUAL_ENTRIES: dict[str, FieldProvenance] = {
         lookup_strategy="composite",
         extractor="_get_mm_specific_data",
         selection_rule="composite",
-        description="Composite SLiM criteria: sixty% plasma cells, light chain ratio, MRI lesions",
+        description=(
+            "SLiM laboratory criteria: marrow clonal plasma cells >= 60%, or "
+            "involved/uninvolved FLC ratio >= 100 with involved chain >= 100 mg/L "
+            "in one lab event. MRI lesions are not assessed. Null unless one is "
+            "met or both are assessed."
+        ),
         constituent_fields=[
             "clonal_plasma_cells", "kappa_flc", "lambda_flc",
             "kappa_lambda_ratio",
-            "involved_uninvolved_ratio",
         ],
     ),
 }

@@ -3,20 +3,20 @@
 Thank you for your interest in contributing. PRomop is an open-source project and we welcome
 bug reports, feature requests, documentation improvements, and code contributions.
 
-For questions or support, email **support@healthkey.ai**.
+For questions or support, email **support@phrame.org**.
 
 ---
 
 ## Reporting bugs
 
-Open a [GitHub issue](https://github.com/healthkey-ai/promop/issues) and include:
+Open a [GitHub issue](https://github.com/phrame-org/promop/issues) and include:
 
 - A short description of the problem
 - Steps to reproduce it
 - What you expected to happen vs. what actually happened
 - Your OS, Python version, and whether you are using Docker or a local install
 
-For security vulnerabilities, please email **support@healthkey.ai** rather than opening a
+For security vulnerabilities, please email **support@phrame.org** rather than opening a
 public issue.
 
 ---
@@ -35,7 +35,7 @@ invests time in code.
 ### 1. Fork and branch
 
 ```bash
-git clone https://github.com/healthkey-ai/promop.git
+git clone https://github.com/phrame-org/promop.git
 cd promop
 git checkout -b your-feature-branch
 ```
@@ -108,10 +108,10 @@ Run the backend suites one at a time, not concurrently — they share the same
 Local PostgreSQL setup (one-time, if you haven't done it):
 
 ```bash
-brew services start postgresql@14
-PATH="/opt/homebrew/opt/postgresql@14/bin:$PATH" psql -U $(whoami) -d postgres \
+brew services start postgresql@18
+PATH="/opt/homebrew/opt/postgresql@18/bin:$PATH" psql -U $(whoami) -d postgres \
   -c "CREATE ROLE postgres WITH SUPERUSER CREATEDB CREATEROLE LOGIN;" 2>/dev/null || true
-PATH="/opt/homebrew/opt/postgresql@14/bin:$PATH" psql -U postgres -d postgres \
+PATH="/opt/homebrew/opt/postgresql@18/bin:$PATH" psql -U postgres -d postgres \
   -c "CREATE DATABASE promop_test OWNER postgres;" 2>/dev/null || true
 
 # Required by the pytest suite: it runs with --no-migrations, so the test DB is
@@ -120,8 +120,9 @@ PATH="/opt/homebrew/opt/postgresql@14/bin:$PATH" psql -U postgres -d postgres \
 # pg_trgm on template1 means every database cloned from it already has it.
 # Without this, every pytest test errors with:
 #   operator class "gin_trgm_ops" does not exist
-PATH="/opt/homebrew/opt/postgresql@14/bin:$PATH" psql -U postgres -d template1 \
-  -c "CREATE EXTENSION IF NOT EXISTS pg_trgm"
+PATH="/opt/homebrew/opt/postgresql@18/bin:$PATH" psql -U postgres -d template1 \
+  -c "CREATE EXTENSION IF NOT EXISTS pg_trgm" \
+  -c "CREATE EXTENSION IF NOT EXISTS vector"
 
 DATABASE_URL="postgresql://postgres@localhost:5432/promop_test" DEBUG=True \
   .venv/bin/python manage.py migrate --noinput
@@ -134,4 +135,4 @@ Linux users: see [docs/linux-setup.md](docs/linux-setup.md).
 ## Code of conduct
 
 This project follows the [Contributor Covenant Code of Conduct](CODE_OF_CONDUCT.md).
-By participating you agree to abide by its terms. Report violations to **support@healthkey.ai**.
+By participating you agree to abide by its terms. Report violations to **support@phrame.org**.

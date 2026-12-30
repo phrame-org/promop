@@ -1,6 +1,6 @@
 # Encryption at rest: HKI-SEC-08
 
-This is the decision and evidence procedure for [#60](https://github.com/healthkey-ai/promop/issues/60).
+This is the decision and evidence procedure for [#60](https://github.com/phrame-org/promop/issues/60).
 It covers every store that holds PHI in a promop deployment. HIPAA treats encryption at
 rest as an addressable safeguard, and it is a prerequisite for the hosting BAA.
 
@@ -34,10 +34,10 @@ The field-level candidates listed in #60 do not change this:
 |---|---|---|
 | PostgreSQL | All clinical tables, PatientRecord, identities, audit trail | Render: "Render Postgres databases are encrypted at rest using AES-256 data encryption. This applies to both primary and replica instances, along with all backups." ([source](https://render.com/docs/postgresql-creating-connecting)) |
 | Redis / Key Value | Celery messages and results (person ids, errors), and the Django cache (throttle counters, cached token lookups), whether it shares the broker or has its own `CACHE_URL` | Render HIPAA-enabled workspace: "All disks and daily snapshots are encrypted at rest." ([source](https://render.com/blog/introducing-hipaa-enabled-workspaces)) |
-| File storage (`MEDIA_ROOT`) | PatientDocument uploads, including advance directives | **Not covered.** Ephemeral service filesystem, outside the database and its backups. [#1563](https://github.com/healthkey-ai/promop/issues/1563). A remote storage backend is reported as a gap too, because the collector cannot inspect it. |
+| File storage (`MEDIA_ROOT`) | PatientDocument uploads, including advance directives | **Not covered.** Ephemeral service filesystem, outside the database and its backups. [#1563](https://github.com/phrame-org/promop/issues/1563). A remote storage backend is reported as a gap too, because the collector cannot inspect it. |
 
 Sentry, email and LLM calls send data out of the deployment rather than storing it here.
-They belong in the sub-processor inventory ([#753](https://github.com/healthkey-ai/promop/issues/753)).
+They belong in the sub-processor inventory ([#753](https://github.com/phrame-org/promop/issues/753)).
 
 ## Key custody
 
@@ -74,14 +74,14 @@ backend is not a Render Key Value, if point-in-time recovery is unavailable, or 
 resources span more than one workspace. Resource ids are read only from the running
 deployment (`RENDER_SERVICE_ID` and the live connection URLs), so a capture describes
 the resources it runs against and nothing else. Until
-[#1563](https://github.com/healthkey-ai/promop/issues/1563) is fixed it fails on the
+[#1563](https://github.com/phrame-org/promop/issues/1563) is fixed it fails on the
 `files` gap. That failure is correct.
 
 Store each dated JSON output with the manual attestations it lists (the BAA, HIPAA-enabled
 workspace status, and the provider's SOC 2 report) in the SOC 2 evidence store. Capture
 again after any change to the database, Key Value, disks or storage settings, and at each
 recurring control review. Scheduling this and choosing its credential and evidence sink
-is tracked in [#1562](https://github.com/healthkey-ai/promop/issues/1562).
+is tracked in [#1562](https://github.com/phrame-org/promop/issues/1562).
 
 ## Status against #60
 

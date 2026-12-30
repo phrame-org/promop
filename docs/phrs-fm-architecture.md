@@ -71,7 +71,7 @@ actions. The UI does not expose provider patient lists to patient identities.
 
 The section API at `/api/v1/phr/diagnoses/` returns `spread` on the primary
 blood cancer card from `PatientRecord.custom_fields.hematologic_spread` (D05,
-[#1859](https://github.com/healthkey-ai/promop/issues/1859)). This is the latest
+[#1859](https://github.com/phrame-org/promop/issues/1859)). This is the latest
 valid Observation projected through the approved custom field mapping. The
 mapping deliberately uses concept 0 and the source key `phr:hematologic-spread`
 for unmapped narrative text; it does not assign a solid-tumour metastasis concept.
@@ -82,7 +82,7 @@ fields. The flat custom field has no per-disease association, so secondary
 cancer cards do not inherit it. Shared diagnoses use the same presentation.
 HealthTree's PHR app owns card rendering.
 
-For D03 ([#1857](https://github.com/healthkey-ai/promop/issues/1857)), diagnosis
+For D03 ([#1857](https://github.com/phrame-org/promop/issues/1857)), diagnosis
 cards also return `note` and `care_team` when recorded against that exact
 ConditionOccurrence. The primary card exposes `condition_id` for its latest
 condition row; other cards already identify their condition in `id`. A primary

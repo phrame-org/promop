@@ -153,17 +153,18 @@ _BC_HISTOLOGY_TYPES = [
     'Invasive lobular carcinoma of breast',
     'Breast carcinoma, NOS',
 ]
+# Gene-specific LOINC tests (see generate_synthea_bc; migration 0385).
 _BC_MUTATION_LOINCS = [
     ('21636-6', 'BRCA1'),
-    ('21637-4', 'BRCA2'),
-    ('21667-1', 'TP53'),
-    ('62318-1', 'PIK3CA'),
+    ('79208-5', 'BRCA2'),
+    ('103680-5', 'TP53'),
+    ('60034-6', 'PIK3CA'),
 ]
 _BC_BEHAVIOR_MEASUREMENTS = {
     '72166-2': ['Never smoked tobacco', 'Ex-smoker', 'Current smoker'],
     '63640-7': (0, 40),
     '74013-4': ['No alcohol use', 'Occasional alcohol use', 'Heavy alcohol use'],
-    '11286-7': (0, 21),
+    '44940-5': (0, 21),
     '68516-4': ['Never', 'Sometimes', 'Weekly', 'Daily'],
     '89555-7': (0, 300),
     '88365-2': ['Balanced diet', 'Low carb', 'Mediterranean', 'Standard'],
@@ -175,7 +176,7 @@ _BC_BEHAVIOR_MEASUREMENTS = {
     '45404-1': ['Single', 'Married', 'Divorced', 'Widowed'],
     '76513-1': ['Commercial', 'Medicaid', 'Medicare', 'Self-pay'],
     '63512-8': (0, 6),
-    '77243-3': (25000, 220000),
+    '63586-2': (25000, 220000),
 }
 _BC_THERAPY_PLANS = {
     'early': [
@@ -217,7 +218,7 @@ def _get_or_create_regimen_concept(concept_id, regimen_key):
          synonyms) via match_hemonc_regimen_by_name — catches the case where
          the concept exists under a different concept_id than the one hardcoded
          in REGIMEN_CONCEPT_IDS.
-      3. If neither lookup succeeds, mint under the HK-Regimen quarantine
+      3. If neither lookup succeeds, mint under the phrame-regimen quarantine
          vocabulary via get_or_create_quarantine_regimen — never fabricate a
          HemOnc concept_code.
     """
@@ -233,10 +234,10 @@ def _get_or_create_regimen_concept(concept_id, regimen_key):
     if hemonc_match:
         return hemonc_match
 
-    # 3. Quarantine-mint under HK-Regimen (never under HemOnc).
+    # 3. Quarantine-mint under phrame-regimen (never under HemOnc).
     logger.info(
         'enrich_breast_cancer_omop_data: regimen %r (concept_id=%s) not found '
-        'in HemOnc — minting under HK-Regimen quarantine vocabulary.',
+        'in HemOnc — minting under phrame-regimen quarantine vocabulary.',
         name, concept_id,
     )
     return get_or_create_quarantine_regimen(name, source_system='enrich-bc')
@@ -286,7 +287,7 @@ def _resolve_concept(vocabulary_id, concept_code, concept_name):
             f'load_athena_vocabularies. This command no longer mints OBSERVATION '
             f'concepts: creating one at concept_id=int(code) produced duplicates '
             f'shadowing the genuine concepts (#415). (Regimen concepts are '
-            f'quarantine-minted under HK-Regimen — see #450.)'
+            f'quarantine-minted under phrame-regimen — see #450.)'
         )
     if len(candidates) > 1:
         # Duplicates for one (vocabulary, code) are the #415 defect itself, and
@@ -549,7 +550,7 @@ class Command(BaseCommand):
             self._write_progress('Pre-fetching wearable LOINC concepts...')
             # Scope by (vocabulary_id, concept_code): a bare concept_code is
             # ambiguous — 852 codes are reused across vocabularies — and four
-            # wearable metrics live in HK-Wearable rather than LOINC.
+            # wearable metrics live in phrame-wearable rather than LOINC.
             for metric_key, concept_code in WEARABLE_CONCEPT_CODE.items():
                 concept = Concept.objects.filter(
                     vocabulary_id=WEARABLE_CONCEPT_VOCAB[metric_key],

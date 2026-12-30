@@ -45,7 +45,7 @@ from django.conf import settings
 from django.core import signing
 from django.utils import timezone
 
-from omop_core.services.wearable_parsers import WearableSample
+from omop_core.services.wearable_parsers import WearableSample, sleep_efficiency_pct
 
 logger = logging.getLogger(__name__)
 
@@ -89,10 +89,12 @@ UNEXPECTED = 'Garmin Connect returned an answer this server could not read.'
 class GarminOAuthError(Exception):
     """A step that cannot go on. The message is fixed wording, safe to show."""
 
-    def __init__(self, message, status=502):
+    def __init__(self, message, status=502, upstream=None):
         super().__init__(message)
         self.message = message
         self.status = status
+        # Garmin's own status code, when the error is its refusal (None otherwise).
+        self.upstream = upstream
 
 
 @dataclass(frozen=True)
@@ -228,6 +230,49 @@ def _session():
     return requests.Session()
 
 
+_CREDENTIAL_NAMES = ('token', 'secret', 'key', 'password', 'pass', 'auth', 'bearer', 'cookie', 'credential', 'signature')
+
+
+def _plain(text):
+    import re
+
+    return re.sub(r'[^A-Za-z0-9 .,:;_()/-]', '?', str(text))[:80]
+
+
+def _flatten(value, path='', out=None, depth=0):
+    """Up to 12 ``name=words`` pairs from a JSON error: short text, numbers and booleans under
+    keys that do not name a credential, and the names of everything else."""
+    out = [] if out is None else out
+    if len(out) >= 12 or depth > 3:
+        return out
+    if isinstance(value, dict):
+        for key, item in value.items():
+            name = (path + '.' + _plain(key)) if path else _plain(key)
+            if any(word in str(key).lower() for word in _CREDENTIAL_NAMES):
+                out.append(name + '=<hidden>')
+            else:
+                _flatten(item, name, out, depth + 1)
+    elif isinstance(value, list):
+        for item in value[:3]:
+            _flatten(item, path + '[]', out, depth + 1)
+    elif isinstance(value, (str, int, float, bool)) or value is None:
+        out.append(f'{path}={_plain(value)}')
+    return out[:12]
+
+
+def _refusal_detail(response):
+    """A short, credential-free description of a refused reply: its kind, its length and,
+    when it is JSON, its field names with the short plain words under them (never a field
+    that names a credential, nothing past 80 characters a field, 12 fields)."""
+    kind = (response.headers.get('Content-Type') or '').split(';')[0].strip()[:40]
+    try:
+        body = response.json()
+    except ValueError:
+        body = None
+    fields = ' '.join(_flatten(body)) if body is not None else ''
+    return f'{kind or "unknown"}/{len(response.text or "")}B/{fields or "no fields"}'
+
+
 def _call(method, url, *, session=None, expect_json=True, **kwargs):
     """One request to Garmin. Raises GarminOAuthError; returns decoded JSON."""
     import requests
@@ -241,8 +286,13 @@ def _call(method, url, *, session=None, expect_json=True, **kwargs):
             allow_redirects=False, **kwargs)
         if not 200 <= response.status_code < 300:
             logger.warning('garmin_oauth_refused url=%s status=%s', url, response.status_code)
+            if '/backfill/' in url:
+                # Why Garmin refused a backfill, from fields that cannot carry a credential.
+                logger.warning('garmin_backfill_refused_reply status=%s detail=%s', response.status_code,
+                               _refusal_detail(response))
             status = 400 if response.status_code in (400, 401, 403) else 502
-            raise GarminOAuthError(DENIED if status == 400 else UNREACHABLE, status)
+            raise GarminOAuthError(DENIED if status == 400 else UNREACHABLE, status,
+                                   upstream=response.status_code)
         if not expect_json:
             return None
         try:
@@ -344,6 +394,62 @@ def deregister(access_token, *, session=None):
     """Tell Garmin the patient disconnected here, so it stops sending."""
     _call('DELETE', f'{API_BASE}/user/registration', session=session,
           headers=_bearer(access_token), expect_json=False)
+
+
+# ── Backfill: history, pushed to the webhook ────────────────────────────────
+
+#: The longest span one Garmin backfill request may cover.
+BACKFILL_MAX_DAYS = 90
+
+#: The permission a patient granted -> the summary types this server reads from
+#: it (``_READERS``), named as Garmin's backfill route names them.
+BACKFILL_TYPES = {
+    'HEALTH_EXPORT': ('dailies', 'sleeps', 'hrv', 'pulseOx', 'respiration', 'bodyComps',
+                      'bloodPressures', 'userMetrics', 'healthSnapshot', 'skinTemp'),
+    'ACTIVITY_EXPORT': ('activities',),
+}
+
+
+def backfill_types(permissions):
+    """The summary types to ask for, given what the patient allowed."""
+    allowed = set(permissions or [])
+    return [kind for permission, kinds in BACKFILL_TYPES.items() if permission in allowed for kind in kinds]
+
+
+#: Garmin limits how much history one account may ask for per minute, and answers
+#: 429 beyond it: one 90-day request a minute is inside it, ten at once is not.
+BACKFILL_SPACING_SECONDS = 70
+
+
+#: What is actually asked of Garmin. Garmin's stated maximum is 90 days, but a 90-day range ending
+#: this second has failed on prod with a Cloudflare 502 from Garmin's own server on every try, so
+#: the range stays clear of both edges: at most 85 days, ending a minute ago.
+BACKFILL_SAFE_DAYS = 85
+BACKFILL_END_LAG_SECONDS = 60
+
+
+def backfill_days(days=BACKFILL_MAX_DAYS):
+    """How many days are really asked for when ``days`` (1 to 90) is wanted."""
+    return max(1, min(int(days), BACKFILL_MAX_DAYS, BACKFILL_SAFE_DAYS))
+
+
+def backfill_window(days=BACKFILL_MAX_DAYS, now=None):
+    """(start, end) in epoch seconds for the last ``backfill_days(days)`` days, ending a minute ago."""
+    end = int((now or timezone.now()).timestamp()) - BACKFILL_END_LAG_SECONDS
+    return end - backfill_days(days) * 86400, end
+
+
+def request_backfill_type(access_token, kind, start, end, *, session=None):
+    """Ask Garmin to push one summary type for [start, end] to the webhook.
+
+    Garmin answers 202 and sends the history later, in the same pushes as new
+    data, so nothing is stored here. Raises GarminOAuthError; its ``upstream``
+    is Garmin's status (409: that range was already asked for; 429: too many
+    requests this minute).
+    """
+    _call('POST', f'{API_BASE}/backfill/{kind}', session=session, expect_json=False,
+          headers=_bearer(access_token),
+          params={'summaryStartTimeInSeconds': start, 'summaryEndTimeInSeconds': end})
 
 
 # ── Tokens at rest ──────────────────────────────────────────────────────────
@@ -450,6 +556,10 @@ def _entry_day(entry):
         except ValueError:
             return None
     start, offset = _number(entry.get('startTimeInSeconds')), _number(entry.get('startTimeOffsetInSeconds'))
+    if start is None:
+        # Body composition and blood pressure are one measurement at a moment.
+        start = _number(entry.get('measurementTimeInSeconds'))
+        offset = _number(entry.get('measurementTimeOffsetInSeconds'))
     if start is None or not 0 < start < 4102444800:   # before 2100
         return None
     if offset is None or abs(offset) > 16 * 3600:
@@ -489,6 +599,12 @@ def _daily(entry, keep, _average):
         keep('active_energy', entry.get('activeKilocalories'))
     keep('basal_energy', entry.get('bmrKilocalories'))
     keep('resting_hr', _positive(entry.get('restingHeartRateInBeatsPerMinute')))
+    # The day's own range and mean: LOINC 24-hour heart rate.
+    keep('hr_24h_min', _positive(entry.get('minHeartRateInBeatsPerMinute')))
+    keep('hr_24h_max', _positive(entry.get('maxHeartRateInBeatsPerMinute')))
+    keep('hr_24h_mean', _positive(entry.get('averageHeartRateInBeatsPerMinute')))
+    if _positive(entry.get('steps')) is not None:
+        keep('flights_climbed', entry.get('floorsClimbed'))
 
 
 def _sleep(entry, keep, _average):
@@ -499,6 +615,18 @@ def _sleep(entry, keep, _average):
     else:
         seconds = _number(entry.get('durationInSeconds')) or 0.0
     keep('sleep_duration', seconds / 3600.0 if seconds > 0 else None)
+    for metric, key in (('sleep_deep_duration', 'deepSleepDurationInSeconds'),
+                        ('sleep_light_duration', 'lightSleepDurationInSeconds'),
+                        ('sleep_rem_duration', 'remSleepInSeconds'),
+                        ('sleep_awake', 'awakeDurationInSeconds')):
+        stage = _positive(entry.get(key))
+        keep(metric, None if stage is None else stage / 3600.0)
+    # Garmin gives no efficiency: time asleep over time in bed (asleep + awake) (#3307).
+    # Only from the stages: the whole-night duration they fall back to is the
+    # span of the sleep, awake time included, so it is not time asleep.
+    staged = any(s is not None for s in stages)
+    keep('sleep_efficiency',
+         sleep_efficiency_pct(seconds, _positive(entry.get('awakeDurationInSeconds'))) if staged else None)
 
 
 def _hrv(entry, keep, _average):
@@ -521,8 +649,56 @@ def _user_metrics(entry, keep, _average):
     keep('vo2_max', _positive(entry.get('vo2Max')))
 
 
+def _body_comp(entry, keep, _average):
+    grams = _positive(entry.get('weightInGrams'))
+    keep('body_mass', None if grams is None else grams / 1000.0)
+    keep('body_bmi', _positive(entry.get('bodyMassIndex')))
+    keep('body_fat_pct', _positive(entry.get('bodyFatInPercent')))
+    # What a body-composition scale adds (#3048), in the units their LOINC codes take.
+    keep('body_water_pct', _positive(entry.get('bodyWaterInPercent')))
+    for metric, key in (('body_muscle_mass', 'muscleMassInGrams'), ('body_bone_mass', 'boneMassInGrams')):
+        grams = _positive(entry.get(key))
+        keep(metric, None if grams is None else grams / 1000.0)
+
+
+def _blood_pressure(entry, keep, _average):
+    keep('bp_systolic', _positive(entry.get('systolic')))
+    keep('bp_diastolic', _positive(entry.get('diastolic')))
+
+
+def _activity(entry, _keep, average):
+    # One activity is one summary of its day; the day's workout minutes are the
+    # sum of them across pushes (SUMMED_READINGS), so it is held as a reading.
+    seconds = _positive(entry.get('durationInSeconds'))
+    if seconds is not None and seconds <= 12 * 3600:
+        average('workout_minutes', {'0': seconds / 60.0})
+
+
+def _health_snapshot(entry, _keep, average):
+    # A two-minute reading the wearer starts. Its ``sdrr_hrv`` summary is the
+    # standard deviation of the R-R intervals, which is SDNN (#438); the
+    # ``rmssd_hrv`` beside it is left to the overnight HRV summary. A day's
+    # snapshots are averaged.
+    summaries = entry.get('summaries')
+    for summary in summaries if isinstance(summaries, list) else ():
+        if isinstance(summary, dict) and summary.get('summaryType') == 'sdrr_hrv':
+            average('hrv_sdnn', {'0': summary.get('avgValue')})
+
+
+def _skin_temp(entry, keep, _average):
+    # The night's mean skin temperature against the wearer's own baseline, in
+    # degrees Celsius (#3375): Garmin sends no temperature, only this difference.
+    # 0 is a figure (a night on the baseline) and it is negative as often as not.
+    # Garmin names the night by its morning (``calendarDate``), though the
+    # measuring starts the evening before: an entry without it would be filed
+    # by its start, a day early and beside the night the key sync stores, so
+    # it is not read.
+    if isinstance(entry.get('calendarDate'), str):
+        keep('skin_temperature_deviation', entry.get('avgDeviationCelsius'))
+
+
 # Push type -> how one of its entries is read. A type not listed here (stress,
-# epochs, activities...) is accepted and ignored: no approved Garmin mapping
+# epochs...) is accepted and ignored: no approved Garmin mapping
 # would store it.
 _READERS = {
     'dailies': _daily,
@@ -532,7 +708,15 @@ _READERS = {
     'allDayRespiration': _respiration,
     'respiration': _respiration,
     'userMetrics': _user_metrics,
+    'bodyComps': _body_comp,
+    'bloodPressures': _blood_pressure,
+    'activities': _activity,
+    'healthSnapshot': _health_snapshot,
+    'skinTemp': _skin_temp,
 }
+
+# Readings whose day value is the sum of the day's summaries, not their mean.
+SUMMED_READINGS = frozenset({'workout_minutes'})
 
 
 def read_push(payload, today=None):
@@ -540,7 +724,8 @@ def read_push(payload, today=None):
 
     Never raises on the body's shape: Garmin sends again whatever is not
     answered 200, so a body with nothing this can read is read as nothing.
-    A user's day keeps the last value a body gives for a metric. Pulse ox and
+    A user's day keeps the last value a body gives for a metric, or for a
+    measurement taken at a moment (a weigh-in) the latest one. Pulse ox and
     respiration are different: they arrive as readings in several summaries
     across a day, over several pushes, so they are returned as each summary's
     ``(sum, count)`` for the caller to add to what earlier pushes held
@@ -556,6 +741,7 @@ def read_push(payload, today=None):
     earliest, latest = today - MAX_PUSH_DAY_AGE, today + timedelta(days=1)
 
     found = defaultdict(dict)        # user id -> {(metric, day): value}
+    taken = defaultdict(dict)        # user id -> {(metric, day): when it was measured}
     readings = defaultdict(lambda: defaultdict(dict))   # user id -> {(metric, day): {summary: (sum, count)}}
 
     def entries(kind):
@@ -571,10 +757,22 @@ def read_push(payload, today=None):
             if day is None or not earliest <= day <= latest:
                 continue
 
-            def keep(metric_key, value, user_id=user_id, day=day):
+            # A measurement taken at a moment (a weigh-in, a blood pressure):
+            # two of one day are both in the body, in no promised order, and
+            # the day's value is the later one, not whichever is listed last.
+            moment = _number(entry.get('measurementTimeInSeconds'))
+
+            def keep(metric_key, value, user_id=user_id, day=day, moment=moment):
                 value = _number(value)
-                if value is not None:
-                    found[user_id][(metric_key, day)] = round(value, 2)
+                if value is None:
+                    return
+                key = (metric_key, day)
+                held = taken[user_id].get(key)
+                if moment is not None and held is not None and moment < held:
+                    return
+                found[user_id][key] = round(value, 2)
+                if moment is not None:
+                    taken[user_id][key] = moment
 
             def average(metric_key, values, user_id=user_id, day=day, entry=entry):
                 total, count = _total(values)
@@ -610,7 +808,12 @@ def merge_readings(stored, incoming, today=None):
               for day, metrics in (stored if isinstance(stored, dict) else {}).items()
               if isinstance(metrics, dict)}
     samples = []
+    cutoff = ((today or timezone.now().date()) - timedelta(days=READINGS_KEPT_DAYS)).isoformat()
     for (metric_key, day), summaries in incoming.items():
+        if metric_key in SUMMED_READINGS and day.isoformat() < cutoff:
+            # The day's other summaries are no longer held, so this one alone
+            # would replace the day's total with a part of it.
+            continue
         held = stored.setdefault(day.isoformat(), {}).setdefault(metric_key, {})
         for summary, (total, count) in summaries.items():
             held[summary] = [round(total, 4), count]
@@ -620,8 +823,8 @@ def merge_readings(stored, incoming, today=None):
         if readings:
             samples.append(WearableSample(
                 metric_key=metric_key, date=day,
-                value=round(sum(pair[0] for pair in totals) / readings, 2)))
-    cutoff = ((today or timezone.now().date()) - timedelta(days=READINGS_KEPT_DAYS)).isoformat()
+                value=round(sum(pair[0] for pair in totals)
+                            / (1 if metric_key in SUMMED_READINGS else readings), 2)))
     stored = {day: metrics for day, metrics in stored.items() if day >= cutoff}
     return stored, samples
 

@@ -12,7 +12,7 @@ or Docker Engine + Docker Compose v2 (Linux). No other dependencies required.
 
 ```bash
 # 1. Clone the repo
-git clone https://github.com/healthkey-ai/promop.git
+git clone https://github.com/phrame-org/promop.git
 cd promop
 
 # 2. Create your environment file

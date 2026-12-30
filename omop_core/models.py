@@ -85,6 +85,15 @@ class Organization(models.Model):
         default=False,
         help_text="When true, patients may self-register via the org's public page.",
     )
+    allows_patient_only_signup = models.BooleanField(
+        default=False,
+        help_text="When true, anyone may self-register as a patient of this org "
+                  "(listed in the sign-up directory the mobile apps read) and "
+                  "receives ONLY the 'patient' role: their own record, never the "
+                  "org's other patients. Safe for a real org, unlike "
+                  "allows_patient_signup (public demo), which makes every signup "
+                  "a doctor. The two are mutually exclusive.",
+    )
     requires_signup_declarations = models.BooleanField(
         default=False,
         help_text="When true, a member accepting an invitation to a record of this org must "
@@ -616,9 +625,9 @@ class Concept(models.Model):
     invalid_reason = models.CharField(max_length=1, null=True, blank=True)
     # Provenance of the row. NULL = loaded from an external vocabulary release
     # (Athena: HemOnc, RxNorm, LOINC, SNOMED, ...). 'HealthKey' = authored or
-    # minted locally (HK-* vocabularies, FHIR-upload quarantine rows, and
+    # minted locally (phrame-* vocabularies, FHIR-upload quarantine rows, and
     # future HealthKey-curated CSV loads). Consumers mirroring the vocabulary
-    # tables can filter on this single column regardless of which HK-*
+    # tables can filter on this single column regardless of which phrame-*
     # vocabulary a local row lives in.
     source = models.CharField(
         max_length=50, null=True, blank=True, db_index=True,
@@ -985,11 +994,11 @@ class Person(models.Model):
         return primary.language_concept.concept_name if primary else None
 
 
-_LANGUAGE_CAPABILITY_VOCABULARY = 'HK-Language'
+_LANGUAGE_CAPABILITY_VOCABULARY = 'phrame-language'
 
 
 def _language_capability_concept_id(skill_level):
-    """concept_id of the HK-Language code for a capability, or None.
+    """concept_id of the phrame-language code for a capability, or None.
 
     Resolved by (vocabulary_id, concept_code) -- never by concept_name, which is
     the rule in docs/vocabularies.md and the defect in #812. Returns None when
@@ -1050,14 +1059,14 @@ class PersonLanguageSkill(models.Model):
     # The coded form of skill_level, mirroring OMOP's value_as_concept /
     # value_source_value pairing: skill_level stays the raw value the row was
     # written with, skill_concept is what it resolves to. Nullable because a row
-    # can be written before the HK-Language concepts are seeded -- a fresh
+    # can be written before the phrame-language concepts are seeded -- a fresh
     # database runs migrations in order, and nothing should fail because the
     # mint has not landed yet. save() fills it in when it can.
     skill_concept = models.ForeignKey(
         Concept, on_delete=models.PROTECT, null=True, blank=True,
         related_name='person_language_skill_levels',
         db_column='skill_concept_id',
-        help_text="HK-Language concept coding skill_level")
+        help_text="phrame-language concept coding skill_level")
     is_primary = models.BooleanField(
         default=False, db_default=False,
         help_text="Is this the person's primary language?")
@@ -2187,7 +2196,7 @@ class SourceCodeConceptMapping(models.Model):
     The direction never reverses: a code encountered in a FHIR bundle, a paper
     lab report, or a clinician's note on the left; the OMOP concept it means on
     the right.  The destination is either an existing Athena concept or one
-    minted locally under an ``HK-*`` vocabulary when Athena has nothing for it.
+    minted locally under an ``phrame-*`` vocabulary when Athena has nothing for it.
 
     Ingest reads this table (``services/code_mapping.resolve_source_code``), so
     a row here is not a note — it decides what a later import resolves to, and
@@ -2221,7 +2230,7 @@ class SourceCodeConceptMapping(models.Model):
         help_text=(
             'External code system the code arrived in (ICD10CM, LOINC, SNOMED, '
             'NDC, ...). Blank means uncoded — a paper lab test name or free '
-            'text from a note, which is legitimate and common. Never an HK-* '
+            'text from a note, which is legitimate and common. Never an phrame-* '
             'vocabulary: those are minting destinations, not source systems.'
         ),
     )
@@ -2423,7 +2432,7 @@ class SourceCodeConceptMapping(models.Model):
     destination_vocabulary_id = models.CharField(
         max_length=20, blank=True, default='', db_index=True,
         help_text=(
-            "Vocabulary of the destination concept. An HK-* value means the "
+            "Vocabulary of the destination concept. An phrame-* value means the "
             "concept was minted locally; a standard vocabulary (SNOMED, LOINC, "
             "...) means a curator re-pointed it at real Athena content."
         ),
@@ -2436,7 +2445,7 @@ class SourceCodeConceptMapping(models.Model):
         Concept, on_delete=models.DO_NOTHING, null=True, blank=True,
         related_name='sccm_destination_units', db_constraint=False,
         help_text=(
-            'UCUM or HK-Units concept for the destination unit. '
+            'UCUM or phrame-units concept for the destination unit. '
             'Per-mapping, not per-destination-concept.'
         ),
     )
@@ -2493,7 +2502,7 @@ class SourceCodeConceptMapping(models.Model):
     )
     origin_system = models.CharField(
         max_length=50, blank=True, default='',
-        help_text="Ingest channel that raised it, e.g. 'fhir-upload', 'hk-labs'.",
+        help_text="Ingest channel that raised it, e.g. 'fhir-upload', 'phrame-labs'.",
     )
     suggest_strategy = models.CharField(
         max_length=10, blank=True, default='',
@@ -2626,6 +2635,13 @@ class SourceCodeConceptMapping(models.Model):
                 fields=['organization', 'source_vocabulary_id', 'source_code'],
                 name='ix_sccm_org_source_code',
             ),
+            # The resolver matches codes with source_code__iexact, which Django
+            # compiles to UPPER(source_code::text) = UPPER(...). The index above
+            # cannot serve that expression, so without this one every lookup
+            # was a scan of the table (#3381). The expression leads so lookups
+            # that do not name a vocabulary use it too.
+            models.Index(Upper('source_code'), 'source_vocabulary_id',
+                         name='ix_sccm_upper_code'),
             models.Index(fields=['target_concept', 'status'], name='ix_sccm_target_status'),
             models.Index(fields=['destination_vocabulary_id', 'status'], name='ix_sccm_dest_status'),
             GinIndex(OpClass(Upper('source_code_description'), name='gin_trgm_ops'),
@@ -2648,14 +2664,14 @@ class SourceCodeConceptMapping(models.Model):
         ]
 
     def clean(self):
-        # An HK-* vocabulary is where we mint destinations. Accepting one as a
+        # An phrame-* vocabulary is where we mint destinations. Accepting one as a
         # source system is what produced the self-mappings this model shipped
-        # with (HK-Wearable:CODE -> the very concept carrying that code), which
+        # with (phrame-wearable:CODE -> the very concept carrying that code), which
         # map nothing. Reject it at the model so no path can reintroduce them.
-        if (self.source_vocabulary_id or '').startswith('HK-'):
+        if (self.source_vocabulary_id or '').startswith('phrame-'):
             raise ValidationError({
                 'source_vocabulary_id': (
-                    'HK-* vocabularies are minting destinations, not source '
+                    'phrame-* vocabularies are minting destinations, not source '
                     'code systems. Leave this blank for an uncoded source.'
                 ),
             })
@@ -2886,7 +2902,7 @@ class RegimenMappingGap(models.Model):
     validated HemOnc (or other licensed-vocabulary) concept at ingest time.
 
     One row per (source_system, normalized_name).  Unmatched names are
-    quarantined under a local HK-* vocabulary (never HemOnc); this table is the
+    quarantined under a local phrame-* vocabulary (never HemOnc); this table is the
     operational queue for curation — either a future vocabulary release adds the
     regimen upstream, or a HealthKey-authored concept is published for it.
     """
@@ -2921,7 +2937,7 @@ class RegimenMappingGap(models.Model):
         Concept, on_delete=models.SET_NULL, null=True, blank=True,
         related_name='mapping_gaps_quarantined',
         db_column='quarantine_concept_id',
-        help_text="HK-* quarantine concept minted for this name, if any",
+        help_text="phrame-* quarantine concept minted for this name, if any",
     )
     status = models.CharField(
         max_length=20, choices=STATUS_CHOICES, default=STATUS_UNMATCHED, db_index=True,
@@ -3637,7 +3653,7 @@ class SupportiveTherapyCourse(models.Model):
 class WearableUpload(models.Model):
     """Tracks each wearable file upload so patients can review upload history."""
     person = models.ForeignKey(Person, on_delete=models.CASCADE, related_name='wearable_uploads')
-    device_type = models.CharField(max_length=10)  # 'garmin' | 'apple' | 'android' | 'oura'
+    device_type = models.CharField(max_length=10)  # 'garmin' | 'apple' | 'watch' (an Apple Watch's own records, #3390) | 'android' | 'oura' | 'whoop'
     filename = models.CharField(max_length=255)
     samples_created = models.IntegerField(default=0)
     duplicates_skipped = models.IntegerField(default=0)
@@ -3745,6 +3761,49 @@ class OuraConnection(models.Model):
         return f'Oura connection for person {self.person_id}'
 
 
+class WhoopConnection(models.Model):
+    """A patient's WHOOP account, linked by OAuth.
+
+    The patient approved this deployment's WHOOP app on WHOOP's consent page.
+    The server then reads their days from WHOOP's API when they open the
+    Wearables tab or press Sync, and every few hours in the background
+    (``omop_core/services/whoop_oauth.py``), as it does an Oura account's:
+    nothing is pushed, so there is no account id to
+    route by and no uniqueness to hold beyond one connection per record.
+
+    The tokens are stored encrypted under the wearable token key
+    (``garmin_oauth.encrypt``, ``GARMIN_TOKEN_KEY``, in no database) and never
+    leave the server. WHOOP's refresh tokens are single use, so a refresh saves
+    both under this row's lock.
+
+    System data: it belongs to this deployment's app registration, so it is
+    never copied between instances, and it goes with the person.
+    """
+    person = models.OneToOneField(
+        Person, on_delete=models.CASCADE, related_name='whoop_connection',
+    )
+    access_token = models.TextField(blank=True, default='')
+    refresh_token = models.TextField(blank=True, default='')
+    access_expires_at = models.DateTimeField(null=True, blank=True)
+    tokens_updated_at = models.DateTimeField(null=True, blank=True)
+    connected_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+        null=True, blank=True, related_name='whoop_connections',
+    )
+    # Set again when the patient connects again: it is this account's link.
+    connected_at = models.DateTimeField(default=timezone.now)
+    # When a sync last finished, and the last day it read to. The next one
+    # starts a few days before it (recent days are revised as they are scored).
+    last_sync_at = models.DateTimeField(null=True, blank=True)
+    synced_through = models.DateField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'whoop_connection'
+
+    def __str__(self):
+        return f'WHOOP connection for person {self.person_id}'
+
+
 class GarminPersonalKey(models.Model):
     """A patient's Garmin Connect Personal API key, saved for later syncs (#2834).
 
@@ -3817,6 +3876,11 @@ class OpenWearablesConnection(models.Model):
     # HealthKit rarely says where a record was taken, and a step at 23:30
     # belongs to that evening, not to the next day in UTC.
     time_zone = models.CharField(max_length=64, blank=True, default='')
+    # What this phone sends that the server does not read (#2963):
+    # {record type: {"records": count so far, "first_seen": ISO, "last_seen": ISO}}.
+    # Counts and dates only, never a value. An administrator reads it to see
+    # which types are worth mapping.
+    unrecognized_types = models.JSONField(default=dict, blank=True)
 
     class Meta:
         db_table = 'open_wearables_connection'
@@ -3854,8 +3918,14 @@ class OpenWearablesDay(models.Model):
     value is stored as patient data, so this keeps the running total and count
     and, while the day is open, the short key and value of each record counted
     (``seen``): a repeat is then harmless, and a record a Health Connect
-    writer updated in place moves the total by the difference. No record's
-    time is kept.
+    writer updated in place moves the total by the difference. A record's
+    time is kept in two cases. A summed metric's record from a named source has
+    ``[start, end, source tag]`` beside its value, under ``seen['times'][key]``,
+    so that a sample its app deleted and wrote again under a new id replaces
+    the earlier one instead of adding to it; the replaced one's entry becomes
+    ``[source tag]`` (#3394, ``apply_readings``). The night's sleep spans (``sleep_awake``, ``sleep_time_in_bed`` and the
+    internal ``sleep_night_asleep``) are ``[start, end, source]``, so overlaps
+    count once (#3309).
 
     A day nothing more is expected for is closed (``close_idle_days``): its
     keys are dropped and later records for it are ignored, so the keys do not
@@ -3864,12 +3934,18 @@ class OpenWearablesDay(models.Model):
     connection = models.ForeignKey(
         OpenWearablesConnection, on_delete=models.CASCADE, related_name='days',
     )
-    device_type = models.CharField(max_length=10)       # 'apple' | 'android'
+    device_type = models.CharField(max_length=10)       # 'apple' | 'android' | 'watch' (#3390)
     metric_key = models.CharField(max_length=40)
     day = models.DateField()
     total = models.FloatField(default=0)
     count = models.PositiveIntegerField(default=0)
     seen = models.JSONField(default=dict, blank=True)
+    #: ``{source: [total, count]}``: what each writer (iPhone, watch, a ring that
+    #: writes into Health) holds for the day: of the records that still count
+    #: (not the ones a later record replaced). A cumulative metric's day value is
+    #: the largest of these, not their sum. A day counted before sources were
+    #: kept is empty here, and its ``total`` stands.
+    by_source = models.JSONField(default=dict, blank=True)
     closed = models.BooleanField(default=False)
     updated_at = models.DateTimeField(default=timezone.now)
 
@@ -3885,6 +3961,44 @@ class OpenWearablesDay(models.Model):
 
     def __str__(self):
         return f'{self.device_type} {self.metric_key} {self.day} of connection {self.connection_id}'
+
+
+class WearableWorkout(models.Model):
+    """One recorded activity from one device: a run, a ride, a strength session.
+
+    The day totals (``workout_minutes``, ``workout_count``) are what the
+    Wearables tab averages; this keeps the sessions behind them so the
+    Workouts tab can list them. One row per ``(person, source, external_id)``,
+    so a sync sent again, or read again from the provider, updates the row
+    instead of adding one.
+
+    System data: never copied between instances, and it goes with the person.
+    """
+    person = models.ForeignKey(Person, on_delete=models.CASCADE, related_name='wearable_workouts')
+    #: The device vocabulary the Wearables tab names a source by: Apple,
+    #: HealthConnect, Garmin, Oura, Whoop.
+    source = models.CharField(max_length=20)
+    external_id = models.CharField(max_length=128)
+    activity_type = models.CharField(max_length=64, default='other')
+    title = models.CharField(max_length=200, blank=True, default='')
+    start = models.DateTimeField()
+    end = models.DateTimeField()
+    duration_minutes = models.FloatField()
+    distance_km = models.FloatField(null=True, blank=True)
+    active_energy_kcal = models.FloatField(null=True, blank=True)
+    avg_heart_rate = models.FloatField(null=True, blank=True)
+    max_heart_rate = models.FloatField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'wearable_workout'
+        constraints = [
+            models.UniqueConstraint(fields=['person', 'source', 'external_id'], name='uq_wearable_workout'),
+        ]
+        indexes = [models.Index(fields=['person', '-start'], name='ix_wearable_workout_person')]
+
+    def __str__(self):
+        return f'{self.source} {self.activity_type} {self.start:%Y-%m-%d %H:%M} of person {self.person_id}'
 
 
 class TherapyHistoryAttestation(models.Model):
@@ -4046,7 +4160,8 @@ class PatientRecord(models.Model):
     # Disease information
     disease = models.TextField(blank=True, null=True)
     stage = models.TextField(blank=True, null=True)
-    karnofsky_performance_score = models.IntegerField(blank=True, null=True, default=100)
+    # No default: an unassessed patient has no Karnofsky score, not a perfect one.
+    karnofsky_performance_score = models.IntegerField(blank=True, null=True)
     ecog_performance_status = models.IntegerField(blank=True, null=True)
     no_other_active_malignancies = models.BooleanField(blank=True, null=True, default=None)
     active_malignancies = models.JSONField(
@@ -4054,7 +4169,10 @@ class PatientRecord(models.Model):
         help_text="List of currently active malignancies",
     )
     no_pre_existing_conditions = models.BooleanField(blank=True, null=True)
-    preexisting_conditions = models.JSONField(blank=True, null=True, default=list, help_text="List of pre-existing condition categories from PreExistingConditionCategory vocabulary")
+    # Null is "not recorded"; an empty list is a recorded "none". The active
+    # formula for no_pre_existing_conditions (@count(...) == 0) is null for a null
+    # list, so the default must not be an empty list.
+    preexisting_conditions = models.JSONField(blank=True, null=True, default=None, help_text="List of pre-existing condition categories from PreExistingConditionCategory vocabulary")
     peripheral_neuropathy_grade = models.IntegerField(blank=True, null=True)
 
     # Organ-function adequacy: the patient's own qualitative answers, not a
@@ -4168,8 +4286,8 @@ class PatientRecord(models.Model):
     # Component drug concept_ids per therapy line (issues #189/#231).
     # Each line's set is the union of:
     #   1. HemOnc regimen→component expansion via concept_relationship
-    #      ('Has cytotoxic chemo'/'Has targeted therapy'/'Has immunotherapy'/
-    #       'Has steroid tx'/'Has hormonal tx'), and
+    #      (lot_regimens.HEMONC_COMPONENT_RELATIONSHIP_IDS under the rules in
+    #      lot_regimens.regimen_components), and
     #   2. the line's DrugExposure drug concept_ids,
     # leveled to ingredients by also including 'Maps to' and 'Has ingredient'
     # targets, so consumers (EXACT/SoC) can match by plain concept_id overlap.
@@ -4462,6 +4580,7 @@ class PatientRecord(models.Model):
     monoclonal_protein_serum = models.DecimalField(decimal_places=2, max_digits=10, blank=True, null=True)
     monoclonal_protein_urine = models.DecimalField(decimal_places=2, max_digits=10, blank=True, null=True)
     lactate_dehydrogenase_level = models.IntegerField(blank=True, null=True)
+    # Nullable: no recorded result is unknown, not a negative answer.
     pulmonary_function_test_result = models.BooleanField(blank=True, null=True)
     bone_imaging_result = models.BooleanField(blank=True, null=True)
     # Values like 4.2% are routine and 60% is a decision point.
@@ -4472,6 +4591,8 @@ class PatientRecord(models.Model):
     consent_capability = models.BooleanField(help_text="Does the patient have cognitive ability to consent?", blank=True, null=True, default=None)
     caregiver_availability_status = models.BooleanField(help_text="Is there an available caregiver for the patient?", blank=True, null=True, default=None)
     contraceptive_use = models.BooleanField(help_text="Does the patient use contraceptives?", blank=True, null=True, default=None)
+    # These two are nullable together: an active formula writes the first from
+    # the second, and it yields null for a null input.
     no_pregnancy_or_lactation_status = models.BooleanField(help_text="Computed from pregnancy_status and breastfeeding_status. Does the patient self assess as not pregnant or lactating?", blank=True, null=True, default=None)
     pregnancy_test_result = models.BooleanField(help_text="Does the female patient of childbearing age have a negative test result for pregnancy?", blank=True, null=True)
     pregnancy_status = models.TextField(blank=True, null=True, help_text="Patient-reported pregnancy status (LOINC 82810-3). Not pregnant / Pregnant / Unknown.")
@@ -4571,6 +4692,26 @@ class PatientRecord(models.Model):
     active_energy_per_day_30d = models.DecimalField(max_digits=7, decimal_places=1, blank=True, null=True, help_text="Mean daily active energy burned over last 30 days (kcal)")
     basal_energy_per_day_30d = models.DecimalField(max_digits=7, decimal_places=1, blank=True, null=True, help_text="Mean daily basal energy burned over last 30 days (kcal)")
     body_mass_avg_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean body mass over last 30 days (kg)")
+    deep_sleep_hours_avg_30d = models.DecimalField(max_digits=4, decimal_places=1, blank=True, null=True, help_text="Mean nightly deep sleep over last 30 days (hours)")
+    light_sleep_hours_avg_30d = models.DecimalField(max_digits=4, decimal_places=1, blank=True, null=True, help_text="Mean nightly light sleep over last 30 days (hours)")
+    rem_sleep_hours_avg_30d = models.DecimalField(max_digits=4, decimal_places=1, blank=True, null=True, help_text="Mean nightly REM sleep over last 30 days (hours)")
+    awake_hours_avg_30d = models.DecimalField(max_digits=4, decimal_places=1, blank=True, null=True, help_text="Mean nightly time awake over last 30 days (hours)")
+    heart_rate_mean_avg_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean of the daily mean heart rate over last 30 days (bpm)")
+    heart_rate_max_avg_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean of the daily maximum heart rate over last 30 days (bpm)")
+    heart_rate_min_avg_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean of the daily minimum heart rate over last 30 days (bpm)")
+    sedentary_hours_per_day_30d = models.DecimalField(max_digits=4, decimal_places=1, blank=True, null=True, help_text="Mean daily sedentary time over last 30 days (hours)")
+    body_bmi_avg_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean BMI reported by a scale over last 30 days (kg/m2)")
+    body_fat_pct_avg_30d = models.DecimalField(max_digits=4, decimal_places=1, blank=True, null=True, help_text="Mean body fat percentage over last 30 days (%)")
+    systolic_bp_avg_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean systolic blood pressure from a cuff over last 30 days (mmHg)")
+    diastolic_bp_avg_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean diastolic blood pressure from a cuff over last 30 days (mmHg)")
+    time_in_bed_hours_avg_30d = models.DecimalField(max_digits=4, decimal_places=1, blank=True, null=True, help_text="Mean nightly time in bed over last 30 days (hours)")
+    body_water_pct_avg_30d = models.DecimalField(max_digits=4, decimal_places=1, blank=True, null=True, help_text="Mean body water percentage from a scale over last 30 days (%)")
+    muscle_mass_kg_avg_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean muscle mass from a scale over last 30 days (kg)")
+    bone_mass_kg_avg_30d = models.DecimalField(max_digits=4, decimal_places=1, blank=True, null=True, help_text="Mean bone mass from a scale over last 30 days (kg)")
+    workout_minutes_per_day_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean workout time over the days with a workout in last 30 days (minutes)")
+    sleep_efficiency_pct_avg_30d = models.DecimalField(max_digits=4, decimal_places=1, blank=True, null=True, help_text="Mean nightly sleep efficiency (time asleep as a share of time in bed) over last 30 days (%)")
+    total_energy_per_day_30d = models.DecimalField(max_digits=6, decimal_places=0, blank=True, null=True, help_text="Mean daily total energy expenditure, resting and active, over last 30 days (kcal)")
+    skin_temp_deviation_avg_30d = models.DecimalField(max_digits=4, decimal_places=2, blank=True, null=True, help_text="Mean nightly skin temperature against the wearer's own baseline over last 30 days (degrees Celsius, negative when below it)")
 
     # Remission and washout periods
     remission_duration_min = models.TextField(blank=True, null=True)
@@ -4900,6 +5041,12 @@ class PatientRecord(models.Model):
             models.Index(fields=["-updated_at"], name="ix_pr_updated_at"),
             models.Index(fields=["organization", "-updated_at"], name="ix_pr_org_updated_at"),
             models.Index(Upper("email"), name="ix_pr_email_upper"),
+            # #2973: "which records have a pending edit of this field" is a
+            # containment test (user_edited_fields @> '["<field>"]') made once
+            # per approved field mapping saved, by the medication-context
+            # backfill and by created-field removal. Default jsonb_ops, so it
+            # serves @> and would serve ? as well.
+            GinIndex(fields=["user_edited_fields"], name="ix_pr_user_edited_fields"),
         ]
         constraints = [
             models.CheckConstraint(
@@ -5447,6 +5594,14 @@ class FieldConceptMapping(models.Model):
             'OMOP rows.'
         ),
     )
+    read_only = models.BooleanField(
+        default=False, db_default=False,
+        help_text=(
+            'A mapped field is editable by default. Set, the field is shown but '
+            'cannot be typed into: the writable descriptor reports it read-only '
+            'and a PATCH of it is refused. Ingest and derivation still fill it.'
+        ),
+    )
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='proposed')
     reviewer = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
@@ -5469,6 +5624,51 @@ class FieldConceptMapping(models.Model):
 
     def __str__(self):
         return f"{self.field_name} → {self.vocabulary_id}:{self.concept_code} ({self.status})"
+
+
+class FieldConceptMappingConcept(models.Model):
+    """A further concept that feeds a field beside its mapping's own (#3008).
+
+    A ``FieldConceptMapping`` names one *primary* concept: the one an edit is
+    written under. Sources code the same fact under several, so a curator can
+    attach more. An **approved** one is read by derivation exactly as the
+    primary is (same table, same value column), and the latest fact across the
+    primary and these wins. Writes still go to the primary only. The row shares
+    its mapping's ``omop_table`` and ``value_kind``.
+    """
+    mapping = models.ForeignKey(
+        FieldConceptMapping, on_delete=models.CASCADE, related_name='additional_concepts',
+    )
+    concept = models.ForeignKey(
+        Concept, on_delete=models.PROTECT, related_name='+',
+    )
+    source_value = models.CharField(
+        max_length=100, blank=True, default='', db_default='',
+        help_text='The *_source_value the fact is keyed by; the concept code when blank.',
+    )
+    status = models.CharField(
+        max_length=20, choices=FieldConceptMapping.STATUS_CHOICES, default='proposed',
+    )
+    reviewer = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+        null=True, blank=True, related_name='+',
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'field_concept_mapping_concept'
+        ordering = ['mapping_id', 'id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['mapping', 'concept', 'source_value'],
+                name='uq_field_mapping_concept_key',
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.mapping.field_name} + concept {self.concept_id} ({self.status})"
 
 
 class ConceptMappingPriority(models.Model):

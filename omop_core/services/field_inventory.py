@@ -212,7 +212,7 @@ def screen_candidate(concept, vocabulary, as_of):
         # Concept.source's documented convention is NULL for external loads.
         # This is a mechanical convention, not proof of row-level lineage.
         'external_source_convention': source is None,
-        'external_vocabulary': not str(concept.get('vocabulary_id', '')).lower().startswith(('hk', 'healthkey')),
+        'external_vocabulary': not str(concept.get('vocabulary_id', '')).lower().startswith(('phrame', 'hk', 'healthkey')),
         'vocabulary_metadata_present': bool(vocabulary),
         'vocabulary_not_synthetic': bool(version) and not any(s in version.lower() for s in ('synthetic', 'benchmark', 'test seed')),
         'vocabulary_not_deprecated': bool(vocabulary) and not vocabulary.get('is_deprecated'),

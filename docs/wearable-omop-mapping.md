@@ -19,7 +19,7 @@ Apple export.zip ──► parse_apple_health_export ──┐
                      (_APPLE_TYPE_MAP)           │
                                                  ├──► WearableSample ──► one concept ──► Measurement
 Garmin .fit ────────► parse_garmin_fit ──────────┤   (metric_key,       (LOINC or       or Observation
-                     (FIT message handlers)      │    date, value)       HK-Wearable)    (by domain_id)
+                     (FIT message handlers)      │    date, value)       phrame-wearable)    (by domain_id)
 Garmin Connect API ─► fetch_daily_samples ───────┘
                      (daily summaries)
 ```
@@ -47,7 +47,7 @@ The canonical registry is `WEARABLE_CONCEPT_CODE` (`omop_core/services/mappings.
 per metric key; the concept code is the join point between the two device adapters.
 
 Despite most entries being LOINC, **this map is not LOINC-only** — five metrics have no LOINC
-equivalent and are minted locally under the `HK-Wearable` vocabulary. Concept resolution is
+equivalent and are minted locally under the `phrame-wearable` vocabulary. Concept resolution is
 therefore scoped by `(vocabulary_id, concept_code)` via `WEARABLE_CONCEPT_VOCAB`
 (`mappings.py:130`); a bare `concept_code` is ambiguous, since 852 codes are reused across
 vocabularies.
@@ -58,19 +58,19 @@ vocabularies.
 | `active_minutes` | 55411-3 | LOINC | 40758540 | **observation** | `min` | sum | `HKQuantityTypeIdentifierAppleExerciseTime` | `monitoring.active_time` ÷ 60; `session.total_timer_time` ÷ 60 |
 | `resting_hr` | 40443-4 | LOINC | 3040891 | measurement | `/min` | mean | `HKQuantityTypeIdentifierRestingHeartRate` (or derived, below) | `monitoring_hr_data.resting_heart_rate` (or derived, below) |
 | `hrv_sdnn` | 80404-7 | LOINC | 21491502 | measurement | `ms` | mean | `HKQuantityTypeIdentifierHeartRateVariabilitySDNN` | legacy `hrv.sdnn` only |
-| `hrv_rmssd` | HK-WEAR-HRV-RMSSD | **HK-Wearable** | 2029606354 | measurement | `ms` | mean | *(no source — Apple reports SDNN)* | `hrv_status_summary.weekly_average`/`last_night_average`; `hrv_value.value`; legacy `hrv.weekly_average` |
+| `hrv_rmssd` | phrame-wear-hrv-rmssd | **phrame-wearable** | 2029606354 | measurement | `ms` | mean | *(no source — Apple reports SDNN)* | `hrv_status_summary.weekly_average`/`last_night_average`; `hrv_value.value`; legacy `hrv.weekly_average` |
 | `spo2` | 59408-5 | LOINC | 40762499 | measurement | `%` | mean | `HKQuantityTypeIdentifierOxygenSaturation` | `spo2_data.reading_spo2`; fallback `session.saturated_hemoglobin_percent` |
 | `respiratory_rate` | 9279-1 | LOINC | 3024171 | measurement | `/min` | mean | `HKQuantityTypeIdentifierRespiratoryRate` | `respiration_rate.respiration_rate`; fallback `session.avg_respiration_rate` |
 | `sleep_duration` | 93832-4 | LOINC | 1002368 | **observation** | `h` | sum | `HKCategoryTypeIdentifierSleepAnalysis` (asleep spans only) | `sleep_level` timestamp spans; fallback `sleep_data.total_timer_time` ÷ 3600 |
 | `vo2_max` | 94122-9 | LOINC | 1002246 | measurement | `mL/kg/min` | mean | `HKQuantityTypeIdentifierVO2Max` | `session.enhanced_max_oxygen_consumption` → `vo2_max` |
 | `distance` | 112427-0 | LOINC | 648874 | measurement | `km` | sum | `HKQuantityTypeIdentifierDistanceWalkingRunning` | `monitoring.distance` ÷ 1000; `session.total_distance` ÷ 1000 |
 | `walking_speed` | 41957-2 | LOINC | 3032289 | measurement | `km/hr` | mean | `HKQuantityTypeIdentifierWalkingSpeed` | *(no source — see Gap A)* |
-| `walking_step_length` | HK-WEAR-STEP-LENGTH | **HK-Wearable** | 2029606350 | measurement | `cm` | mean | `HKQuantityTypeIdentifierWalkingStepLength` | *(no source)* |
-| `walking_double_support_pct` | HK-WEAR-DBL-SUPPORT | **HK-Wearable** | 2029606351 | measurement | `%` | mean | `HKQuantityTypeIdentifierWalkingDoubleSupportPercentage` | *(no source)* |
-| `walking_hr_avg` | HK-WEAR-WALK-HR | **HK-Wearable** | 2029606352 | measurement | `/min` | mean | `HKQuantityTypeIdentifierWalkingHeartRateAverage` | *(no source — see Gap A)* |
+| `walking_step_length` | phrame-wear-step-length | **phrame-wearable** | 2029606350 | measurement | `cm` | mean | `HKQuantityTypeIdentifierWalkingStepLength` | *(no source)* |
+| `walking_double_support_pct` | phrame-wear-dbl-support | **phrame-wearable** | 2029606351 | measurement | `%` | mean | `HKQuantityTypeIdentifierWalkingDoubleSupportPercentage` | *(no source)* |
+| `walking_hr_avg` | phrame-wear-walk-hr | **phrame-wearable** | 2029606352 | measurement | `/min` | mean | `HKQuantityTypeIdentifierWalkingHeartRateAverage` | *(no source — see Gap A)* |
 | `flights_climbed` | 100304-5 | LOINC | 1761351 | **observation** | `{flights}` | sum | `HKQuantityTypeIdentifierFlightsClimbed` | *(no source — see Gap A)* |
 | `active_energy` | 93819-1 | LOINC | 1001786 | measurement | `kcal` | sum | `HKQuantityTypeIdentifierActiveEnergyBurned` | `monitoring.active_calories`; `session.total_calories` |
-| `basal_energy` | HK-WEAR-BASAL-ENERGY | **HK-Wearable** | 2029606353 | measurement | `kcal` | sum | `HKQuantityTypeIdentifierBasalEnergyBurned` | `monitoring_info.resting_metabolic_rate` |
+| `basal_energy` | phrame-wear-basal-energy | **phrame-wearable** | 2029606353 | measurement | `kcal` | sum | `HKQuantityTypeIdentifierBasalEnergyBurned` | `monitoring_info.resting_metabolic_rate` |
 | `body_mass` | 29463-7 | LOINC | 3025315 | measurement | `kg` | mean | `HKQuantityTypeIdentifierBodyMass` | *(no source — see Gap A)* |
 
 Every code here has been verified against Athena to resolve to a concept whose `concept_name`
@@ -113,30 +113,30 @@ domain routed it to.
 Where a metric has no LOINC, the local mint **must** follow the project's quarantine convention
 (`omop_core/models.py:566`) — and all seven wearable mints do:
 
-- `vocabulary_id='HK-Wearable'` (declared in `concept_fixtures._VOCABULARIES`, and by migrations 0143 and 0343 for real deployments)
+- `vocabulary_id='phrame-wearable'` (declared in `concept_fixtures._VOCABULARIES`, and by migrations 0143 and 0343 for real deployments)
 - `source='HealthKey'`
-- an `HK-*`-shaped `concept_code`
+- an `phrame-*`-shaped `concept_code`
 - `concept_id >= 2,000,000,000` — OHDSI reserves that range for locally-authored concepts, and
   Athena never allocates there
 
 The ids are allocated contiguously from `_HK_WEARABLE_ID_BASE = 2_029_606_350`
-(`omop_core/concept_fixtures.py`), continuing the existing `HK-Labs` block. New wearable mints should
+(`omop_core/concept_fixtures.py`), continuing the existing `phrame-labs` block. New wearable mints should
 continue upward from there.
 
 | concept_id | Code | Domain | Minted by | Used by |
 |---|---|---|---|---|
-| 2029606350 | HK-WEAR-STEP-LENGTH | Measurement | 0143 | runtime registry, OpenWearables seed |
-| 2029606351 | HK-WEAR-DBL-SUPPORT | Measurement | 0143 | runtime registry, OpenWearables seed |
-| 2029606352 | HK-WEAR-WALK-HR | Measurement | 0143 | runtime registry, OpenWearables seed |
-| 2029606353 | HK-WEAR-BASAL-ENERGY | Measurement | 0143 | runtime registry, OpenWearables seed |
-| 2029606354 | HK-WEAR-HRV-RMSSD | Measurement | 0143 | runtime registry, OpenWearables seed |
-| 2029606355 | HK-WEAR-OW-WORKOUT-EFFORT | Observation | 0343 | OpenWearables seed only |
-| 2029606356 | HK-WEAR-OW-CARDIO-AGE | Measurement | 0343 | OpenWearables seed only |
+| 2029606350 | phrame-wear-step-length | Measurement | 0143 | runtime registry, OpenWearables seed |
+| 2029606351 | phrame-wear-dbl-support | Measurement | 0143 | runtime registry, OpenWearables seed |
+| 2029606352 | phrame-wear-walk-hr | Measurement | 0143 | runtime registry, OpenWearables seed |
+| 2029606353 | phrame-wear-basal-energy | Measurement | 0143 | runtime registry, OpenWearables seed |
+| 2029606354 | phrame-wear-hrv-rmssd | Measurement | 0143 | runtime registry, OpenWearables seed |
+| 2029606355 | phrame-wear-ow-workout-effort | Observation | 0343 | OpenWearables seed only |
+| 2029606356 | phrame-wear-ow-cardio-age | Measurement | 0343 | OpenWearables seed only |
 
 The last two are vendor scores (an estimated workout effort and a cardiovascular age) that are not
 comparable across vendors, so they get a local concept rather than a generic LOINC or SNOMED one.
 No runtime metric uses them. 0343 matches on `(vocabulary_id, concept_code)`, not on the id as
-0143 does: a HealthKey-minted id is not guaranteed to agree across instances, so it keeps a concept
+0143 does: a PHRAME-minted id is not guaranteed to agree across instances, so it keeps a concept
 that is already present at whatever id it has and only fills in a missing `source`.
 
 **Never mint a real LOINC code under `vocabulary_id='LOINC'`.** Doing so creates a duplicate
@@ -198,10 +198,10 @@ the one seeded (#2595):
 | `forced_vital_capacity` | LOINC 19870-5 Forced vital capacity | LOINC 19868-9 (by Spirometry) |
 | `peak_expiratory_flow_rate` | LOINC 33452-4 Maximum expiratory gas flow | LOINC 19935-6 (by Peak flow meter) |
 | `flights_climbed` | LOINC 100304-5 | none |
-| `walking_step_length` | HK-WEAR-STEP-LENGTH | none |
-| `walking_double_support_percentage` | HK-WEAR-DBL-SUPPORT | none |
-| `walking_heart_rate_average` | HK-WEAR-WALK-HR | none |
-| `heart_rate_variability_rmssd` | HK-WEAR-HRV-RMSSD | none |
+| `walking_step_length` | phrame-wear-step-length | none |
+| `walking_double_support_percentage` | phrame-wear-dbl-support | none |
+| `walking_heart_rate_average` | phrame-wear-walk-hr | none |
+| `heart_rate_variability_rmssd` | phrame-wear-hrv-rmssd | none |
 | `air_temperature` | SNOMED 250825003 Ambient temperature | none |
 | `blood_alcohol_content` | SNOMED 54791000237107 Ethanol mass concentration in blood | none |
 
@@ -335,9 +335,9 @@ A blank means "not yet described", not "none": a curator who clears a category, 
 or metric key gets it back from the next fill, which for the device seed is every vocabulary
 load (`load_athena_vocabularies` runs it). A value a curator changed is never replaced.
 
-**After deploying the columns.** Nothing runs `seed_openwearables_mappings` or
-`seed_hl7_phr_mappings` automatically, so on an instance seeded earlier those rows show a blank
-Category and Metric until both commands are run with `--update-seeded`:
+**After deploying the columns.** Each deploy runs `ensure_wearable_mappings`, which creates the
+rows these seeds lack but never updates one that exists, so on an instance seeded earlier those
+rows show a blank Category and Metric until both commands are run with `--update-seeded`:
 
 ```bash
 python manage.py seed_openwearables_mappings --update-seeded --dry-run
@@ -364,12 +364,17 @@ tab (`WEARABLE_SOURCE_VOCABULARIES`):
 
 | Source vocabulary | Source code | Example | Rows |
 |---|---|---|---|
-| `HL7-PHR` | the HL7 PHR code value | `stepCount` | 122 |
-| `Apple` | the HealthKit identifier | `HKQuantityTypeIdentifierHeartRate` | 60 |
+| `HL7-PHR` | the HL7 PHR code value | `stepCount` | 161 |
+| `Apple` | the HealthKit identifier | `HKQuantityTypeIdentifierForcedVitalCapacity` | 44 |
 | `HealthConnect` | the Health Connect record type | `HeartRateRecord` | 35 |
 
 Every row has status `proposed`, provenance (`origin_system`) `HL7 PHR` — the table is where
 the code's association with a metric comes from — and no reviewer. The command never approves.
+Each source code has one owner (#3338): this command runs last and holds only the codes the
+other seeders do not, so a HealthKit or Health Connect code `seed_wearable_device_mappings`
+holds (approved or proposed) is left to it. Each row takes the proposal's unit as its
+destination unit where the proposal names one and the UCUM concept is loaded; 77 rows
+(symptoms and the like) have no unit in the proposal.
 
 ### What is seeded
 
@@ -389,10 +394,10 @@ or Health Connect row.
 
 A code is seeded only where the proposal names a single code for the metric:
 
-- A HealthKit identifier `seed_wearable_device_mappings` already seeds is skipped. Those 17
-  rows are approved, are what the Apple adapter resolves through, and are never read or written
-  by this command. The 60 `Apple` rows it adds are proposed, so `resolve_wearable_mappings`
-  does not see them.
+- A HealthKit identifier `seed_wearable_device_mappings` holds is skipped, whichever of its lists
+  it sits in (the 17 approved codes the Apple adapter resolves through, the phone sync's, RMSSD and
+  night codes, approved or proposed). Those rows are never read or written by this command. The 44
+  `Apple` rows it adds are proposed, so `resolve_wearable_mappings` does not see them.
 - An HL7 cell that is a note (`sleepAHI (related)`), a pair (`cyclingCadence / stepsCadence`)
   or a FHIR profile is not a code value and seeds nothing.
 - One HL7 code is one mapping. The HL7 table has a single glucose code, `bloodGlucose`, which
@@ -405,7 +410,7 @@ A code is seeded only where the proposal names a single code for the metric:
 
 - **Destination**: the proposal's target for the metric, when it names one that is loaded on
   the instance, not retired, in the metric's domain and a standard concept
-  (`require_standard_target`; a local `HK-Wearable` concept is accepted, as it is the proposal's
+  (`require_standard_target`; a local `phrame-wearable` concept is accepted, as it is the proposal's
   answer for a metric with no LOINC). Otherwise the row has no destination and waits for Suggest
   or a curator; the run reports why (`Concept not found`, `Concept is not standard`, …). Average
   MET (`met`) stays unmapped: the proposal's SNOMED 16821004 is marked unverified, as for the
@@ -446,14 +451,14 @@ run creates what is missing and changes no row that exists. The report has a lin
 vocabulary and a total:
 
 ```
-DRY RUN [HL7-PHR]: would have 122 created, 0 already existed, 79 without target concept (of 122 total).
-DRY RUN [Apple]: would have 60 created, 0 already existed, 42 without target concept (of 60 total).
-DRY RUN [HealthConnect]: would have 35 created, 0 already existed, 16 without target concept (of 35 total).
-DRY RUN total: would have 217 created, 0 already existed, 137 without target concept (of 217 total).
+DRY RUN [HL7-PHR]: would have 161 created, 0 already existed, ... without target concept (of 161 total).
+DRY RUN [Apple]: would have 44 created, 0 already existed, ... without target concept (of 44 total).
+DRY RUN [HealthConnect]: would have 35 created, 0 already existed, ... without target concept (of 35 total).
+DRY RUN total: would have 240 created, 0 already existed, ... without target concept (of 240 total).
 ```
 
-(The "without target concept" counts are those of an instance with every proposal target
-loaded; a missing or non-standard concept adds to them.)
+(The "without target concept" counts depend on which proposal targets are loaded: a missing
+or non-standard concept adds to them, and so does a metric the proposal gives no target.)
 
 Nothing ingests under these codes yet: the rows record the agreed destination so a source that
 starts sending HealthKit, Health Connect or HL7 PHR codes finds a curated mapping waiting.
@@ -469,8 +474,8 @@ can take up to ten days): a zip of CSV files that follows the Oura API V2 data
 models, durations in seconds (#2889). It is a file upload, so it sits with the
 Garmin and Apple Health uploads, in its own **Oura Ring** section of the
 Wearables tab directly below Garmin (`OuraUpload.tsx`), with its own collapsed
-uploads list. The section has its own button because a `.zip` on the top
-Upload button and drop zone is read as Apple Health.
+uploads list. The tab's general Upload button and drop zone (`.fit` and Apple Health `.zip`) were removed;
+this section's button is the one file upload the tab offers.
 
 `POST /api/v1/patient-records/upload-wearable/` takes `device_type=oura` and a
 `.zip` or a single `.csv`; `parse_oura_export` (`oura_parser.py`) returns the
@@ -481,7 +486,6 @@ shared writer: the device's own code (the metric key behind `oura_`, so a bare
 | File (any folder, any case, `_` ignored) | Columns | Metric |
 |---|---|---|
 | `dailyactivity` | `steps` | `steps` |
-| | `high_activity_time` + `medium_activity_time` (s) | `active_minutes` |
 | | `active_calories` | `active_energy` |
 | `sleepmodel` | `total_sleep_duration` (s), the day's sessions added | `sleep_duration` |
 | | `average_hrv`, of the longest session | `hrv_rmssd` |
@@ -500,10 +504,11 @@ shared writer: the device's own code (the metric key behind `oura_`, so a bare
 - **Not verified against a real export.** The names are Oura's documented API
   V2 ones; a file or column that is absent is skipped, never guessed, and the
   separator (`;` or `,`) is detected per file.
-- **Mappings.** `seed_wearable_device_mappings` seeds nine `Oura` rows at the
-  concepts Garmin's use, **proposed** (`origin_system` `hk-wearables-oura`):
-  an Oura reading is provisional or unresolved until a curator approves the
-  mapping. `Oura` is one of `WEARABLE_DEVICE_VOCABULARIES`, so the device-code
+- **Mappings.** `seed_wearable_device_mappings` seeds the `Oura` rows at the
+  concepts Garmin's use, **proposed** (`origin_system` `phrame-wearables-oura`),
+  except the rows in its `APPROVED_ROWS` (time in bed, workout minutes, and the
+  sleep, energy and temperature rows): an Oura reading is provisional or
+  unresolved until a curator approves the mapping. `Oura` is one of `WEARABLE_DEVICE_VOCABULARIES`, so the device-code
   rules under [Row shape written today](#row-shape-written-today) hold for it,
   and the Code Mapping Wearables tab lists its rows.
 - Zip limits: 200 files, 50 MB per CSV, 150 MB in all uncompressed, checked
@@ -531,12 +536,35 @@ rules are in `AGENTS.md` ("Wearables — Oura Account by OAuth"); this is the sh
 Every request carries a `User-Agent` (Oura may answer 403 without one). The API
 documents are read through the export parser's day rules, so the metric table
 under [Oura Ring export](#oura-ring-export) holds for both, with the API's
-field names: `daily_activity` (`steps`, `high_activity_time`,
-`medium_activity_time`, `active_calories`), `sleep` (`total_sleep_duration`,
+field names: `daily_activity` (`steps`,
+`active_calories`), `sleep` (`total_sleep_duration`,
 `average_hrv`, `lowest_heart_rate`, `average_breath`, `type`), `daily_spo2`
 (`spo2_percentage.average`), `vO2_max` (`vo2_max`). Both ways write device
 `oura` with `replace_daily=True`, so a later day from either replaces the same
 day from the other.
+
+## WHOOP account by OAuth
+
+A WHOOP account is linked and read the way an Oura account is; the rules are in
+`AGENTS.md` ("Wearables — WHOOP Account by OAuth"). There is no file upload.
+
+| Step | Ours | WHOOP's |
+|---|---|---|
+| Consent | `POST /api/v1/whoop/oauth/start/` | `https://api.prod.whoop.com/oauth/oauth2/auth` with the scopes and a signed state (no PKCE) |
+| Return | `GET /api/v1/whoop/oauth/callback/` | `POST .../oauth/oauth2/token` (authorization code, client secret) |
+| Read | `POST /api/v1/whoop/sync/` | `GET .../developer/v2/cycle`, `v2/recovery`, `v2/activity/sleep`, `v2/activity/workout` (`limit`, `start`, `end`, `nextToken`) |
+| Disconnect | `DELETE /api/v1/whoop/connection/` | `DELETE .../developer/v2/user/access` |
+
+Rows are written as device `whoop` with `replace_daily=True`, under the code
+`whoop_<metric>` in the `Whoop` vocabulary: `resting_hr`, `hrv_rmssd` and `spo2`
+from a recovery; `hr_24h_mean` and `hr_24h_max` from an ended cycle;
+`sleep_duration`, the three stages, `sleep_awake`, `sleep_time_in_bed` and
+`respiratory_rate` from sleeps; `workout_minutes` from workouts; `steps` from the
+cycle's `step_count` (waking to waking); `active_minutes` from a scored workout's minutes in
+heart-rate zones 3 to 5. The twenty-one
+mappings are seeded proposed (except those in `APPROVED_ROWS`: sleep efficiency, total energy, skin temperature and its change from baseline, sleep debt and sleep consistency) at the concepts Oura's use. The change from baseline (`whoop_skin_temperature_deviation`, #3375) is not WHOOP's figure: each sync works it out as the night less the mean of the wearer's earlier WHOOP nights in the 90 days before it, for a night with 14 or more of them. WHOOP's scores,
+body measurements and a heart-rate series are not read. Not verified against a
+live account.
 
 ## Garmin Connect sync
 
@@ -575,7 +603,7 @@ deletable like a file.
   clinician on a patient's page get none), and sends the `person_id` the page is
   showing: the server answers 403 when that is not the caller's own, so a sync started from
   someone else's page is refused and not filed quietly under the caller.
-  The file upload follows the same rule (#2819): the Upload button, the drop zone, the upload
+  The file upload follows the same rule (#2819): the Oura file upload, the upload
   history and its deletes are offered only on the person's own record (`ownRecord`; the
   embedded patient page passes it, where the host does not set `federated`, which hides the
   tab), the history is not read anywhere else, and
@@ -607,8 +635,9 @@ deletable like a file.
   started after 15 seconds (`SYNC_BUDGET_SECONDS`), half of gunicorn's 30, because the write and
   the record's re-derivation come after; each call has 3 seconds to connect and 6 per read. It
   is a budget checked between calls, not a hard stop. `end_date` defaults to yesterday, since
-  today's summary is still filling in; the tab sends the browser's own yesterday, which the
-  server's clock cannot know.
+  today's summary may still be filling in; the tab sends the browser's own today, which the
+  server's clock cannot know, so a manual sync includes today's partial day and a later sync
+  replaces it with the final total.
 - **What ends a sync, and what does not.** Nothing is written when the sync ends early. A key
   Garmin refuses is a 400 with fixed wording and a rate limit a 429. Garmin unreachable, erring
   or slow is a 424, not a 5xx: it is the patient's to retry, and this deployment reports its own
@@ -847,9 +876,24 @@ Readings are added up per device, metric and day, each record once, and the
 day's value follows the `export.zip` parser's rule: the sum for steps, active
 minutes, sleep, distance, flights and the two energies, the mean for
 everything else. A record sent again changes nothing; a Health Connect record
-sent again at a new value moves the day by the difference. That value is
+sent again at a new value moves the day by the difference. A summed metric's
+day is one source's total, the largest, and within a named source no moment is
+counted twice (#3394): an app may delete its HealthKit samples and write them
+again under new ids as its device syncs, and the phone does not pass the
+deletions on, so of two records of one source that overlap in time the one
+that arrived later stands. That value is
 written through the wearable writer, so the row, its unit and its place in the
 upload history are those of the [row shape](#row-shape-written-today) below.
+
+Across devices, sleep and energy are read from one device a day, so that a
+night's stages, time awake and time in bed (and a day's active, basal and total
+energy) come from the same source: Oura first, then Apple Watch, WHOOP and
+Garmin, then the phone's health store, then rows no device holds. A device with
+the day's headline figure (time asleep; total energy, reported or active +
+basal) comes before one with only part of the group. Every other summed metric
+takes the device with the larger total. An Oura night with under three hours
+asleep is treated as missing: none of that day's Oura sleep figures count in the
+combined value (Oura's own chart line still shows them).
 
 The iPhone SDK does not send Apple Exercise Time or Walking Heart Rate
 Average, so active minutes and walking heart rate come only from an
@@ -860,6 +904,97 @@ Units are converted for the metrics that arrive in more than one: distance
 cm), energy (`Cal`, `kcal`, `kJ` to kcal), weight (`kg`, `g`, `lb` to kg),
 exercise time (`min`, `s`, `h` to min). A percentage sent as a fraction is
 multiplied by 100. Anything else is rejected and counted.
+
+### Apple Watch types (#2963)
+
+The phone sync reads more than `export.zip` does. The extra types live in
+`wearable_parsers._APPLE_PHONE_TYPE_MAP`, not `_APPLE_TYPE_MAP`: the export
+parser ignores each record's unit, the sync converts units. Their registry is
+`WEARABLE_PHONE_METRICS` in `mappings.py` (code, unit, day bounds, category,
+measure class). `WEARABLE_CONCEPT_CODE` and `WEARABLE_METRIC_FIELDS` are
+unchanged: none of these has a 30-day `PatientRecord` field.
+
+| Metric key | HealthKit source | Day value | Concept |
+|---|---|---|---|
+| `distance_cycling` | `DistanceCycling` | sum, m | LOINC 93818-3 |
+| `heart_rate` | `HeartRate` | mean | LOINC 8867-4 |
+| `heart_rate_min`, `heart_rate_max` | `HeartRate#min`, `#max` | lowest, highest | phrame-wear-hr-min, -MAX |
+| `heart_rate_recovery_one_minute` | `HeartRateRecoveryOneMinute` | mean | phrame-wear-hr-recovery-1min |
+| `walking_asymmetry_percentage` | `WalkingAsymmetryPercentage` | mean, % | phrame-wear-walk-asymmetry |
+| `six_minute_walk_test_distance` | `SixMinuteWalkTestDistance` | mean, m | LOINC 64098-7 |
+| `body_temperature` | `BodyTemperature` | mean, Cel | LOINC 8310-5 |
+| `apple_sleeping_wrist_temperature` | `AppleSleepingWristTemperature` | mean, Cel | phrame-wear-wrist-temp |
+| `running_power`, `running_vertical_oscillation`, `running_ground_contact_time` | `Running*` | mean | phrame-wear-running-power, -RUN-VERT-OSC, -RUN-GCT |
+| `cycling_power`, `cycling_cadence`, `cycling_speed` | `Cycling*` | mean (km/h for speed) | phrame-wear-cycling-* |
+| `mindful_minutes` | `MindfulSession` (end - start) | sum | phrame-wear-mindful-min |
+| `workout_minutes`, `workout_count` | the sync's workouts | sum | phrame-wear-workout-min, -COUNT |
+| `sleep_rem_duration`, `sleep_deep_duration`, `sleep_light_duration` | sleep stages | sum, h | LOINC 93829-0, 93831-6, 93830-8 |
+
+Design choices:
+
+- **Heart rate is aggregated, not stored as samples.** A watch writes thousands
+  of samples a day; one row per sample would swamp `measurement` and no reader
+  wants a single one. The day's mean, lowest and highest are three rows. The
+  extremes are kept in `OpenWearablesDay.total` with no record keys: taking a
+  reading twice cannot move an extreme, so they stay right after the mean's
+  record keys are full or the day is closed (a closed day is left alone). A
+  record outside 20-250 bpm is rejected so one artifact is not the day's
+  highest.
+- **Workouts become a day's minutes and sessions.** What happened in a workout
+  is already in the day's step, energy and heart rate records, and a workout
+  as an OMOP event (type, route, laps) is a larger design than a daily
+  summary. The day is the day it started; a workout over 24 h or with no
+  usable start and end is rejected.
+- **Sleep keeps the total and adds REM, deep and core (light) time**, which
+  have LOINC codes. Awake and in-bed spans are not stored: in bed is not
+  sleep, and an awake span means different things to different sources.
+- **A unit is converted or the record is refused**, as for the existing
+  metrics; a temperature in anything but Celsius is refused, not converted.
+- Every code is a **proposed** `Apple` mapping (`seed_wearable_device_mappings`),
+  so rows are provisional or unresolved until a curator approves one. A legacy
+  row the HL7 PHR seed queued with no destination only gets the
+  destination; one with a destination is kept.
+- Minted concepts (14, ids 2029606357-2029606370): migration 0383 and
+  `concept_fixtures.py`, matched on (vocabulary, code) like 0343.
+
+**Not available through the SDK**, so nothing is mapped: exercise minutes,
+stand minutes, walking heart rate average, environmental and headphone audio
+levels, AFib burden and ECG. (Exercise minutes and walking heart rate arrive
+only from an `export.zip`.)
+
+**What a phone sends that is not read** is counted per HealthKit type on the
+connection (`unrecognized_types`: records, first and last seen; no values) and
+read by staff and org admins at `GET /api/v1/open-wearables/unrecognized-types/`.
+
+### The Apple Watch is a device of its own (#3390)
+
+An Apple Watch has no connection of its own: its records arrive inside the
+iPhone's sync, beside the phone's own count and whatever other apps wrote into
+Apple Health. Apple Health is treated as a store, not a device, and gives way
+on any day a connected device reported (#3388). The watch is therefore counted
+separately:
+
+| | Apple Health (the store) | Apple Watch |
+|---|---|---|
+| Device type | `apple` | `watch` |
+| Source vocabulary | `Apple` | `AppleWatch` |
+| Source code | the HealthKit identifier | `watch_<metric key>` (`watch_steps`) |
+| Records | every record of the batch | Apple's own source on watch hardware |
+| History row | "Open Wearables sync (iPhone) YYYY-MM" | "Open Wearables sync (Apple Watch) YYYY-MM" |
+
+- A record is the watch's when `source.appId` begins `com.apple.` and the SDK
+  names watch hardware (`deviceType` `watch`, or `deviceModel` beginning
+  `Watch`). The source's name is never read.
+- Only the metrics a watch records are counted for it (`APPLE_WATCH_METRICS`).
+- Each watch code is seeded as the twin of the Apple row for the same metric:
+  same destination, unit, category, measure class, metric key and status.
+- The watch's days are counted, closed and written by the rules the phone's
+  days follow. Only records synced after this shipped are counted for it, and
+  the watch never begins a day the phone's count already holds its records
+  for: that day stays Apple Health's.
+- A workout needs only the watch hardware, whichever app recorded it.
+- Apple Exercise Time does not reach the watch yet: the phone app sends it
+  without the SDK's `source`.
 
 ### Beside the file uploads
 
@@ -973,7 +1108,9 @@ be a decision about what a sample means, and is not made here.
 ### Tracing a 30-day value to its rows (#2887)
 
 Each 30-day value on the Wearables tab has a chart icon, and for a reader who
-has the OMOP tab a link to the rows behind it. `GET
+has the OMOP tab a link to the rows behind it.
+The Wearables tab no longer shows the exercise-minutes field (#3290), and the Clinical Summary
+no longer sends it; the server still stores it. `GET
 /api/v1/patient-records/<id>/wearable-metric/?field=<30-day field>`
 (`omop_core/services/wearable_metric_series.py`) returns the metric's daily
 values (the newest 365 days, oldest first, each with its row count and whether
@@ -1208,7 +1345,7 @@ produce different values from identical input, so this was the same defect class
 - LOINC has **no** RMSSD concept — verified against a full Athena load (1,979,416 concepts):
   searching for `RMSSD` and for `successive difference` returns nothing, and the complete
   `R-R interval` family carries only mean, min, max, standard deviation (80404-7 / 76643-6) and
-  coefficient of variation. So it is minted under `HK-Wearable` at 2,029,606,354, per the
+  coefficient of variation. So it is minted under `phrame-wearable` at 2,029,606,354, per the
   quarantine rules above.
 - Garmin's `hrv_status_summary` and `hrv_value` paths now write `hrv_rmssd`.
 - The legacy `hrv` message routes **per field**: `weekly_average` is HRV Status (RMSSD) while a
@@ -1280,7 +1417,7 @@ it was caught.
    the runtime writer reads `domain_id`).
 2. `seed_omop_concepts.py` — seed the concept, **or ingestion discards the metric** (it will be
    logged and counted, but no row is written). Seed the genuine Athena `concept_id` if the code
-   exists there; otherwise mint via `_hk()` under `HK-Wearable`.
+   exists there; otherwise mint via `_hk()` under `phrame-wearable`.
 3. `wearable_parsers.py` — add the Apple `_APPLE_TYPE_MAP` entry and the Garmin FIT handler;
    add the key to the sum-vs-mean list at `:346` **and** `:507` if it is cumulative.
 4. `views.py` — add the `unit_map` entry in `_store_wearable_samples`, the writer
@@ -1326,3 +1463,17 @@ A vote share's public page offers the same two downloads
 (`POST /api/v1/public/mapping-votes/export/`, the link's token in the body),
 with the provenance and source-unit columns left empty: the public page shows
 neither.
+
+
+### Body measures and blood pressure (phone sync)
+
+BMI, body fat percentage, height, waist circumference and systolic and diastolic blood
+pressure arrive from an iPhone as day means under their HealthKit identifiers
+(`HKQuantityTypeIdentifierBodyMassIndex`, `...BodyFatPercentage`, `...Height`,
+`...WaistCircumference`, `...BloodPressureSystolic`, `...BloodPressureDiastolic`). Each has a
+standard LOINC code, so `seed_wearable_device_mappings` seeds the `Apple` mapping
+**approved** (39156-5, 41982-0, 8302-2, 8280-0, 8480-6, 8462-4), and approves the one the HL7
+PHR seed had queued as a proposal when it has no proposer or reviewer and its destination
+is that concept or none. Units: height and waist in cm (m, in, ft converted), body fat in
+percent (a 0-1 fraction is scaled), pressure in mmHg. They have no 30-day `PatientRecord`
+field.

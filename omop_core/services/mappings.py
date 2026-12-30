@@ -295,7 +295,7 @@ STAGING_MEAS_FIELDS = {
 # Wearable metric → controlled-vocabulary concept_code.
 #
 # Most entries are LOINC. Four metrics have no LOINC equivalent and are minted
-# locally under the HK-Wearable vocabulary (see WEARABLE_CONCEPT_VOCAB), so this
+# locally under the phrame-wearable vocabulary (see WEARABLE_CONCEPT_VOCAB), so this
 # map is NOT LOINC-only despite most of its contents.
 #
 # Every code here is verified to resolve to a concept whose meaning matches the
@@ -313,27 +313,50 @@ WEARABLE_CONCEPT_CODE = {
     # HKQuantityTypeIdentifierHeartRateVariabilitySDNN does; Garmin's HRV
     # Status does not (it is RMSSD). See #438.
     'hrv_sdnn':           '80404-7',   # R-R interval.standard deviation (HRV SDNN)
-    'hrv_rmssd':          'HK-WEAR-HRV-RMSSD',  # no LOINC equivalent — see below
+    'hrv_rmssd':          'phrame-wear-hrv-rmssd',  # no LOINC equivalent — see below
     'spo2':               '59408-5',   # Oxygen saturation in Arterial blood by Pulse oximetry
     'respiratory_rate':   '9279-1',    # Respiratory rate
     'sleep_duration':     '93832-4',   # Sleep duration
     'vo2_max':            '94122-9',   # Oxygen consumption (VO2)/Body weight
     'distance':           '112427-0',  # Distance walking or running
     'walking_speed':      '41957-2',   # Walking speed 24 hour mean Calculated
-    'walking_step_length': 'HK-WEAR-STEP-LENGTH',        # no LOINC equivalent
-    'walking_double_support_pct': 'HK-WEAR-DBL-SUPPORT',  # no LOINC equivalent
-    'walking_hr_avg':     'HK-WEAR-WALK-HR',             # no LOINC equivalent
+    'walking_step_length': 'phrame-wear-step-length',        # no LOINC equivalent
+    'walking_double_support_pct': 'phrame-wear-dbl-support',  # no LOINC equivalent
+    'walking_hr_avg':     'phrame-wear-walk-hr',             # no LOINC equivalent
     'flights_climbed':    '100304-5',  # Flights climbed [#] Reporting Period
     'active_energy':      '93819-1',   # Calories burned in unspecified time --during activity
-    'basal_energy':       'HK-WEAR-BASAL-ENERGY',        # no LOINC equivalent
+    'basal_energy':       'phrame-wear-basal-energy',        # no LOINC equivalent
     'body_mass':          '29463-7',   # Body weight
+    'sleep_awake': '93828-2',
+    'hr_24h_mean': '41924-2',
+    'hr_24h_max': '8873-2',
+    'hr_24h_min': '8883-1',
+    'sedentary_time': '87705-0',
+    'body_bmi': '39156-5',
+    'body_fat_pct': '41982-0',
+    'bp_systolic': '8480-6',
+    'bp_diastolic': '8462-4',
+    'sleep_time_in_bed': '103213-5',   # Duration in bed
+    'body_water_pct': '101684-9',   # Percentage of body water
+    'body_muscle_mass': '73964-9',   # Body muscle mass Calculated
+    'body_bone_mass': '101685-6',   # Body bone mass
+    # Two devices report each of these (Oura and WHOOP), so each has a 30-day field.
+    # Efficiency has no LOINC equivalent. Total energy is the whole day's, resting and
+    # active, where 93819-1 (active_energy) is only what was spent in activity.
+    'sleep_efficiency': 'phrame-wear-sleep-efficiency',
+    'total_energy': '41979-6',   # Calories burned in 24 hour Calculated
+    # The night's skin temperature against the wearer's own baseline (#3375). Oura and
+    # Garmin report it; WHOOP reports the temperature itself, and its sync works the
+    # difference out (whoop_parser.skin_temperature_deviations). LOINC 39106-0 is a
+    # temperature of the skin, which a difference is not, so the concept is local.
+    'skin_temperature_deviation': 'phrame-wear-skin-temp-deviation',
 }
 
 # Vocabulary each code above belongs to. Concept resolution must be scoped by
 # (vocabulary_id, concept_code) — a bare concept_code is ambiguous, since 852
 # codes are reused across vocabularies.
 WEARABLE_CONCEPT_VOCAB = {
-    metric: ('HK-Wearable' if code.startswith('HK-') else 'LOINC')
+    metric: ('phrame-wearable' if code.startswith('phrame-') else 'LOINC')
     for metric, code in WEARABLE_CONCEPT_CODE.items()
 }
 
@@ -343,6 +366,7 @@ WEARABLE_CONCEPT_VOCAB = {
 # reads concept.domain_id directly so it stays correct if a code changes.
 WEARABLE_OBSERVATION_METRICS = frozenset({
     'steps', 'active_minutes', 'sleep_duration', 'flights_climbed',
+    'sleep_awake', 'sedentary_time',
 })
 
 # Artifact-filter bounds: readings outside [lo, hi] are discarded before aggregation
@@ -365,6 +389,22 @@ WEARABLE_ARTIFACT_BOUNDS = {
     'active_energy':    (0.0,  10000.0),   # kcal/day
     'basal_energy':     (500.0, 5000.0),   # kcal/day
     'body_mass':        (20.0, 300.0),     # kg
+    'sleep_awake': (0.0, 24.0),
+    'hr_24h_mean': (20.0, 250.0),
+    'hr_24h_max': (30.0, 260.0),
+    'hr_24h_min': (15.0, 200.0),
+    'sedentary_time': (0.0, 24.0),
+    'body_bmi': (10.0, 80.0),
+    'body_fat_pct': (1.0, 80.0),
+    'bp_systolic': (50.0, 300.0),
+    'bp_diastolic': (20.0, 200.0),
+    'sleep_time_in_bed': (0.0, 24.0),
+    'body_water_pct': (10.0, 90.0),
+    'body_muscle_mass': (5.0, 150.0),
+    'body_bone_mass': (0.2, 15.0),
+    'sleep_efficiency': (0.0, 100.0),
+    'total_energy': (500.0, 20000.0),
+    'skin_temperature_deviation': (-10.0, 10.0),   # degrees Celsius from baseline
 }
 
 # The 30-day PatientRecord fields each metric feeds, with the label the Wearables
@@ -375,7 +415,7 @@ WEARABLE_ARTIFACT_BOUNDS = {
 WEARABLE_METRIC_FIELDS = {
     'steps': (('median_daily_steps_30d', 'Median Daily Steps'),
               ('activity_trend_30d', 'Activity Trend')),
-    'active_minutes': (('active_minutes_per_day_30d', 'Active Minutes / Day'),),
+    'active_minutes': (('active_minutes_per_day_30d', 'Exercise (Intensity) Minutes / Day'),),
     'resting_hr': (('resting_heart_rate_avg_30d', 'Resting Heart Rate (bpm)'),),
     'hrv_sdnn': (('hrv_sdnn_avg_30d', 'HRV SDNN (ms)'),),
     'hrv_rmssd': (('hrv_rmssd_avg_30d', 'HRV RMSSD (ms)'),),
@@ -394,6 +434,220 @@ WEARABLE_METRIC_FIELDS = {
     'active_energy': (('active_energy_per_day_30d', 'Active Energy (kcal/day)'),),
     'basal_energy': (('basal_energy_per_day_30d', 'Basal Energy (kcal/day)'),),
     'body_mass': (('body_mass_avg_30d', 'Body Mass (kg)'),),
+    'sleep_deep_duration': (('deep_sleep_hours_avg_30d', 'Avg Deep Sleep (hours)'),),
+    'sleep_light_duration': (('light_sleep_hours_avg_30d', 'Avg Light Sleep (hours)'),),
+    'sleep_rem_duration': (('rem_sleep_hours_avg_30d', 'Avg REM Sleep (hours)'),),
+    'sleep_awake': (('awake_hours_avg_30d', 'Avg Time Awake at Night (hours)'),),
+    'hr_24h_mean': (('heart_rate_mean_avg_30d', 'Avg Daily Heart Rate (bpm)'),),
+    'hr_24h_max': (('heart_rate_max_avg_30d', 'Avg Daily Max Heart Rate (bpm)'),),
+    'hr_24h_min': (('heart_rate_min_avg_30d', 'Avg Daily Min Heart Rate (bpm)'),),
+    'sedentary_time': (('sedentary_hours_per_day_30d', 'Sedentary Time (hours/day)'),),
+    'body_bmi': (('body_bmi_avg_30d', 'Body Mass Index (kg/m²)'),),
+    'body_fat_pct': (('body_fat_pct_avg_30d', 'Body Fat (%)'),),
+    'bp_systolic': (('systolic_bp_avg_30d', 'Avg Systolic Blood Pressure (mmHg)'),),
+    'bp_diastolic': (('diastolic_bp_avg_30d', 'Avg Diastolic Blood Pressure (mmHg)'),),
+    'sleep_time_in_bed': (('time_in_bed_hours_avg_30d', 'Avg Time in Bed (hours)'),),
+    'body_water_pct': (('body_water_pct_avg_30d', 'Body Water (%)'),),
+    'body_muscle_mass': (('muscle_mass_kg_avg_30d', 'Muscle Mass (kg)'),),
+    'body_bone_mass': (('bone_mass_kg_avg_30d', 'Bone Mass (kg)'),),
+    'workout_minutes': (('workout_minutes_per_day_30d', 'Workout Minutes (per workout day)'),),
+    'sleep_efficiency': (('sleep_efficiency_pct_avg_30d', 'Avg Sleep Efficiency (%)'),),
+    'total_energy': (('total_energy_per_day_30d', 'Total Energy (kcal/day)'),),
+    'skin_temperature_deviation': (
+        ('skin_temp_deviation_avg_30d', 'Skin Temp. vs Baseline (\u00b0C)'),),
+}
+
+# Metrics only the phone sync stores (#2963): what an Apple Watch writes beyond
+# WEARABLE_CONCEPT_CODE. They are filed under the device's own source code and
+# resolved through the Apple mapping rows like any other code (seeded
+# *proposed*), but they feed no 30-day PatientRecord field: the OMOP tab and
+# the Source Codes tab show them. Giving one a field is a decision per metric
+# (the new-attribute layers in AGENTS.md), so none is made here.
+# metric -> dict(name, unit [UCUM, written to *_source_value], seed_unit [label],
+#   vocab, code, bounds [day value], category, measure_class, observation)
+# A code in the phrame-wearable vocabulary is minted by migration 0382 and
+# omop_core/concept_fixtures.py; every other code was checked against Athena.
+WEARABLE_PHONE_METRICS = {
+    'distance_cycling': dict(
+        name='Cycling distance', unit='m', seed_unit='m', vocab='LOINC', code='93818-3',
+        bounds=(0.0, 500_000.0), category='Activity', measure_class='Aggregate over interval'),
+    'heart_rate': dict(
+        name='Heart rate (day mean)', unit='/min', seed_unit='bpm', vocab='LOINC', code='8867-4',
+        bounds=(20.0, 250.0), category='Heart & Cardiovascular',
+        measure_class='Direct measurement'),
+    'heart_rate_min': dict(
+        name='Heart rate, lowest of the day', unit='/min', seed_unit='bpm',
+        vocab='LOINC', code='8883-1', bounds=(20.0, 250.0),
+        category='Heart & Cardiovascular', measure_class='Aggregate over interval'),
+    'heart_rate_max': dict(
+        name='Heart rate, highest of the day', unit='/min', seed_unit='bpm',
+        vocab='LOINC', code='8873-2', bounds=(20.0, 250.0),
+        category='Heart & Cardiovascular', measure_class='Aggregate over interval'),
+    'heart_rate_recovery_one_minute': dict(
+        name='Heart rate recovery, 1 minute after exercise', unit='/min', seed_unit='bpm',
+        vocab='phrame-wearable', code='phrame-wear-hr-recovery-1min', bounds=(0.0, 120.0),
+        category='Heart & Cardiovascular', measure_class='Aggregate over interval'),
+    'walking_asymmetry_percentage': dict(
+        name='Walking asymmetry percentage', unit='%', seed_unit='%',
+        vocab='phrame-wearable', code='phrame-wear-walk-asymmetry', bounds=(0.0, 100.0),
+        category='Mobility & Gait', measure_class='Algorithmic estimate'),
+    'six_minute_walk_test_distance': dict(
+        name='Six minute walk test distance', unit='m', seed_unit='m', vocab='LOINC',
+        code='64098-7', bounds=(0.0, 2000.0), category='Fitness',
+        # The proposal's class for the metric, as the HL7 PHR table gives it for every code (#3338).
+        measure_class='Aggregate over interval'),
+    'body_temperature': dict(
+        name='Body temperature', unit='Cel', seed_unit='\u00b0C', vocab='LOINC', code='8310-5',
+        bounds=(30.0, 45.0), category='Body Composition', measure_class='Direct measurement'),
+    'apple_sleeping_wrist_temperature': dict(
+        name='Sleeping wrist temperature', unit='Cel', seed_unit='\u00b0C',
+        vocab='phrame-wearable', code='phrame-wear-wrist-temp', bounds=(25.0, 42.0),
+        category='Body Composition', measure_class='Direct measurement'),
+    'running_power': dict(
+        name='Running power', unit='W', seed_unit='W', vocab='phrame-wearable',
+        code='phrame-wear-running-power', bounds=(0.0, 2000.0), category='Activity',
+        measure_class='Direct measurement'),
+    'running_vertical_oscillation': dict(
+        name='Running vertical oscillation', unit='cm', seed_unit='cm', vocab='phrame-wearable',
+        code='phrame-wear-run-vert-osc', bounds=(0.0, 30.0), category='Activity',
+        measure_class='Algorithmic estimate'),
+    'running_ground_contact_time': dict(
+        name='Running ground contact time', unit='ms', seed_unit='ms', vocab='phrame-wearable',
+        code='phrame-wear-run-gct', bounds=(0.0, 2000.0), category='Activity',
+        measure_class='Algorithmic estimate'),
+    'cycling_power': dict(
+        name='Cycling power', unit='W', seed_unit='W', vocab='phrame-wearable',
+        code='phrame-wear-cycling-power', bounds=(0.0, 3000.0), category='Fitness',
+        measure_class='Direct measurement'),
+    'cycling_cadence': dict(
+        name='Cycling cadence', unit='/min', seed_unit='rpm', vocab='phrame-wearable',
+        code='phrame-wear-cycling-cadence', bounds=(0.0, 250.0), category='Fitness',
+        measure_class='Direct measurement'),
+    'cycling_speed': dict(
+        name='Cycling speed', unit='km/h', seed_unit='km/hr', vocab='phrame-wearable',
+        code='phrame-wear-cycling-speed', bounds=(0.0, 120.0), category='Fitness',
+        measure_class='Direct measurement'),
+    'mindful_minutes': dict(
+        name='Mindful session time', unit='min', seed_unit='min', vocab='phrame-wearable',
+        code='phrame-wear-mindful-min', bounds=(0.0, 1440.0), category='Mental Wellbeing',
+        measure_class='User-entered or device log'),
+    'workout_minutes': dict(
+        # LOINC 'Duration of physical activity'. It replaced the local
+        # phrame-wear-workout-min concept when the metric got a 30-day field (#3048).
+        name='Workout time', unit='min', seed_unit='min', vocab='LOINC',
+        code='101691-4', bounds=(0.0, 1440.0), category='Activity',
+        measure_class='User-entered or device log', approved=True),
+    'workout_count': dict(
+        name='Workout sessions', unit='{sessions}', seed_unit='count', vocab='phrame-wearable',
+        code='phrame-wear-workout-count', bounds=(0.0, 50.0), category='Activity',
+        measure_class='User-entered or device log'),
+    'sleep_rem_duration': dict(
+        name='REM sleep duration', unit='h', seed_unit='h', vocab='LOINC', code='93829-0',
+        bounds=(0.0, 24.0), category='Sleep', measure_class='Algorithmic estimate',
+        observation=True),
+    'sleep_deep_duration': dict(
+        name='Deep sleep duration', unit='h', seed_unit='h', vocab='LOINC', code='93831-6',
+        bounds=(0.0, 24.0), category='Sleep', measure_class='Algorithmic estimate',
+        observation=True),
+    'sleep_light_duration': dict(
+        name='Light (core) sleep duration', unit='h', seed_unit='h', vocab='LOINC',
+        code='93830-8', bounds=(0.0, 24.0), category='Sleep',
+        measure_class='Algorithmic estimate', observation=True),
+    # Body measures and blood pressure: a standard LOINC code each, so the mapping is
+    # seeded approved (``approved``). Keys are the HL7 PHR seed's, one per metric.
+    'body_mass_index': dict(
+        name='Body mass index', unit='kg/m2', seed_unit='kg/m2', vocab='LOINC', code='39156-5',
+        bounds=(10.0, 80.0), category='Body Composition', measure_class='Algorithmic estimate',
+        approved=True),
+    'body_fat_percentage': dict(
+        name='Body fat percentage', unit='%', seed_unit='%', vocab='LOINC', code='41982-0',
+        bounds=(1.0, 80.0), category='Body Composition', measure_class='Algorithmic estimate',
+        approved=True),
+    'height': dict(
+        name='Body height', unit='cm', seed_unit='cm', vocab='LOINC', code='8302-2',
+        bounds=(50.0, 250.0), category='Body Composition', measure_class='Direct measurement',
+        approved=True),
+    'waist_circumference': dict(
+        name='Waist circumference', unit='cm', seed_unit='cm', vocab='LOINC', code='8280-0',
+        bounds=(30.0, 250.0), category='Body Composition', measure_class='Direct measurement',
+        approved=True),
+    'blood_pressure_systolic': dict(
+        name='Systolic blood pressure', unit='mm[Hg]', seed_unit='mmHg', vocab='LOINC',
+        code='8480-6', bounds=(50.0, 300.0), category='Blood & Respiratory',
+        measure_class='Direct measurement', approved=True),
+    'blood_pressure_diastolic': dict(
+        name='Diastolic blood pressure', unit='mm[Hg]', seed_unit='mmHg', vocab='LOINC',
+        code='8462-4', bounds=(20.0, 200.0), category='Blood & Respiratory',
+        measure_class='Direct measurement', approved=True),
+}
+WEARABLE_PHONE_UNITS = {key: row['unit'] for key, row in WEARABLE_PHONE_METRICS.items()}
+
+# The metrics an Apple Watch records itself, and so the ones the phone sync counts
+# for it as a device of its own (``open_wearables.watch_part``, #3390). The
+# rest of what the Apple reader maps comes from the phone in a pocket (walking
+# speed, step length, double support, asymmetry) or from a scale, a cuff, a tape
+# or a thermometer, whatever hardware the record names. Walking heart rate is
+# not here: the SDK does not send it, so it reaches the server only in an
+# ``export.zip``, which is not split by hardware.
+APPLE_WATCH_METRICS = frozenset({
+    'steps', 'active_minutes', 'distance', 'distance_cycling', 'flights_climbed',
+    'active_energy', 'basal_energy',
+    'resting_hr', 'heart_rate', 'heart_rate_min', 'heart_rate_max',
+    'heart_rate_recovery_one_minute', 'hrv_sdnn', 'hrv_rmssd',
+    'spo2', 'respiratory_rate', 'vo2_max', 'six_minute_walk_test_distance',
+    'apple_sleeping_wrist_temperature',
+    'running_power', 'running_vertical_oscillation', 'running_ground_contact_time',
+    'cycling_power', 'cycling_cadence', 'cycling_speed',
+    'mindful_minutes', 'workout_minutes', 'workout_count',
+    'sleep_duration', 'sleep_rem_duration', 'sleep_deep_duration', 'sleep_light_duration',
+    'sleep_awake', 'sleep_time_in_bed', 'sleep_efficiency',
+})
+WEARABLE_ARTIFACT_BOUNDS.update({key: row['bounds'] for key, row in WEARABLE_PHONE_METRICS.items()})
+WEARABLE_OBSERVATION_METRICS = WEARABLE_OBSERVATION_METRICS | frozenset(
+    key for key, row in WEARABLE_PHONE_METRICS.items() if row.get('observation'))
+
+# Metrics only Oura or WHOOP report (the 2026-12 additions), stored and mapped but with no
+# 30-day field: a field takes two devices reporting the metric (#3227 removed the
+# single-device ones). Rows are filed under the device's own code (``oura_`` / ``whoop_``
+# behind the metric key), seeded *proposed*; a curator approves them. A metric
+# moves to WEARABLE_CONCEPT_CODE and gets a field when a second device reports it.
+# metric -> dict(name, unit [UCUM, written to *_source_value], seed_unit [label], vocab, code,
+#   bounds [day value], category, measure_class, devices [which seed rows])
+# The phrame-wearable codes are minted by migration 0403 and concept_fixtures.py.
+WEARABLE_DEVICE_ONLY_METRICS = {
+    # WHOOP's absolute skin temperature of the night. The night's difference from the
+    # wearer's baseline is another statistic, as SDNN and RMSSD are, and has a 30-day field
+    # (``skin_temperature_deviation`` in WEARABLE_CONCEPT_CODE): the WHOOP sync stores this
+    # reading as it arrives and works that difference out from it.
+    'skin_temperature': dict(
+        name='Skin temperature (nightly)', unit='Cel', seed_unit='\u00b0C', vocab='LOINC',
+        code='39106-0', bounds=(25.0, 42.0), category='Body Composition',
+        measure_class='Direct measurement', devices=('whoop',)),
+    # Oura counts breathing disturbances per hour from SpO2; no standard concept means that.
+    'breathing_disturbance_index': dict(
+        name='Breathing disturbance index (nightly)', unit='{events}/h', seed_unit='per hour',
+        vocab='phrame-wearable', code='phrame-wear-breathing-disturbance', bounds=(0.0, 200.0),
+        category='Blood & Respiratory', measure_class='Algorithmic estimate', devices=('oura',)),
+    'sleep_debt': dict(
+        name='Sleep debt (extra sleep needed)', unit='h', seed_unit='h', vocab='phrame-wearable',
+        code='phrame-wear-sleep-debt', bounds=(0.0, 24.0), category='Sleep',
+        measure_class='Algorithmic estimate', devices=('whoop',)),
+    'sleep_consistency': dict(
+        name='Sleep consistency', unit='%', seed_unit='%', vocab='phrame-wearable',
+        code='phrame-wear-sleep-consistency', bounds=(0.0, 100.0), category='Sleep',
+        measure_class='Algorithmic estimate', devices=('whoop',)),
+}
+WEARABLE_DEVICE_ONLY_UNITS = {key: row['unit'] for key, row in WEARABLE_DEVICE_ONLY_METRICS.items()}
+WEARABLE_ARTIFACT_BOUNDS.update({key: row['bounds'] for key, row in WEARABLE_DEVICE_ONLY_METRICS.items()})
+
+# Every metric with a 30-day field, and the LOINC code its rows carry. The sleep
+# stages are in WEARABLE_PHONE_METRICS (the phone sync stores them) and are read
+# from Oura and Garmin as well, so they have a field and sit beside the rest.
+WEARABLE_FIELD_CODES = {
+    **WEARABLE_CONCEPT_CODE,
+    **{key: WEARABLE_PHONE_METRICS[key]['code']
+       for key in ('sleep_deep_duration', 'sleep_light_duration', 'sleep_rem_duration',
+                   'workout_minutes')},
 }
 
 # Provenance type concept for wearable rows: 32865 'Patient self-report'.
@@ -444,7 +698,8 @@ def resolve_wearable_mappings(device_type):
             ).select_related('target_concept').order_by('id')
         }
 
-    source_vocab = {'apple': 'Apple', 'oura': 'Oura'}.get(device_type, 'Garmin')
+    source_vocab = {'apple': 'Apple', 'oura': 'Oura', 'whoop': 'Whoop',
+                    'watch': 'AppleWatch'}.get(device_type, 'Garmin')
 
     # Query all approved mappings for this device vocabulary.
     approved = SourceCodeConceptMapping.objects.filter(
@@ -465,11 +720,12 @@ def resolve_wearable_mappings(device_type):
             if metric_key and row.target_concept:
                 db_mappings[metric_key] = row.target_concept
     else:
-        # Garmin: source_code == metric_key; Oura's is the key behind a prefix.
+        # Garmin: source_code == metric_key; Oura's, WHOOP's and an Apple Watch's are the
+        # key behind a prefix.
+        prefix = {'oura': 'oura_', 'whoop': 'whoop_', 'watch': 'watch_'}.get(device_type, '')
         for row in approved:
             if row.target_concept:
-                db_mappings[row.source_code.removeprefix('oura_') if device_type == 'oura'
-                            else row.source_code] = row.target_concept
+                db_mappings[row.source_code.removeprefix(prefix)] = row.target_concept
 
     return db_mappings
 
@@ -525,10 +781,20 @@ def get_gender_concept(gender_str):
 #                      per class and map it; the SNOMED entries below remain the
 #                      read path for records written before that.
 #
+# FHIR code-system URIs the demo generators and the bulk importer agree on.
+LOINC_SYSTEM = 'http://loinc.org'
+SNOMED_SYSTEM = 'http://snomed.info/sct'
+# HealthKey-minted observation concepts (vocabulary phrame-observation, codes
+# ``hko:...``). Migrations 0180 and 0385 mint them; no standard vocabulary
+# says these things, so a generator may emit them and the importer resolves
+# them against the phrame-observation vocabulary.
+HK_OBSERVATION_SYSTEM = 'https://healthkey.ai/fhir/CodeSystem/hk-observation'
+HK_OBSERVATION_VOCABULARY = 'phrame-observation'
+
 # field → (concept_code, vocabulary_id, attributed_from_extractor)
 DERIVED_FIELD_TO_CODE = {
     # Biomarkers — _get_biomarker_data
-    'bone_only_metastasis_status':   ('hko:bone-only-metastasis', 'HK-Observation',
+    'bone_only_metastasis_status':   ('hko:bone-only-metastasis', 'phrame-observation',
                                       '_get_assertion_data'),  # local mint (#3068)
     'estrogen_receptor_status':      ('16112-5',   'LOINC',  '_get_biomarker_data'),
     'her2_status':                   ('48676-1',   'LOINC',  '_get_biomarker_data'),
@@ -569,8 +835,10 @@ DERIVED_FIELD_TO_CODE = {
     # (the same codes _ASSERTION_FIELDS already reads), so a federated edit round-trips through the
     # existing reader with no second path to clobber it, and the patient's dated edit supersedes an
     # older FHIR assertion of the same concept. Only the two DIRECT booleans here; the inverse_boolean
-    # no_* fields need write-side inversion, deferred to healthkey-ai/promop#699.
-    'contraceptive_use':             ('8659-8',    'LOINC',  '_get_assertion_data'),
+    # no_* fields need write-side inversion, deferred to phrame-org/promop#699.
+    # 8659-8, the code read here before, is in no LOINC release (migration
+    # 0385). contraceptive_use follows its approved mapping.
+    'contraceptive_use':             ('13197004',  'SNOMED', '_get_assertion_data'),
     # consent_capability has no built-in recipe (#3070): the reviewed mapping
     # (SNOMED 405627000, migration 0410) is its only route to projection, so a
     # mapping the migration skipped or a curator rejected cannot be bypassed.
@@ -596,21 +864,23 @@ SUGGESTED_FIELD_SHAPES: dict[str, tuple[str, str | None]] = {
 # field → (concept_code, vocabulary_id)
 SUGGESTED_FIELD_CODES: dict[str, tuple[str, str]] = {
     # Myeloma labs / markers
-    'monoclonal_protein_serum':      ('51435-3',   'LOINC'),
-    'monoclonal_protein_urine':      ('51436-1',   'LOINC'),
+    # 51435-3, 51436-1 and 24133-4 were not LOINC codes and 11052-8 is
+    # ketamine in urine; the real tests are the extractor's codes (#0385).
+    'monoclonal_protein_serum':      ('51435-6',   'LOINC'),
+    'monoclonal_protein_urine':      ('42482-0',   'LOINC'),
     'kappa_flc':                     ('11050-2',   'LOINC'),
     'lambda_flc':                    ('11051-0',   'LOINC'),
-    'kappa_lambda_ratio':            ('11052-8',   'LOINC'),
-    'clonal_plasma_cells':           ('24133-4',   'LOINC'),
+    'kappa_lambda_ratio':            ('48378-4',   'LOINC'),
+    'clonal_plasma_cells':           ('11118-7',   'LOINC'),
     'myeloma_type':                  ('64197005',  'SNOMED'),
-    'r_iss_stage':                   ('21908-9',   'LOINC'),
+    'r_iss_stage':                   ('hko:r-iss-stage', HK_OBSERVATION_VOCABULARY),
     'mrd_status':                    ('98847-0',   'LOINC'),
     'progression':                   ('246450006', 'SNOMED'),
     # Myeloma CRAB criteria
     'hypercalcemia':                 ('66931009',  'SNOMED'),
     'renal_impairment':              ('723188008', 'SNOMED'),
     'anemia':                        ('271737000', 'SNOMED'),
-    'bone_lesions':                  ('363817008', 'SNOMED'),
+    'bone_lesions':                  ('hko:bone-lesions', HK_OBSERVATION_VOCABULARY),
     # SCT
     'stem_cell_transplant_history':  ('77465005',  'SNOMED'),
     'sct_eligibility':               ('183851006', 'SNOMED'),
@@ -618,7 +888,7 @@ SUGGESTED_FIELD_CODES: dict[str, tuple[str, str]] = {
     'tnbc_status':                   ('706886006', 'SNOMED'),
     'hr_status':                     ('416053008', 'SNOMED'),
     # Oncotype invasive/DCIS score selection requires reviewed event context (#1227).
-    'menopausal_status':             ('276498001', 'SNOMED'),
+    'menopausal_status':             ('276477006', 'SNOMED'),  # Menopause finding, the approved mapping
     # Lymphoma
     'flipi_score':                   ('444723004', 'SNOMED'),
     'gelf_criteria_status':          ('109964006', 'SNOMED'),
@@ -724,13 +994,16 @@ SUGGESTED_FIELD_CODES: dict[str, tuple[str, str]] = {
     'pd_l1_combined_positive_score': ('96267-2',   'LOINC'),   # PD-L1 Combined Positive Score
 
     # CLL / lymphoma
-    'clonal_b_lymphocyte_count':     ('30374-0',   'LOINC'),   # B cell count
-    'clonal_bone_marrow_b_lymphocytes': ('30374-0', 'LOINC'),  # B cell count
+    'clonal_b_lymphocyte_count':     ('8116-6',    'LOINC'),   # CD19 cells [#/volume] in Blood
+    'clonal_bone_marrow_b_lymphocytes': ('32525-8', 'LOINC'),  # CD19 cells/cells in Bone marrow
     'lymphocyte_doubling_time':      ('26474-7',   'LOINC'),   # Lymphocytes [#/volume]
     'autoimmune_cytopenias_refractory_to_steroids': ('439478003', 'SNOMED'),  # Autoimmune cytopenia
     'btk_inhibitor_refractory':      ('182854000', 'SNOMED'),  # Treatment refractory
     'bcl2_inhibitor_refractory':     ('182854000', 'SNOMED'),  # Treatment refractory
-    'measurable_disease_imwg':       ('711259004', 'SNOMED'),  # Measurable disease
+    # measurable_disease_iwcll: no suggestion. SNOMED 711259004, suggested
+    # before, is absent from Athena (staging holds it as a HealthKey-range
+    # concept tagged SNOMED, 2100000005 — a follow-up curation pass).
+    'measurable_disease_imwg':       ('hko:measurable-disease-imwg', HK_OBSERVATION_VOCABULARY),
     'post_transformation_outcome':   ('91860004',  'SNOMED'),  # Richter / transformation
     'dlbcl_transformation_date':     ('91860004',  'SNOMED'),  # Richter / transformation
     'transformed_to_dlbcl':          ('91860004',  'SNOMED'),  # Richter / transformation

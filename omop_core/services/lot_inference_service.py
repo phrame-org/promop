@@ -248,11 +248,11 @@ def _build_procedure_events(person=None, procedures=None) -> list[_ProcedureEven
     events = []
     if procedures is None:
         procs = ProcedureOccurrence.objects.filter(
-            person=person, confidence__isnull=True,
+            person=person, is_erroneous=False, confidence__isnull=True,
             procedure_concept__concept_code__in=list(PROCEDURE_SNOMED_MAP.keys()),
         ).select_related('procedure_concept')
     else:
-        procs = procedures
+        procs = [p for p in procedures if not p.is_erroneous]
     for proc in procs:
         code = proc.procedure_concept.concept_code if proc.procedure_concept else ''
         subtype = PROCEDURE_SNOMED_MAP.get(code)
@@ -508,6 +508,7 @@ def infer_lot_for_person(
     """
     Infer lines of therapy for a person from DrugExposure + ProcedureOccurrence rows.
 
+    Rows marked entered-in-error are ignored, including ones passed in.
     Skips if Episodes already exist unless force=True.
     When dry_run=True, returns the inferred LOTs without writing to DB.
     Never raises — failures are logged to the audit logger.
@@ -519,12 +520,12 @@ def infer_lot_for_person(
 
         if exposures is None:
             exposures = list(
-                DrugExposure.objects.filter(person=person, confidence__isnull=True)
+                DrugExposure.objects.filter(person=person, is_erroneous=False, confidence__isnull=True)
                 .select_related('drug_concept')
                 .order_by('drug_exposure_start_date')
             )
         else:
-            exposures = list(exposures)
+            exposures = [e for e in exposures if not e.is_erroneous]
         proc_events = _build_procedure_events(person, procedures=procedures)
 
         if not exposures and not proc_events:

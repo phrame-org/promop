@@ -15,7 +15,7 @@ import { isStaffOrOrgAdmin } from '@/utils/roles';
 const detail = (e: unknown, fallback: string) =>
   (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail || fallback;
 
-export default function ChronicConditionOverridesPage() {
+export default function ChronicConditionOverridesPage({ embedded = false }: { embedded?: boolean } = {}) {
   const navigate = useNavigate();
   const { currentUser } = useAuth();
   // Writes are org_admin-only on the API (`_require_mapping_admin`); every
@@ -83,19 +83,27 @@ export default function ChronicConditionOverridesPage() {
   };
 
   return (
-    <div className="mx-auto max-w-5xl p-6">
-      <div className="mb-6 flex items-center gap-3">
-        <button onClick={() => navigate('/mappings')} className="rounded p-1 text-muted-foreground hover:bg-accent" aria-label="Back to Mapping Hub">
-          <ArrowLeft size={20} />
-        </button>
-        <div>
-          <PageTitle className="text-2xl font-bold text-foreground">Chronic Condition Overrides</PageTitle>
-          <p className="text-sm text-muted-foreground">
-            Say whether an ICD-10-CM code is a chronic condition, over what the AHRQ Chronic Condition Indicator says.
-            A code covers the codes under it (M85.8 covers M85.80); the most specific code wins.
-          </p>
+    <div className={embedded ? '' : 'mx-auto max-w-5xl p-6'}>
+      {!embedded && (
+        <div className="mb-6 flex items-center gap-3">
+          <button onClick={() => navigate('/mappings')} className="rounded p-1 text-muted-foreground hover:bg-accent" aria-label="Back to Mapping Hub">
+            <ArrowLeft size={20} />
+          </button>
+          <div>
+            <PageTitle className="text-2xl font-bold text-foreground">Chronic Condition Overrides</PageTitle>
+            <p className="text-sm text-muted-foreground">
+              Say whether an ICD-10-CM code is a chronic condition, over what the AHRQ Chronic Condition Indicator says.
+              A code covers the codes under it (M85.8 covers M85.80); the most specific code wins.
+            </p>
+          </div>
         </div>
-      </div>
+      )}
+      {embedded && (
+        <p className="mb-4 text-sm text-muted-foreground">
+          HealthTree's say on whether an ICD-10-CM code is a chronic condition, over what AHRQ's indicator says.
+          A code covers the codes under it (M85.8 covers M85.80); the most specific code wins.
+        </p>
+      )}
 
       {error && <div className="mb-4 rounded-md bg-destructive/10 p-3 text-sm text-destructive">{error}</div>}
 

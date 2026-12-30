@@ -7,7 +7,7 @@
  * LOINC 8867-4 heart rate, 40443-4 heart rate --resting, and the wearable's
  * own walking-heart-rate code.
  */
-const HEART_RATE_CONCEPTS = new Set(['8867-4', '40443-4', 'HK-WEAR-WALK-HR']);
+const HEART_RATE_CONCEPTS = new Set(['8867-4', '40443-4', 'phrame-wear-walk-hr']);
 
 /** A stored UCUM code is not reader-facing wording (#2610). */
 const UNIT_DISPLAY: Record<string, string> = {

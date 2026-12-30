@@ -67,6 +67,7 @@ describe("Login - sign-in mode", () => {
       expect(mockApiPost).toHaveBeenCalledWith("/auth/login/", {
         username: "drwho",
         password: "tardis",
+        own_app: true,
       });
     });
   });
@@ -117,7 +118,7 @@ describe("Login - signup mode", () => {
 
     await waitFor(() => expect(mockPost).toHaveBeenCalledWith(
       "/v1/orgs/public-demo/patient-signup/",
-      { email: "visitor@example.com", password: "correct-horse-battery", given_name: "", family_name: "" },
+      { email: "visitor@example.com", password: "correct-horse-battery", given_name: "", family_name: "", own_app: true },
     ));
   });
 
@@ -224,6 +225,7 @@ describe("Login - signup mode", () => {
         password: "correct-horse-battery",
         given_name: "Ada",
         family_name: "Lovelace",
+        own_app: true,
       });
     });
   });

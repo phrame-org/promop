@@ -7,7 +7,7 @@ Inputs:
 - `~/Downloads/CancerBot-Security-Audit-EN.pdf`
 - `~/Downloads/CancerBot-SOC2-Gap-EN.pdf`
 
-Scope: the PROMOP service (`healthkey-ai/promop`) only. CancerBot and EXACT findings are
+Scope: the PROMOP service (`phrame-org/promop`) only. CancerBot and EXACT findings are
 referenced only where they affect shared SOC2 evidence or federation boundaries.
 
 ## Read this before working from a finding number
@@ -77,7 +77,7 @@ evidence work rather than code.
 | P0 3 — sync write authz and actor spoofing | #745 | **Done** |
 | P0 4 — `export-fhir` object authorization | #744 | **Done** |
 | P0 5 — CSV per-row tenancy | #748 | **Done** |
-| P1 6 — PHR JWT audience validation | #750 | Code complete, **blocked on `healthkey-ai/phr#65`** |
+| P1 6 — PHR JWT audience validation | #750 | Code complete, **blocked on `phrame-org/phr#65`** |
 | P1 7 — dedicated production signing keys | #749 | **Done** — keys set in hosted envs; rotation runbook at `docs/signing-key-rotation.md`; `start.sh` now runs `check --deploy` |
 | P1 8 — token cache posture (F21) | #759 | **Done** — cache honours the token's `exp` and no entry outlives its token |
 | P1 9 — Apple Health XML parsing | #751 | **Done** |
@@ -106,7 +106,7 @@ Two carried gaps, deliberately not fixed and recorded on the closed issues:
 
 - **#746 / PHR path.** PHR emits no `email_verified` claim, so every PHR user is treated as
   unverified: no link to an existing record on first login, and invited clinicians' org
-  grants never transfer. Tracked as `healthkey-ai/phr#66`. The Firebase path is correct.
+  grants never transfer. Tracked as `phrame-org/phr#66`. The Firebase path is correct.
 - **#748 / legacy rows.** A `PatientRecord` with `organization=None` can be claimed by
   whichever org's CSV upload touches that `person_id` first. Not a violation of the
   acceptance criterion — an unowned record is not "another organization" — and the obvious
@@ -165,7 +165,7 @@ Two carried gaps, deliberately not fixed and recorded on the closed issues:
 
 ### P1: Token, Key, and Upload Hardening
 
-6. Enforce PHR JWT audience validation. **[Code complete — blocked on `healthkey-ai/phr#65`]**
+6. Enforce PHR JWT audience validation. **[Code complete — blocked on `phrame-org/phr#65`]**
    - Issue: #750.
    - Findings: PROMOP F10, F16, F17.
    - Configure an expected audience and require it for RS256 PHR token verification.
@@ -174,10 +174,10 @@ Two carried gaps, deliberately not fixed and recorded on the closed issues:
      environments before this change reaches production. It has no
      production default — an unset value fails CLOSED and rejects every
      PHR token, so PHR federation logins break until the variable is set.
-   - Blocked on `healthkey-ai/phr#65`: phr does not currently emit an `aud`
+   - Blocked on `phrame-org/phr#65`: phr does not currently emit an `aud`
      claim at all, so setting `PHR_AUDIENCE` is necessary but not sufficient.
      Until phr ships its side, PHR authentication fails whatever the value.
-   - `healthkey-ai/phr#66` is the matching gap for the verified-email work
+   - `phrame-org/phr#66` is the matching gap for the verified-email work
      (P0 item 1): phr emits no `email_verified` claim, so every phr user is
      currently treated as unverified.
 

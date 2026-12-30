@@ -26,7 +26,7 @@ athena_vocabulary_gdrive_url = "https://drive.google.com/drive/folders/<folder-i
 ```
 
 `athena_vocabulary_lfs_url` defaults to the public
-[omop-vocabularies](https://github.com/healthkey-ai/omop-vocabularies) Git LFS
+[omop-vocabularies](https://github.com/phrame-org/omop-vocabularies) Git LFS
 repository, which is tried first; the Drive folder is the fallback and may be
 left empty when the repository is enough.
 

@@ -3,7 +3,7 @@
  * tab's Garmin section (#2834). The sync itself is covered through the tab,
  * in WearableTab.test.tsx.
  */
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import GarminConnectSync from './GarminConnectSync';
@@ -44,9 +44,32 @@ const sent = () => {
   return mockPost.mock.calls[0][1] as Record<string, unknown>;
 };
 
+describe('GarminConnectSync: opens only when asked', () => {
+  it('starts closed, hides the key field, and opens and closes from its heading', () => {
+    mockGet.mockResolvedValue({ data: { can_save: true, saved: false } });
+    render(<GarminConnectSync onSynced={vi.fn()} />);
+    const toggle = screen.getByRole('button', { name: /sync past days/i });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByLabelText('Garmin Connect Personal API key')).not.toBeVisible();
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByLabelText('Garmin Connect Personal API key')).toBeVisible();
+
+    fireEvent.click(toggle);
+    expect(screen.getByLabelText('Garmin Connect Personal API key')).not.toBeVisible();
+  });
+});
+
+/** The section starts closed; the tests below work with it open. */
+function openSync() {
+  fireEvent.click(screen.getByRole('button', { name: /sync past days/i }));
+}
+
 function renderSync(props: Partial<React.ComponentProps<typeof GarminConnectSync>> = {}) {
   const onSynced = vi.fn();
   render(<GarminConnectSync onSynced={onSynced} {...props} />);
+  openSync();
   return { onSynced };
 }
 
@@ -86,6 +109,7 @@ describe('GarminConnectSync: a key saved for later syncs', () => {
       mockGet.mockReturnValue(answer);
       mockPost.mockResolvedValue(synced());
       const view = render(<GarminConnectSync onSynced={vi.fn()} />);
+      openSync();
       await waitFor(() => expect(mockGet).toHaveBeenCalled());
       expect(screen.getByText(/is not stored/)).toBeInTheDocument();
       await userEvent.type(keyField(), KEY);

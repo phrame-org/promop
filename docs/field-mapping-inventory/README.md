@@ -10,8 +10,8 @@ the inventory prerequisite.
 
 ## Regenerate
 
-The refreshed manifest contains **8,873 source occurrences**: 469 fields and
-8,404 values. All 172 CancerBot public bindings have source accounting:
+The refreshed manifest contains **8,878 source occurrences**: 469 fields and
+8,409 values. All 172 CancerBot public bindings have source accounting:
 118 reference-backed lists, 51 deterministic static lists, and three trial-search
 exclusions. There are zero public lists awaiting live reference access and zero
 planned lists awaiting source eligibility. These counts are not clinical approval.
@@ -250,7 +250,7 @@ superseded by the retained PRomop regimen/component/class architecture and must
 not be replayed.
 
 `priority_field_coverage` implements the per-disease audit in
-[#1311](https://github.com/healthkey-ai/promop/issues/1311). All 42 effective
+[#1311](https://github.com/phrame-org/promop/issues/1311). All 42 effective
 priority gene/marker fields have approved storage recipes across 51 disease
 memberships: 24 have standard Measurement parent candidates requiring review,
 and 18 retain the supported source-only Observation parent (LOINC 81252-9,

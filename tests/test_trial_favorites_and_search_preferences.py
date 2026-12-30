@@ -682,7 +682,7 @@ class TestPreferencesAreReplacedNotMerged:
     omits the field leaves it alone, and a body that carries it replaces
     the whole object. The endpoint is called `upsert` and takes a PATCH,
     which reads like a merge, and EXACT's client was built against that
-    reading and lost saved filters by it (healthkey-ai/exact#444). These
+    reading and lost saved filters by it (phrame-org/exact#444). These
     tests pin the contract so the next client does not have to guess it.
     """
 

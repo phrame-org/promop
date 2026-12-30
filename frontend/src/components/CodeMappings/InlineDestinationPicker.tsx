@@ -115,7 +115,7 @@ export default function InlineDestinationPicker({ mappingId, sourceLabel, vocabu
           {vocabularies.map(item => <option key={item.vocabulary_id} value={item.vocabulary_id}>{item.vocabulary_name || item.vocabulary_id}</option>)}
         </select>}
       </div>
-      <p className="text-xs text-slate-500">Active, standard concepts and HealthKey concepts. Type at least 3 characters.</p>
+      <p className="text-xs text-slate-500">Active, standard concepts and PHRAME concepts. Type at least 3 characters.</p>
       {searching && <p role="status" className="text-slate-600">Searching destinations…</p>}
       {!searching && query.trim().length >= 3 && !selected && !results.length && !error && <p role="status">No matching destinations. Try another name or code.</p>}
       {results.length > 0 && <ul id={listId} role="listbox" aria-label="Destination search results" className="max-h-64 overflow-y-auto rounded border border-slate-200 bg-white">

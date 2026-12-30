@@ -7,7 +7,7 @@ ID names a ConditionOccurrence and its event-field concept names
 on both records must match. Disease Episodes continue to own lines of therapy;
 these condition links identify the clinical assertions behind diagnosis cards.
 
-This implements PRomop's D04 support ([#1858](https://github.com/healthkey-ai/promop/issues/1858)).
+This implements PRomop's D04 support ([#1858](https://github.com/phrame-org/promop/issues/1858)).
 HealthTree's PHR owns rendering and editing the cards.
 
 ## Authoring and imports

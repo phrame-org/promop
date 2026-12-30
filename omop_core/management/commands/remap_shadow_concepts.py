@@ -61,7 +61,7 @@ BLOCK_MIN, BLOCK_MAX = 392_021_000, 392_022_000
 
 # Vocabularies in the block that shadow genuine Athena content, mapped to the
 # vocabulary the genuine concept actually lives in. 'sct' is the FHIR system-URI
-# form of SNOMED. Vocabularies NOT listed here (LOCAL, FHIR, HK-Regimen) are
+# form of SNOMED. Vocabularies NOT listed here (LOCAL, FHIR, phrame-regimen) are
 # legitimately local and are left alone.
 SHADOW_VOCABULARIES = {
     'SNOMED': 'SNOMED',

@@ -6,7 +6,7 @@ and querying the resulting `PatientRecord` projections via the API.
 **Prerequisites:** local setup complete — database created and the full Athena
 vocabulary loaded. The order is required: migrate `omop_core` through `0200`,
 load the full Athena release, then apply the remaining migrations. Migration
-`0201` seeds HK-Labs-to-LOINC mappings and cannot safely run before its LOINC
+`0201` seeds phrame-labs-to-loinc mappings and cannot safely run before its LOINC
 concepts exist. See the [README](../README.md) and
 [vocabulary guide](vocabularies.md) for the exact commands.
 

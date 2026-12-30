@@ -24,7 +24,7 @@ describe('unit presentation (#2610)', () => {
   it.each([
     ['8867-4'], // Heart rate
     ['40443-4'], // Heart rate --resting
-    ['HK-WEAR-WALK-HR'], // Walking heart rate average
+    ['phrame-wear-walk-hr'], // Walking heart rate average
   ])('spells a heart rate concept %s as bpm (#3140)', (code) => {
     expect(displayUnitLabel('/min', code)).toBe('bpm');
   });

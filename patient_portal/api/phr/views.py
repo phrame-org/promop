@@ -112,6 +112,28 @@ def _edited(record: PatientRecord | None) -> set[str]:
     return set((record.user_edited_fields or []) if record else [])
 
 
+def _proposed_fields(record, names) -> list[str]:
+    """Of *names*, the fields the reader sees a proposal on that a patient can reject,
+    in order: what ``PATCH /api/v1/patient-records/me/`` takes in ``rejected_proposals``
+    to take the marked value away (#137). Empty for approved data. A staff-only field is
+    left out: a patient's write to it is dropped before any rejection is read."""
+    marks = getattr(record, 'provisional_fields', None) or {}
+    marked = [n for n in dict.fromkeys(names) if n in marks]
+    if not marked:
+        return []
+    from omop_core.services.provisional_record import read_only_fields, rejectable
+    from patient_portal.api.views import STAFF_ONLY_FIELDS
+    # Read once per record a section reads, not once per value.
+    read_only = getattr(record, '_phr_read_only_fields', None)
+    if read_only is None:
+        read_only = read_only_fields()
+        try:
+            record._phr_read_only_fields = read_only
+        except AttributeError:
+            pass
+    return [n for n in rejectable(marked, read_only=read_only) if n not in STAFF_ONLY_FIELDS]
+
+
 def _confidence(record, names) -> int | None:
     """The lowest confidence among *names* that the reader sees as a proposal
     (set by ``PhrView.get`` on an overlaid record), or None for approved data."""
@@ -145,6 +167,8 @@ def about_fields(record: PatientRecord | None, person=None) -> list[dict[str, An
         confidence = _confidence(record, names)
         if confidence is not None:
             item['confidence'] = confidence
+            if rejectable := _proposed_fields(record, names):
+                item['proposed_fields'] = rejectable
         return item
 
     gender = _text(record.gender)
@@ -313,6 +337,8 @@ def _labelled(record, field, label):
     confidence = _confidence(record, (field,))
     if confidence is not None:
         item['confidence'] = confidence
+        if rejectable := _proposed_fields(record, (field,)):
+            item['proposed_fields'] = rejectable
     return item
 
 
@@ -371,6 +397,8 @@ def primary_cancer(record: PatientRecord, transitions: list[dict]) -> dict[str, 
         'source': source(kind, record.facility_name if kind == RECORD else None, record.diagnosis_date),
         # The lowest confidence among the fields shown here that are proposals.
         'confidence': _confidence(record, _primary_fields(stage_field, risk, slug)),
+        # And those a patient can reject, to say "this isn't mine" of the whole entry (#137).
+        'proposed_fields': _proposed_fields(record, _primary_fields(stage_field, risk, slug)),
     }
     return {k: v for k, v in item.items() if v not in (None, [], '')}
 

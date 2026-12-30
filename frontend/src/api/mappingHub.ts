@@ -7,6 +7,7 @@ export interface MappingStats {
   relevance_signals?: { proposed: number; accepted: number; rejected: number };
   disease_category?: { total: number };
   chronic_overrides?: { total: number };
+  chronic_conditions?: { indicators: number; overrides: number };
 }
 
 export interface TherapyRegimenItem {
@@ -226,4 +227,45 @@ export async function updateChronicConditionOverride(
 
 export async function deleteChronicConditionOverride(id: number): Promise<void> {
   await api.delete(`/v1/chronic-condition-overrides/${id}/`);
+}
+
+// --- Chronic Conditions (AHRQ indicator, overrides over it, and patient frequency) ---
+
+export interface ChronicConditionRow {
+  code: string;
+  description: string;
+  indicator: number | null;
+  chronic: boolean;
+  decided_by: 'override' | 'ahrq';
+}
+
+export interface ChronicConditionPage {
+  count: number;
+  page: number;
+  page_size: number;
+  results: ChronicConditionRow[];
+  release?: string;
+}
+
+export interface ChronicConditionFrequencyRow extends ChronicConditionRow {
+  patients: number;
+}
+
+export interface ChronicConditionFrequencyPage extends Omit<ChronicConditionPage, 'results' | 'release'> {
+  uncoded_patients: number;
+  results: ChronicConditionFrequencyRow[];
+}
+
+export async function fetchChronicConditions(
+  params: { search?: string; indicator?: string; page?: number; page_size?: number },
+): Promise<ChronicConditionPage> {
+  const resp = await api.get('/v1/chronic-conditions/', { params });
+  return resp.data as ChronicConditionPage;
+}
+
+export async function fetchChronicConditionFrequency(
+  params: { search?: string; chronic?: string; page?: number; page_size?: number },
+): Promise<ChronicConditionFrequencyPage> {
+  const resp = await api.get('/v1/chronic-conditions/frequency/', { params });
+  return resp.data as ChronicConditionFrequencyPage;
 }

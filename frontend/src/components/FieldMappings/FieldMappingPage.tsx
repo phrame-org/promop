@@ -51,6 +51,8 @@ interface FieldDescriptor extends FieldScoped {
     reviewer: string | null;
     reviewed_at: string | null;
     notes: string;
+    /** Shown but not editable; editable is the default. */
+    read_only?: boolean;
     /** Curator placement; blank keeps the code's, "omop" is unplaced (#2328). */
     tab?: string;
   } | null;
@@ -1233,6 +1235,7 @@ export default function FieldMappingPage() {
           initialConceptName={selectedField.mapping?.concept_name}
           initialStatus={selectedField.mapping?.status as "proposed" | "approved" | "rejected" | undefined}
           initialNotes={selectedField.mapping?.notes}
+          initialReadOnly={selectedField.mapping?.read_only}
           canApprove={canApprove}
           storedUnit={selectedField.mapping?.unit}
           storedOmopTable={selectedField.mapping?.omop_table}

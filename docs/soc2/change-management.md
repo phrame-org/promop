@@ -1,6 +1,6 @@
 # Change management evidence — CC8.1
 
-This procedure covers `healthkey-ai/promop` changes to `dev` and `main`, including
+This procedure covers `phrame-org/promop` changes to `dev` and `main`, including
 application code, migrations, CI, deployment configuration, and these controls. The
 evidence is configuration observed at a stated time, not proof that the controls
 operated throughout a SOC 2 observation period.
@@ -51,7 +51,7 @@ The [2026-09-13 capture](evidence/2026-09-13-change-management-security-review.j
 shows the existing partial rollout: global approvals are already zero, but no
 `Security review` status is required yet. Issue labels alone currently have no
 automatic review gate. The older proposal
-[#1219](https://github.com/healthkey-ai/promop/pull/1219) was closed without merging;
+[#1219](https://github.com/phrame-org/promop/pull/1219) was closed without merging;
 this PR includes the replacement workflows and tests. The trusted status enforces
 independent approval after bootstrap.
 
@@ -136,7 +136,7 @@ From a checkout with `gh` authenticated for read access to repository settings:
 
 ```bash
 python3 scripts/capture_change_management_evidence.py \
-  --repo healthkey-ai/promop \
+  --repo phrame-org/promop \
   --output docs/soc2/evidence/YYYY-MM-DD-change-management.json \
   --require-enforced
 ```
@@ -157,7 +157,7 @@ check names, or deploy permissions, and during the recurring access/control revi
 Retain external Render configuration and deploy records in the organization's evidence
 store; they are outside this collector's scope.
 
-The baseline for [issue #752](https://github.com/healthkey-ai/promop/issues/752) is [the
+The baseline for [issue #752](https://github.com/phrame-org/promop/issues/752) is [the
 2026-09-12 snapshot](evidence/2026-09-12-change-management-before.json). It records zero
 required approvals and an administrator `always` bypass. The [later 2026-09-12
 capture](evidence/2026-09-12-change-management-enforced.json) records the former blanket

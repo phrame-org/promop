@@ -1,4 +1,4 @@
-"""#4459: local HK-Drug class concept for CancerBot's Other Chemotherapy bucket."""
+"""#4459: local phrame-drug class concept for CancerBot's Other Chemotherapy bucket."""
 import importlib
 
 import pytest
@@ -34,7 +34,7 @@ def test_migration_mints_the_reserved_local_concept():
     assert concept.concept_id == migration.CONCEPT_ID == 2_100_010_000
     assert concept.concept_name == 'Other Chemotherapy'
     assert concept.domain_id == 'Drug'
-    assert concept.vocabulary_id == 'HK-Drug'
+    assert concept.vocabulary_id == 'phrame-drug'
     assert concept.concept_class_id == 'Component Class'
     assert concept.standard_concept is None
     assert concept.source == 'HealthKey'
@@ -60,7 +60,7 @@ def test_fixture_copy_matches_the_migration():
 
 def test_a_different_occupant_at_the_reserved_id_fails_loudly():
     VocabularyFactory(
-        vocabulary_id='HK-Drug',
+        vocabulary_id='phrame-drug',
         vocabulary_name='HealthKey local drug quarantine',
     )
     DomainFactory(domain_id='Drug', domain_name='Drug')
@@ -72,7 +72,7 @@ def test_a_different_occupant_at_the_reserved_id_fails_loudly():
         concept_id=migration.CONCEPT_ID,
         concept_name='Something else',
         domain_id='Drug',
-        vocabulary_id='HK-Drug',
+        vocabulary_id='phrame-drug',
         concept_class_id='Component Class',
         concept_code='hkd:something-else',
         standard_concept=None,
@@ -86,7 +86,7 @@ def test_a_different_occupant_at_the_reserved_id_fails_loudly():
 
 def test_an_incompatible_existing_concept_at_the_reserved_code_fails_loudly():
     VocabularyFactory(
-        vocabulary_id='HK-Drug',
+        vocabulary_id='phrame-drug',
         vocabulary_name='HealthKey local drug quarantine',
     )
     DomainFactory(domain_id='Drug', domain_name='Drug')
@@ -99,7 +99,7 @@ def test_an_incompatible_existing_concept_at_the_reserved_code_fails_loudly():
         concept_id=migration.CONCEPT_ID,
         concept_name=migration.CONCEPT_NAME,
         domain_id='Drug',
-        vocabulary_id='HK-Drug',
+        vocabulary_id='phrame-drug',
         concept_class_id='Drug',
         concept_code=migration.CONCEPT_CODE,
         standard_concept=None,
@@ -115,7 +115,7 @@ def test_an_incompatible_existing_concept_at_the_reserved_code_fails_loudly():
 
 def test_the_same_code_under_another_id_fails_loudly():
     VocabularyFactory(
-        vocabulary_id='HK-Drug',
+        vocabulary_id='phrame-drug',
         vocabulary_name='HealthKey local drug quarantine',
     )
     DomainFactory(domain_id='Drug', domain_name='Drug')
@@ -127,7 +127,7 @@ def test_the_same_code_under_another_id_fails_loudly():
         concept_id=migration.CONCEPT_ID + 5,
         concept_name=migration.CONCEPT_NAME,
         domain_id='Drug',
-        vocabulary_id='HK-Drug',
+        vocabulary_id='phrame-drug',
         concept_class_id='Component Class',
         concept_code=migration.CONCEPT_CODE,
         standard_concept=None,
@@ -142,7 +142,7 @@ def test_the_same_code_under_another_id_fails_loudly():
 
 def test_existing_matching_concept_gets_its_source_stamped():
     VocabularyFactory(
-        vocabulary_id='HK-Drug',
+        vocabulary_id='phrame-drug',
         vocabulary_name='HealthKey local drug quarantine',
     )
     DomainFactory(domain_id='Drug', domain_name='Drug')
@@ -154,7 +154,7 @@ def test_existing_matching_concept_gets_its_source_stamped():
         concept_id=migration.CONCEPT_ID,
         concept_name=migration.CONCEPT_NAME,
         domain_id='Drug',
-        vocabulary_id='HK-Drug',
+        vocabulary_id='phrame-drug',
         concept_class_id='Component Class',
         concept_code=migration.CONCEPT_CODE,
         standard_concept=None,

@@ -535,7 +535,7 @@ def test_a_first_sighting_in_the_wrong_table_is_not_written(client, row):
 
 def test_a_code_longer_than_the_column_resolves_and_is_stored_cut_to_it(client, row):
     identifier = 'HKQuantityTypeIdentifierWalkingDoubleSupportPercentage'    # 54 characters
-    concept = ConceptFactory(concept_code='HK-WEAR-DBL-SUPPORT', concept_name='Double support')
+    concept = ConceptFactory(concept_code='phrame-wear-dbl-support', concept_name='Double support')
     _mapping(identifier, concept, vocabulary='Apple')
 
     resp = _post(client, [row(identifier, source_vocabulary_id='Apple', value='28')])

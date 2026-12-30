@@ -20,7 +20,9 @@ from omop_core.services.patient_record_service import (
     _expand_component_ids,
     _get_treatment_data,
 )
-from tests.factories import ConceptFactory, DrugExposureFactory, PersonFactory, VocabularyFactory
+from tests.factories import (
+    ConceptClassFactory, ConceptFactory, DrugExposureFactory, PersonFactory, VocabularyFactory,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -497,3 +499,129 @@ def test_is_asserted_regimen_guards():
     assert _is_asserted_regimen(c(standard_concept='C')) is False   # non-standard
     assert _is_asserted_regimen(c(invalid_reason='D')) is False      # retired
     assert _is_asserted_regimen(None) is False
+
+
+# ---------------------------------------------------------------------------
+# Relationship types Athena loads (#2764)
+# ---------------------------------------------------------------------------
+
+LONE_TARGET_RELATIONSHIP_IDS = ['Has endocrine tx', 'Has AB-drug cjgt', 'Has radioconjugate', 'Has pept-drug cjgt']
+TAMOXIFEN_ID, GOSERELIN_ID, TRIPTORELIN_ID, SURGERY_ID = 35_900_011, 35_900_012, 35_900_013, 35_900_014
+PREDNISONE_ID, PREDNISOLONE_ID, CLASS_ID, CLASS2_ID = 35_900_015, 35_900_016, 35_900_017, 35_900_018
+SURGERY2_ID = 35_900_019
+
+
+def _concept_class(concept_class_id):
+    return ConceptClassFactory(concept_class_id=concept_class_id, concept_class_name=concept_class_id)
+
+
+def _regimen(name, targets, relationship_id='Has endocrine tx'):
+    """REGIMEN_ID with one edge per (concept_id, name, concept_class_id) target."""
+    hemonc = _hemonc_vocab()
+    ConceptFactory(concept_id=REGIMEN_ID, concept_name=name, vocabulary=hemonc,
+                   concept_class=_concept_class('Regimen'))
+    for cid, target_name, cls in targets:
+        ConceptFactory(concept_id=cid, concept_name=target_name, vocabulary=hemonc,
+                       concept_class=_concept_class(cls))
+        _link(REGIMEN_ID, cid, relationship_id)
+
+
+# The shapes below are HemOnc's, from the Athena vocabulary.
+TAMOXIFEN_AND_OFS = [   # ovarian function suppression: goserelin OR triptorelin OR surgery
+    (TAMOXIFEN_ID, 'Tamoxifen', 'Component'), (GOSERELIN_ID, 'Goserelin', 'Component'),
+    (TRIPTORELIN_ID, 'Triptorelin', 'Component'), (SURGERY_ID, 'Bilateral oophorectomy', 'Procedure'),
+    (SURGERY2_ID, 'Endocrine ablation surgery', 'Procedure'),
+]
+CVAP = [(PREDNISONE_ID, 'Prednisone', 'Component'), (PREDNISOLONE_ID, 'Prednisolone', 'Component')]
+
+
+@pytest.mark.parametrize('relationship_id', LONE_TARGET_RELATIONSHIP_IDS)
+def test_a_lone_target_is_read_for_the_relationships_athena_loads(relationship_id):
+    """Tamoxifen monotherapy's only component edge is 'Has endocrine tx'; conjugate
+    regimens use 'Has AB-drug cjgt', 'Has radioconjugate', 'Has pept-drug cjgt'."""
+    _regimen('a regimen', [(COMPONENT_A_ID, 'a drug', 'Component')], relationship_id)
+
+    assert _expand_component_ids([REGIMEN_ID], []) == {COMPONENT_A_ID}
+
+
+@pytest.mark.parametrize('name, targets', [
+    ('Tamoxifen and OFS', TAMOXIFEN_AND_OFS),
+    ('CVAP', CVAP),   # prednisone OR prednisolone, no class or procedure marks it
+])
+def test_sibling_targets_may_be_alternatives_so_only_the_exposure_counts(name, targets):
+    _regimen(name, targets)
+
+    assert _expand_component_ids([REGIMEN_ID], []) == set()
+    assert _expand_component_ids([REGIMEN_ID], [targets[1][0]]) == {targets[1][0]}
+
+
+@pytest.mark.parametrize('cls', ['Component Class', 'Procedure'])
+def test_a_lone_class_or_procedure_is_not_a_drug(cls):
+    """E.g. "Aromatase inhibitor monotherapy": 'Has endocrine tx' to a class only."""
+    _regimen('a regimen', [(CLASS_ID, 'a class', cls)])
+
+    assert _expand_component_ids([REGIMEN_ID], []) == set()
+
+
+def test_the_relationships_read_before_keep_every_target():
+    """Unchanged by #2764: "Interferon alfa monotherapy" points 'Has immunotherapy'
+    at two classes, and both are still kept."""
+    _regimen('Interferon alfa monotherapy', [(CLASS_ID, 'Interferon alfa', 'Component Class'),
+                                             (CLASS2_ID, 'Interferons', 'Component Class')],
+             'Has immunotherapy')
+    assert _expand_component_ids([REGIMEN_ID], []) == {CLASS_ID, CLASS2_ID}
+
+
+@pytest.mark.parametrize('relationship_id', LONE_TARGET_RELATIONSHIP_IDS)
+def test_the_regimen_catalog_reads_the_same_component_edges(relationship_id):
+    from omop_core.services.lot_regimens import load_hemonc_regimens_for_disease
+
+    condition = ConceptFactory(concept_name='a cancer')
+    _regimen('a regimen', [(COMPONENT_A_ID, 'A Drug', 'Component')], relationship_id)
+    _link(condition.concept_id, REGIMEN_ID, 'Curr adult indic for')
+
+    [regimen] = load_hemonc_regimens_for_disease(condition.concept_id)
+    assert (regimen['concept_id'], regimen['drugs']) == (REGIMEN_ID, ['a drug'])
+
+
+def test_the_regimen_catalog_does_not_list_possible_alternatives():
+    from omop_core.services.lot_regimens import load_hemonc_regimens_for_disease
+
+    condition = ConceptFactory(concept_name='a cancer')
+    _regimen('CVAP', CVAP)
+    ConceptFactory(concept_id=COMPONENT_A_ID, concept_name='Vincristine', vocabulary=_hemonc_vocab())
+    _link(REGIMEN_ID, COMPONENT_A_ID, 'Has cytotoxic chemo')
+    _link(condition.concept_id, REGIMEN_ID, 'Curr adult indic for')
+
+    [regimen] = load_hemonc_regimens_for_disease(condition.concept_id)
+    assert regimen['drugs'] == ['vincristine']
+
+
+def test_the_regimen_catalog_counts_targets_not_names():
+    """Two endocrine targets with one name are still two, so neither is listed."""
+    from omop_core.services.lot_regimens import load_hemonc_regimens_for_disease
+
+    condition = ConceptFactory(concept_name='a cancer')
+    _regimen('a regimen', [(PREDNISONE_ID, 'Prednisone', 'Component'),
+                           (PREDNISOLONE_ID, 'Prednisone', 'Component')])
+    _link(condition.concept_id, REGIMEN_ID, 'Curr adult indic for')
+
+    [regimen] = load_hemonc_regimens_for_disease(condition.concept_id)
+    assert regimen['drugs'] == []
+
+
+def test_the_regimen_catalog_lists_each_name_once_as_before():
+    """As before #2764: a drug under two relationships, or two targets sharing a
+    name under one, is listed once (e.g. dinutuximab in COG ANBL0931)."""
+    from omop_core.services.lot_regimens import load_hemonc_regimens_for_disease
+
+    condition = ConceptFactory(concept_name='a cancer')
+    _regimen('a regimen', [(COMPONENT_A_ID, 'Dinutuximab', 'Component')], 'Has cytotoxic chemo')
+    _link(REGIMEN_ID, COMPONENT_A_ID, 'Has targeted therapy')
+    for cid in (PREDNISONE_ID, PREDNISOLONE_ID):
+        ConceptFactory(concept_id=cid, concept_name='Prednisone', vocabulary=_hemonc_vocab())
+        _link(REGIMEN_ID, cid, 'Has steroid tx')
+    _link(condition.concept_id, REGIMEN_ID, 'Curr adult indic for')
+
+    [regimen] = load_hemonc_regimens_for_disease(condition.concept_id)
+    assert regimen['drugs'] == ['dinutuximab', 'prednisone']

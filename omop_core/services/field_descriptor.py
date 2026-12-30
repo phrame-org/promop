@@ -404,6 +404,9 @@ _TAB_BEHAVIOR = frozenset({
     'walking_double_support_pct_avg_30d', 'walking_hr_avg_30d',
     'flights_climbed_per_day_30d', 'active_energy_per_day_30d',
     'basal_energy_per_day_30d', 'body_mass_avg_30d',
+    'deep_sleep_hours_avg_30d', 'light_sleep_hours_avg_30d', 'rem_sleep_hours_avg_30d', 'awake_hours_avg_30d', 'heart_rate_mean_avg_30d', 'heart_rate_max_avg_30d', 'heart_rate_min_avg_30d', 'sedentary_hours_per_day_30d', 'body_bmi_avg_30d', 'body_fat_pct_avg_30d', 'systolic_bp_avg_30d', 'diastolic_bp_avg_30d',
+    'time_in_bed_hours_avg_30d', 'body_water_pct_avg_30d', 'muscle_mass_kg_avg_30d', 'bone_mass_kg_avg_30d', 'workout_minutes_per_day_30d',
+    'sleep_efficiency_pct_avg_30d', 'total_energy_per_day_30d', 'skin_temp_deviation_avg_30d',
 })
 
 
@@ -724,6 +727,7 @@ def get_all_field_descriptors() -> list[dict]:
                 'reviewer': mapping.reviewer.username if mapping.reviewer else None,
                 'reviewed_at': mapping.reviewed_at.isoformat() if mapping.reviewed_at else None,
                 'notes': mapping.notes,
+                'read_only': mapping.read_only,
                 'tab': mapping.tab,
             }
 
@@ -803,6 +807,7 @@ def get_all_field_descriptors() -> list[dict]:
                 'reviewer': mapping.reviewer.username if mapping.reviewer else None,
                 'reviewed_at': mapping.reviewed_at.isoformat() if mapping.reviewed_at else None,
                 'notes': mapping.notes,
+                'read_only': mapping.read_only,
                 'tab': mapping.tab,
             },
             'suggestion': None,
@@ -837,6 +842,7 @@ def get_all_field_descriptors() -> list[dict]:
                 'reviewer': mapping.reviewer.username if mapping.reviewer else None,
                 'reviewed_at': mapping.reviewed_at.isoformat() if mapping.reviewed_at else None,
                 'notes': mapping.notes,
+                'read_only': mapping.read_only,
             } if mapping else None,
             'suggestion': None, 'suggest_query': _suggest_query(name),
             'unit_options': STANDARD_UNIT_CHOICES,

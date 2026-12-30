@@ -15,7 +15,7 @@ appears in a clinical table for at least one patient are imported.  Pass
 ``--all`` to import every valid mapping regardless.
 
 Re-runnable: existing SCCM rows are left untouched (get_or_create); new
-mappings are inserted as approved rows with ``origin_system='HK-ETL'``.
+mappings are inserted as approved rows with ``origin_system='phrame-etl'``.
 
 Only standard concepts (``standard_concept='S'``) are accepted as targets.
 Non-standard targets are skipped with a count reported at the end.
@@ -205,7 +205,7 @@ class Command(EmbeddingLoadCommand):
                     'omop_table': omop_table,
                     'status': 'approved',
                     'origin': 'import',
-                    'origin_system': 'HK-ETL',
+                    'origin_system': 'phrame-etl',
                     'source': 'ETL',
                     'occurrence_count': 0,
                 },
@@ -302,7 +302,7 @@ class Command(EmbeddingLoadCommand):
 
             identity_defaults = identity_values(identity) if identity else {}
             if identity:
-                identity_defaults.update(notes=f'Active standard SNOMED identity preferred to HK-ETL RxNorm:{rxnorm_code}.')
+                identity_defaults.update(notes=f'Active standard SNOMED identity preferred to phrame-etl RxNorm:{rxnorm_code}.')
             obj, was_created = SourceCodeConceptMapping.objects.get_or_create(
                 organization=None,
                 source_vocabulary_id='SNOMED',
@@ -316,7 +316,7 @@ class Command(EmbeddingLoadCommand):
                     'omop_table': omop_table,
                     'status': 'approved',
                     'origin': 'import',
-                    'origin_system': 'HK-ETL',
+                    'origin_system': 'phrame-etl',
                     'source': 'ETL',
                     'occurrence_count': 0,
                     **identity_defaults,

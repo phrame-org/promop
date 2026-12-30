@@ -7,7 +7,7 @@ for all approved mappings. Target concepts are resolved by
 after the vocabulary tables are populated.
 
 Also re-attributes any existing SCCM rows with stale ``origin_system``
-values (``HK-ETL``, ``etl-cross-map``) to ``HT-One``, since those
+values (``phrame-etl``, ``etl-cross-map``) to ``HT-One``, since those
 mappings are now known to originate from the HT-One/Next repositories.
 
 Idempotent: uses ``bulk_create(ignore_conflicts=True)``.
@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 DEFAULT_ARTIFACT = Path(__file__).resolve().parents[2] / 'data' / 'code_concept_mappings.json'
 
 # Origin systems that should be re-attributed to HT-One.
-_STALE_ORIGIN_SYSTEMS = ('HK-ETL', 'etl-cross-map')
+_STALE_ORIGIN_SYSTEMS = ('phrame-etl', 'etl-cross-map')
 
 
 class Command(EmbeddingLoadCommand):

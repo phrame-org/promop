@@ -852,3 +852,19 @@ def test_a_negative_hemoglobin_is_out_of_range(value, in_range):
     recognised, canonical = canonical_from_pair(value, 'g/dL')
     assert recognised
     assert canonical_in_range(canonical) is in_range
+
+
+@pytest.mark.parametrize('locked', ['hemoglobin_g_dl', 'hemoglobin_level'])
+def test_a_questionnaire_answer_to_a_locked_result_still_becomes_a_fact(api, locked):
+    """The lock closes the editor; an answer saved another way keeps its fact."""
+    from omop_core.models import FieldConceptMapping
+    from patient_portal.api.views import apply_patient_record_patch
+    FieldConceptMapping.objects.update_or_create(
+        field_name=locked, defaults={'read_only': True, 'status': 'approved'})
+    record = _record()
+
+    apply_patient_record_patch(
+        record.person, record, {'hemoglobin_level': 9.1, 'hemoglobin_level_units': 'G/DL'},
+        actor=Identity.objects.get(email='hemoglobin-pair@example.test'))
+
+    assert _projected(record).value_as_number == Decimal('9.1')

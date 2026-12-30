@@ -1869,7 +1869,7 @@ class RegimenResolutionTest(TestCase):
         hemonc_before = Concept.objects.filter(vocabulary_id='HemOnc').count()
         concept = get_or_create_quarantine_regimen('ZZ-Novel-Regimen')
 
-        self.assertEqual(concept.vocabulary_id, 'HK-Regimen')
+        self.assertEqual(concept.vocabulary_id, 'phrame-regimen')
         self.assertEqual(concept.concept_class_id, 'Regimen')
         self.assertEqual(concept.concept_code, 'hkr:zz-novel-regimen')
         self.assertIsNone(concept.standard_concept)
@@ -1913,7 +1913,7 @@ class RegimenResolutionTest(TestCase):
             source_vocabulary_id='RxNorm', concept_code='99999999',
             concept_name='mystery drug',
         )
-        self.assertEqual(concept.vocabulary_id, 'HK-Drug')
+        self.assertEqual(concept.vocabulary_id, 'phrame-drug')
         self.assertEqual(concept.concept_code, 'hkd:rxnorm-99999999')
         self.assertIsNone(concept.standard_concept)
         self.assertEqual(concept.source, 'HealthKey')
@@ -1928,7 +1928,7 @@ class RegimenResolutionTest(TestCase):
             source_vocabulary_id='LOINC', concept_code='99999-9',
             concept_name='mystery report',
         )
-        self.assertEqual(concept.vocabulary_id, 'HK-Observation')
+        self.assertEqual(concept.vocabulary_id, 'phrame-observation')
         self.assertEqual(concept.domain_id, 'Observation')
         self.assertEqual(concept.concept_code, 'hko:loinc-99999-9')
         self.assertIsNone(concept.standard_concept)
@@ -1947,7 +1947,7 @@ class RegimenResolutionTest(TestCase):
             source_vocabulary_id='SNOMED', concept_code='999999999',
             concept_name='mystery procedure',
         )
-        self.assertEqual(concept.vocabulary_id, 'HK-Procedure')
+        self.assertEqual(concept.vocabulary_id, 'phrame-procedure')
         self.assertEqual(concept.domain_id, 'Procedure')
         self.assertEqual(concept.concept_code, 'hkp:snomed-999999999')
         self.assertIsNone(concept.standard_concept)
@@ -2708,6 +2708,15 @@ class PatientInfoCompatViewTest(TestCase):
                     )
 
 
+def _phrame(name):
+    """The name migration 0388 gives an old ``HK-`` vocabulary id or concept code.
+
+    Older migrations hard-code the old spellings; the tests that compare them
+    with today's fixtures compare them as renamed.
+    """
+    return 'phrame-' + name[3:].lower() if name.startswith('HK-') else name
+
+
 class WearableConceptMappingTest(TestCase):
     """Guards the concept-mapping invariants that #413 and #415 were caused by.
 
@@ -2771,8 +2780,35 @@ class WearableConceptMappingTest(TestCase):
             'flights_climbed': ['flights'],
             'active_energy': ['calories', 'energy'],
             'basal_energy': ['basal energy'],
-            'body_mass': ['body weight', 'body mass'],
+            # 'body weight' only: 'body mass' is also in the BMI concept's
+            # name, so it would let weight be aliased onto BMI and still pass.
+            'body_mass': ['body weight'],
+            'body_bmi': ['body mass index'],
+            'body_fat_pct': ['body fat'],
+            # The awake span, not the sleep-stage durations beside it.
+            'sleep_awake': ['awakening'],
+            'sleep_time_in_bed': ['in bed'],
+            'sleep_efficiency': ['efficiency'],
+            'total_energy': ['calories burned in 24 hour'],
+            'body_water_pct': ['body water'],
+            'body_muscle_mass': ['muscle mass'],
+            'body_bone_mass': ['bone mass'],
+            # Each 24-hour heart rate by the statistic that tells it from the
+            # other two, not the 'heart rate 24 hour' wording all three share.
+            'hr_24h_mean': ['24 hour mean'],
+            'hr_24h_max': ['24 hour maximum'],
+            'hr_24h_min': ['24 hour minimum'],
+            'sedentary_time': ['sedentary'],
+            'bp_systolic': ['systolic'],
+            'bp_diastolic': ['diastolic'],
+            # The change from the wearer's baseline, not a temperature.
+            'skin_temperature_deviation': ['skin temperature deviation'],
         }
+        # A metric added to WEARABLE_CONCEPT_CODE needs its terms here: without
+        # them this check says nothing about whether its code is the right one.
+        self.assertEqual(
+            sorted(set(WEARABLE_CONCEPT_CODE) - set(expected_terms)), [],
+            'wearable metrics with no expected concept-name terms')
         by_key = {
             (r['vocabulary_id'], r['concept_code']): r['concept_name']
             for r in self._seed_rows()
@@ -2803,10 +2839,38 @@ class WearableConceptMappingTest(TestCase):
         }
 
         for concept_id, concept_code, concept_name in mig._CONCEPTS:
-            key = ('HK-Observation', concept_code)
+            key = ('phrame-observation', concept_code)
             self.assertIn(
                 key, seed_by_key,
                 f'migration 0180 seeds {key}, which the fixture does not')
+            seeded = seed_by_key[key]
+            self.assertEqual(seeded['concept_id'], concept_id,
+                             f'{concept_code} concept_id differs')
+            self.assertEqual(seeded['concept_name'], concept_name,
+                             f'{concept_code} concept_name differs')
+            self.assertEqual(seeded['domain_id'], 'Observation')
+            self.assertEqual(seeded['source'], 'HealthKey')
+
+    def test_generator_source_concepts_match_seed_definitions(self):
+        """Migration 0385 duplicates its phrame-observation mints into the fixture.
+
+        Same trade as 0180: the migration hard-codes definitions so it stays
+        frozen against the code as written, and this test is what stops the two
+        copies diverging.
+        """
+        from importlib import import_module
+
+        mig = import_module(
+            'omop_core.migrations.0385_retire_invented_generator_codes')
+        seed_by_key = {
+            (r['vocabulary_id'], r['concept_code']): r for r in self._seed_rows()
+        }
+
+        for concept_id, concept_code, concept_name in mig._CONCEPTS:
+            key = ('phrame-observation', concept_code)
+            self.assertIn(
+                key, seed_by_key,
+                f'migration 0385 seeds {key}, which the fixture does not')
             seeded = seed_by_key[key]
             self.assertEqual(seeded['concept_id'], concept_id,
                              f'{concept_code} concept_id differs')
@@ -2831,7 +2895,7 @@ class WearableConceptMappingTest(TestCase):
         }
 
         for concept_id, concept_code, concept_name in mig._CONCEPTS:
-            key = ('HK-Language', concept_code)
+            key = ('phrame-language', concept_code)
             self.assertIn(
                 key, seed_by_key,
                 f'migration 0187 seeds {key}, which the fixture does not')
@@ -2855,7 +2919,7 @@ class WearableConceptMappingTest(TestCase):
         }
 
         for concept_id, concept_code, concept_name in mig._CONCEPTS:
-            key = ('HK-Genomics', concept_code)
+            key = ('phrame-genomics', concept_code)
             self.assertIn(
                 key, seed_by_key,
                 f'migration 0327 seeds {key}, which the fixture does not')
@@ -2900,8 +2964,9 @@ class WearableConceptMappingTest(TestCase):
         }
 
         mig_rows = [mig._TYPE_CONCEPT] + [
-            dict(r, vocabulary_id='HK-Wearable', domain_id='Measurement',
-                 concept_class_id='Clinical Observation', source='HealthKey')
+            dict(r, concept_code=_phrame(r['concept_code']), vocabulary_id='phrame-wearable',
+                 domain_id='Measurement', concept_class_id='Clinical Observation',
+                 source='HealthKey')
             for r in mig._HK_WEARABLE_CONCEPTS
         ]
 
@@ -2926,7 +2991,7 @@ class WearableConceptMappingTest(TestCase):
             (r['vocabulary_id'], r['concept_code']): r for r in self._seed_rows()
         }
         for row in mig._HK_WEARABLE_CONCEPTS:
-            seeded = seed_by_key.get((mig.VOCABULARY_ID, row['concept_code']))
+            seeded = seed_by_key.get((_phrame(mig.VOCABULARY_ID), _phrame(row['concept_code'])))
             self.assertIsNotNone(
                 seeded, f"migration 0343 mints {row['concept_code']}, which the fixture does not")
             for field in ('concept_id', 'concept_name', 'domain_id'):
@@ -2939,7 +3004,7 @@ class WearableConceptMappingTest(TestCase):
     def test_openwearables_seed_local_targets_are_installed_by_migration(self):
         """A local code the OpenWearables seed names must be minted by a migration.
 
-        No vocabulary load supplies an HK-Wearable concept, so a seed row naming
+        No vocabulary load supplies an phrame-wearable concept, so a seed row naming
         one that no migration installs resolves to nothing on every deployment.
         """
         from importlib import import_module
@@ -2951,10 +3016,10 @@ class WearableConceptMappingTest(TestCase):
         for name in ('0143_seed_wearable_runtime_concepts',
                      '0343_mint_openwearables_local_concepts'):
             mig = import_module(f'omop_core.migrations.{name}')
-            installed |= {r['concept_code'] for r in mig._HK_WEARABLE_CONCEPTS}
+            installed |= {_phrame(r['concept_code']) for r in mig._HK_WEARABLE_CONCEPTS}
         named = {
             t_code for _code, _name, _unit, _domain, t_vocab, t_code in OPENWEARABLES_METRICS
-            if t_vocab == 'HK-Wearable'
+            if t_vocab == 'phrame-wearable'
         }
         self.assertEqual(named - installed, set())
 
@@ -2973,7 +3038,13 @@ class WearableConceptMappingTest(TestCase):
 
         mig = import_module(
             'omop_core.migrations.0143_seed_wearable_runtime_concepts')
-        installed = {r['concept_code'] for r in mig._HK_WEARABLE_CONCEPTS}
+        installed = {_phrame(r['concept_code']) for r in mig._HK_WEARABLE_CONCEPTS}
+        # Oura's activity time was minted later, by 0393 (#3048).
+        installed.add(import_module(
+            'omop_core.migrations.0393_mint_oura_activity_time_concept').CONCEPT['concept_code'])
+        # Sleep efficiency, and what only Oura or WHOOP report, by 0403.
+        installed |= {c['concept_code'] for c in import_module(
+            'omop_core.migrations.0403_mint_oura_whoop_wearable_concepts').CONCEPTS}
         local_metrics = {
             code for metric, code in WEARABLE_CONCEPT_CODE.items()
             if WEARABLE_CONCEPT_VOCAB[metric] != 'LOINC'
@@ -2997,17 +3068,18 @@ class WearableConceptMappingTest(TestCase):
         self.assertEqual(dupes, [], f'duplicate (vocabulary_id, concept_code): {dupes}')
 
     def test_local_mints_are_quarantined(self):
-        """source='HealthKey' <-> HK-* vocabulary <-> concept_id >= 2e9."""
+        """source='HealthKey' <-> phrame-* vocabulary <-> concept_id >= 2e9."""
         from omop_core.concept_fixtures import (
             _assert_local_mint_convention, LOCAL_CONCEPT_ID_MIN,
         )
         _assert_local_mint_convention()  # raises CommandError on violation
 
         for row in self._seed_rows():
-            if row['vocabulary_id'].startswith('HK-'):
+            is_local_vocab = row['vocabulary_id'].startswith('phrame-')
+            if is_local_vocab:
                 self.assertEqual(
                     row.get('source'), 'HealthKey',
-                    f"{row['concept_code']} is HK-* but not tagged as a HealthKey mint")
+                    f"{row['concept_code']} is phrame-* but not tagged as a HealthKey mint")
                 self.assertGreaterEqual(
                     row['concept_id'], LOCAL_CONCEPT_ID_MIN,
                     f"{row['concept_code']} is a local mint below the OHDSI custom range")
@@ -3026,9 +3098,9 @@ class WearableConceptMappingTest(TestCase):
             WEARABLE_CONCEPT_CODE, WEARABLE_CONCEPT_VOCAB,
         )
         for metric, code in WEARABLE_CONCEPT_CODE.items():
-            if WEARABLE_CONCEPT_VOCAB[metric] == 'HK-Wearable':
+            if WEARABLE_CONCEPT_VOCAB[metric] == 'phrame-wearable':
                 self.assertTrue(
-                    code.startswith('HK-'),
+                    code.startswith('phrame-'),
                     f'{metric} is locally minted but uses external-looking code {code}')
 
     def test_observation_metric_set_matches_seeded_domains(self):
@@ -3232,7 +3304,7 @@ class ConceptZeroTest(TestCase):
 
     It is written to any *_concept_id when source data cannot be mapped, so it
     is domain-agnostic by design. One database had it stored as
-    (HK-Labs, Measurement, Lab Test), which made ~20,800 unmapped rows across
+    (phrame-labs, Measurement, Lab Test), which made ~20,800 unmapped rows across
     every domain look like HealthKey lab tests to any query grouping by
     vocabulary or domain.
     """
@@ -3282,8 +3354,8 @@ class ConceptZeroTest(TestCase):
         from omop_core.models import Concept, ConceptClass, Domain, Vocabulary
 
         hk, _ = Vocabulary.objects.get_or_create(
-            vocabulary_id='HK-Labs',
-            defaults={'vocabulary_name': 'HK-Labs', 'vocabulary_concept_id': 0})
+            vocabulary_id='phrame-labs',
+            defaults={'vocabulary_name': 'phrame-labs', 'vocabulary_concept_id': 0})
         c = Concept.objects.get(concept_id=0)
         c.vocabulary = hk
         c.domain = Domain.objects.get(domain_id='Measurement')
@@ -3346,7 +3418,7 @@ class BackfillConceptSourceCommandTest(TestCase):
         self._concept(392021999, 'X-2', vocabulary_id='SNOMED')        # FHIR ingest block
         self._concept(2_100_000_001, 'X-3', vocabulary_id='HemOnc')    # OHDSI custom range
         self._concept(500001, 'X-4', vocabulary_id='LOCAL')            # local vocabulary
-        self._concept(500002, 'X-5', vocabulary_id='HK-Labs')          # HK-* vocabulary
+        self._concept(500002, 'X-5', vocabulary_id='phrame-labs')          # phrame-* vocabulary
 
         call_command('backfill_concept_source', '--apply', verbosity=0)
 
@@ -3369,7 +3441,7 @@ class BackfillConceptSourceCommandTest(TestCase):
     def test_existing_source_values_are_not_overwritten(self):
         from omop_core.models import Concept
 
-        self._concept(500003, 'X-7', vocabulary_id='HK-Labs', source='SomethingElse')
+        self._concept(500003, 'X-7', vocabulary_id='phrame-labs', source='SomethingElse')
         call_command('backfill_concept_source', '--apply', verbosity=0)
         self.assertEqual(
             Concept.objects.get(concept_id=500003).source, 'SomethingElse',
@@ -4252,10 +4324,15 @@ class RemapShadowConceptsCommandTest(_AllowsDuplicateConceptCodes):
         cc, _ = ConceptClass.objects.get_or_create(
             concept_class_id='Procedure',
             defaults={'concept_class_name': 'Procedure', 'concept_class_concept_id': 0})
-        return Concept.objects.create(
-            concept_id=concept_id, concept_name=name, domain=dom, vocabulary=vocab,
-            concept_class=cc, standard_concept=standard, concept_code=code,
-            valid_start_date=date(1970, 1, 1), valid_end_date=date(2099, 12, 31))
+        # get_or_create: a migrated database already carries the real concepts
+        # the fixtures seed (4213045 lumpectomy among them).
+        concept, _ = Concept.objects.update_or_create(
+            concept_id=concept_id, defaults=dict(
+                concept_name=name, domain=dom, vocabulary=vocab,
+                concept_class=cc, standard_concept=standard, concept_code=code,
+                valid_start_date=date(1970, 1, 1),
+                valid_end_date=date(2099, 12, 31)))
+        return concept
 
     def _procedure(self, concept, pid=890001):
         from omop_core.models import Concept, ProcedureOccurrence
@@ -4335,11 +4412,11 @@ class RemapShadowConceptsCommandTest(_AllowsDuplicateConceptCodes):
                          'provenance records what was actually stated')
 
     def test_legitimately_local_vocabularies_are_untouched(self):
-        """LOCAL, FHIR and HK-Regimen concepts in the block are real local
+        """LOCAL, FHIR and phrame-regimen concepts in the block are real local
         content, not shadows, and must survive."""
         from omop_core.models import Concept
 
-        self._concept(392021010, 'hkr:t-dm1', 'T-DM1', 'HK-Regimen', domain='Drug')
+        self._concept(392021010, 'hkr:t-dm1', 'T-DM1', 'phrame-regimen', domain='Drug')
         self._concept(392021165, 'FHIR-VISIT-TYPE', 'FHIR visit type', 'FHIR')
         self._concept(392021021, 'SYNTH-MM-BMBX', 'Bone marrow biopsy', 'LOCAL')
 
@@ -4395,10 +4472,15 @@ class RemapShadowConceptsEdgeCaseTest(_AllowsDuplicateConceptCodes):
         cc, _ = ConceptClass.objects.get_or_create(
             concept_class_id='Procedure',
             defaults={'concept_class_name': 'Procedure', 'concept_class_concept_id': 0})
-        return Concept.objects.create(
-            concept_id=concept_id, concept_name=name, domain=dom, vocabulary=vocab,
-            concept_class=cc, standard_concept=standard, concept_code=code,
-            valid_start_date=date(1970, 1, 1), valid_end_date=date(2099, 12, 31))
+        # update_or_create: the fixtures seed the real lumpectomy concept
+        # (4213045), so a database that carries them already has it.
+        concept, _ = Concept.objects.update_or_create(
+            concept_id=concept_id, defaults=dict(
+                concept_name=name, domain=dom, vocabulary=vocab,
+                concept_class=cc, standard_concept=standard, concept_code=code,
+                valid_start_date=date(1970, 1, 1),
+                valid_end_date=date(2099, 12, 31)))
+        return concept
 
     def test_mint_held_only_in_a_type_column_blocks_deletion_and_is_reported(self):
         """views.py writes procedure_type_concept=<ehr> or <procedure concept>,
@@ -5335,7 +5417,13 @@ class RefreshQueryCountTest(TestCase):
     def test_query_count_under_budget(self):
         """refresh_patient_record must not exceed QUERY_BUDGET SQL queries."""
         from django.test.utils import CaptureQueriesContext
-        with CaptureQueriesContext(connection) as ctx:
+        from omop_core.services import patient_record_service as prs
+        # As with the vocabulary loaded: each SNOMED root is looked up once per
+        # process. A root that is not loaded is looked up on every refresh, so
+        # that a later load is seen, and is not part of this budget.
+        roots = {(code, 'Condition'): set() for code in prs._ACTIVE_CONDITION_ROOT_CODES.values()}
+        roots |= {(code, 'Procedure'): set() for code in prs.PERFORMED_PROCEDURE_ROOT_CODES.values()}
+        with patch.dict(prs._DESCENDANT_CACHE, roots), CaptureQueriesContext(connection) as ctx:
             refresh_patient_record(self.person)
         # Budget: ~6 snapshot queries + PatientRecord SELECT FOR UPDATE + save
         # + a few ancillary lookups (Episode, concept cache, genomics OMOP
@@ -6156,7 +6244,7 @@ class LanguageHelperMethodTest(TestCase):
 class LanguageSkillConceptAndFlatColumnTest(TestCase):
     """#827 — capabilities are coded, and flattened for matching.
 
-    Two halves: skill_concept carries the HK-Language code for a row, and the
+    Two halves: skill_concept carries the phrame-language code for a row, and the
     eight PatientRecord booleans unroll the same facts into columns a query can
     filter on without parsing the display string.
     """
@@ -6203,12 +6291,12 @@ class LanguageSkillConceptAndFlatColumnTest(TestCase):
     def test_skill_concept_is_resolved_on_save(self):
         """Every write path gets the code, not just callers that remember to.
 
-        Migration 0186 seeds the HK-Language mint, so it is present here.
+        Migration 0186 seeds the phrame-language mint, so it is present here.
         """
         skill = self._skill(self.english, 'read')
         self.assertIsNotNone(skill.skill_concept_id)
         self.assertEqual(skill.skill_concept.concept_code, 'hkl:read')
-        self.assertEqual(skill.skill_concept.vocabulary_id, 'HK-Language')
+        self.assertEqual(skill.skill_concept.vocabulary_id, 'phrame-language')
 
     def test_each_capability_resolves_to_its_own_concept(self):
         concepts = {}
@@ -6221,7 +6309,7 @@ class LanguageSkillConceptAndFlatColumnTest(TestCase):
 
         A fresh database can reach a write before the seed migration has run.
         """
-        Concept.objects.filter(vocabulary_id='HK-Language').delete()
+        Concept.objects.filter(vocabulary_id='phrame-language').delete()
         skill = self._skill(self.english, 'speak')
         self.assertIsNone(skill.skill_concept_id)
 
@@ -6881,7 +6969,7 @@ class MappingSuggestionsTest(_OmopBase):
         )
 
     def test_an_unmatchable_code_reaches_the_queue_without_a_fake_destination(self):
-        """A raw code is evidence, not a meaningful HK-* concept name."""
+        """A raw code is evidence, not a meaningful phrame-* concept name."""
         from omop_core.models import SourceCodeConceptMapping
         from omop_core.services.mapping_suggestions import suggest_mappings
         self._queue('ZZQQ NOTHING LIKE THIS', occurrences=11)
@@ -6894,7 +6982,7 @@ class MappingSuggestionsTest(_OmopBase):
         self.assertEqual(mapping.source_code_description, '')
         self.assertEqual(mapping.status, 'proposed')
         self.assertFalse(Concept.objects.filter(
-            vocabulary_id='HK-Labs', concept_name='ZZQQ NOTHING LIKE THIS',
+            vocabulary_id='phrame-labs', concept_name='ZZQQ NOTHING LIKE THIS',
         ).exists())
 
     def test_dry_run_writes_nothing(self):
@@ -7301,17 +7389,17 @@ class SeedOpenWearablesMappingsTest(TestCase):
     def test_local_wearable_targets_are_seeded(self):
         call_command('seed_openwearables_mappings', verbosity=0)
         for source_code, concept_code in (
-            ('walking_step_length', 'HK-WEAR-STEP-LENGTH'),
-            ('walking_double_support_percentage', 'HK-WEAR-DBL-SUPPORT'),
-            ('walking_heart_rate_average', 'HK-WEAR-WALK-HR'),
-            ('heart_rate_variability_rmssd', 'HK-WEAR-HRV-RMSSD'),
-            ('estimated_workout_effort_score', 'HK-WEAR-OW-WORKOUT-EFFORT'),
-            ('cardiovascular_age', 'HK-WEAR-OW-CARDIO-AGE'),
+            ('walking_step_length', 'phrame-wear-step-length'),
+            ('walking_double_support_percentage', 'phrame-wear-dbl-support'),
+            ('walking_heart_rate_average', 'phrame-wear-walk-hr'),
+            ('heart_rate_variability_rmssd', 'phrame-wear-hrv-rmssd'),
+            ('estimated_workout_effort_score', 'phrame-wear-ow-workout-effort'),
+            ('cardiovascular_age', 'phrame-wear-ow-cardio-age'),
         ):
             row = self._row(source_code)
             self.assertIsNotNone(row.target_concept, source_code)
             self.assertEqual(row.target_concept.concept_code, concept_code)
-            self.assertEqual(row.destination_vocabulary_id, 'HK-Wearable')
+            self.assertEqual(row.destination_vocabulary_id, 'phrame-wearable')
 
     def test_flights_climbed_mapped_to_loinc(self):
         call_command('seed_openwearables_mappings', verbosity=0)
@@ -7354,7 +7442,7 @@ class SeedOpenWearablesMappingsTest(TestCase):
             notes='No candidate concept found by any enabled strategy.')
         call_command('seed_openwearables_mappings', '--update-seeded', verbosity=0)
         row = self._row('walking_step_length')
-        self.assertEqual(row.target_concept.concept_code, 'HK-WEAR-STEP-LENGTH')
+        self.assertEqual(row.target_concept.concept_code, 'phrame-wear-step-length')
         self.assertEqual(row.notes, '')
         self.assertEqual(row.last_suggest_attempt, 'v0.4-both')
 
@@ -7363,8 +7451,8 @@ class SeedOpenWearablesMappingsTest(TestCase):
             'walking_step_length', target_concept=None, destination_vocabulary_id='')
         call_command('seed_openwearables_mappings', '--update-seeded', verbosity=0)
         row = self._row('walking_step_length')
-        self.assertEqual(row.target_concept.concept_code, 'HK-WEAR-STEP-LENGTH')
-        self.assertEqual(row.destination_vocabulary_id, 'HK-Wearable')
+        self.assertEqual(row.target_concept.concept_code, 'phrame-wear-step-length')
+        self.assertEqual(row.destination_vocabulary_id, 'phrame-wearable')
 
     def test_update_seeded_touches_only_rows_that_differ(self):
         self._seed_then_hold('lean_body_mass', target_concept=self.lean_mass_old)
@@ -7887,9 +7975,9 @@ class SeedHl7PhrMappingsTest(TestCase):
     def test_seeds_one_proposed_row_per_metric_with_hl7_phr_provenance(self):
         call_command('seed_hl7_phr_mappings', verbosity=0)
         self.assertEqual(self._rows().count(), len(self.metrics))
-        self.assertEqual(len(self.first_metrics), 17)
-        self.assertEqual(len(self.metrics), 122)
-        self.assertEqual(self.metrics[:17], self.first_metrics)
+        self.assertEqual(len(self.first_metrics), 56)
+        self.assertEqual(len(self.metrics), 161)
+        self.assertEqual(self.metrics[:56], self.first_metrics)
         for row in self._rows():
             with self.subTest(row.source_code):
                 self.assertEqual(row.status, 'proposed')
@@ -7927,7 +8015,7 @@ class SeedHl7PhrMappingsTest(TestCase):
         out = io.StringIO()
         call_command('seed_hl7_phr_mappings', stdout=out)
         self.assertEqual(list(self._rows().order_by('pk').values_list('pk', 'updated_at')), before)
-        self.assertIn('HL7-PHR: 0 created, 122 already existed', out.getvalue())
+        self.assertIn('HL7-PHR: 0 created, 161 already existed', out.getvalue())
 
     def test_dry_run_creates_nothing(self):
         call_command('seed_hl7_phr_mappings', '--dry-run', verbosity=0)
@@ -8062,7 +8150,7 @@ class SeedHl7PhrMappingsTest(TestCase):
         from omop_core.services.mapping_browse import tab_queryset
         call_command('seed_hl7_phr_mappings', verbosity=0)
         on_tab = tab_queryset(SourceCodeConceptMapping.objects.all(), 'OpenWearables')
-        self.assertEqual(on_tab.filter(source_vocabulary_id='HL7-PHR').count(), 122)
+        self.assertEqual(on_tab.filter(source_vocabulary_id='HL7-PHR').count(), 161)
         # min_occurrences=1, as the Wearables tab asks: a seeded row has no sightings.
         waiting = suggestable_queryset(
             None, source_vocabulary_id='OpenWearables', min_occurrences=1)
@@ -8105,7 +8193,7 @@ class SeedHl7PhrSourceCodesTest(TestCase):
     def _rows(self, vocabulary=None):
         rows = SourceCodeConceptMapping.objects.filter(
             source_vocabulary_id__in=[vocabulary] if vocabulary else self.VOCABULARIES)
-        return rows.exclude(origin_system='hk-wearables-apple')
+        return rows.exclude(origin_system='phrame-wearables-apple')
 
     def _row(self, vocabulary, source_code):
         return SourceCodeConceptMapping.objects.get(
@@ -8139,7 +8227,7 @@ class SeedHl7PhrSourceCodesTest(TestCase):
         call_command('seed_hl7_phr_mappings', verbosity=0)
         self.assertEqual(
             {v: self._rows(v).count() for v in self.VOCABULARIES},
-            {'HL7-PHR': 122, 'Apple': 60, 'HealthConnect': 35})
+            {'HL7-PHR': 161, 'Apple': 44, 'HealthConnect': 35})
         for vocabulary in self.VOCABULARIES:
             self.assertEqual(
                 set(self._rows(vocabulary).values_list('source_code', flat=True)),
@@ -8158,8 +8246,7 @@ class SeedHl7PhrSourceCodesTest(TestCase):
 
     def test_the_codes_of_one_metric_get_its_target_table_and_description(self):
         call_command('seed_hl7_phr_mappings', verbosity=0)
-        for vocabulary, code in (('Apple', 'HKQuantityTypeIdentifierHeartRate'),
-                                 ('HealthConnect', 'HeartRateRecord'),
+        for vocabulary, code in (('HealthConnect', 'HeartRateRecord'),
                                  ('HL7-PHR', 'heartRate')):
             with self.subTest(vocabulary):
                 row = self._row(vocabulary, code)
@@ -8175,10 +8262,41 @@ class SeedHl7PhrSourceCodesTest(TestCase):
         self.assertEqual(row.target_concept_id, self.steps_concept.concept_id)
         self.assertEqual((row.domain_id, row.omop_table), ('Observation', 'observation'))
 
+    def test_an_apple_code_the_device_seed_does_not_hold_keeps_its_hl7_row(self):
+        # Apple rows this command still owns (the app never sends them) carry the
+        # proposal's description, key, unit and status like every other vocabulary.
+        milligrams = self._ucum(8840, 'mg/dL')
+        call_command('seed_hl7_phr_mappings', verbosity=0)
+        row = self._row('Apple', 'HKQuantityTypeIdentifierBloodGlucose')
+        self.assertEqual(row.source_code_description, 'Blood glucose (mg/dL)')
+        self.assertEqual(row.status, 'proposed')
+        self.assertEqual(row.origin_system, 'HL7 PHR')
+        self.assertEqual((row.domain_id, row.omop_table), ('Measurement', 'measurement'))
+        self.assertEqual(row.destination_unit_concept_id, milligrams.pk)
+        self.assertEqual(row.source_unit_evidence[0]['code'], 'mg/dL')
+        # Blank the described fields and a fill run brings them back.
+        self._rows('Apple').filter(source_code='HKQuantityTypeIdentifierBloodGlucose').update(
+            category='', measure_class='', metric_key='', source_unit_evidence=[])
+        call_command('seed_hl7_phr_mappings', verbosity=0)
+        self.assertEqual(self._row('Apple', 'HKQuantityTypeIdentifierBloodGlucose').metric_key, '')
+        call_command('seed_hl7_phr_mappings', '--update-seeded', verbosity=0)
+        row = self._row('Apple', 'HKQuantityTypeIdentifierBloodGlucose')
+        self.assertNotEqual(row.metric_key, '')
+        self.assertEqual(row.source_unit_evidence[0]['code'], 'mg/dL')
+
+    def test_ensure_waits_for_a_unit_concept_that_is_not_loaded(self):
+        # The deploy-time load never refills a unit, so a row whose UCUM unit is
+        # missing waits for it rather than being created without one (#3338).
+        call_command('seed_hl7_phr_mappings', '--skip-unresolved', verbosity=0)
+        self.assertFalse(self._rows('HL7-PHR').filter(source_code='heartRate').exists())
+        per_minute = self._ucum(8541, '/min')
+        call_command('seed_hl7_phr_mappings', '--skip-unresolved', verbosity=0)
+        self.assertEqual(
+            self._row('HL7-PHR', 'heartRate').destination_unit_concept_id, per_minute.pk)
+
     def test_a_metric_the_proposal_gives_no_target_has_no_destination(self):
         call_command('seed_hl7_phr_mappings', verbosity=0)
-        for vocabulary, code in (('Apple', 'HKQuantityTypeIdentifierRunningPower'),
-                                 ('HealthConnect', 'PowerRecord'),
+        for vocabulary, code in (('HealthConnect', 'PowerRecord'),
                                  ('HL7-PHR', 'cyclingPedalingCadence'),
                                  # Unverified in the proposal: unmapped, as average_met is.
                                  ('HL7-PHR', 'met')):
@@ -8232,7 +8350,7 @@ class SeedHl7PhrSourceCodesTest(TestCase):
 
     def test_a_local_wearable_concept_is_proposed_though_it_is_not_standard(self):
         local = Concept.objects.get(
-            vocabulary_id='HK-Wearable', concept_code='HK-WEAR-BASAL-ENERGY')
+            vocabulary_id='phrame-wearable', concept_code='phrame-wear-basal-energy')
         self.assertIsNone(local.standard_concept)
         call_command('seed_hl7_phr_mappings', verbosity=0)
         for vocabulary, code in (('HealthConnect', 'BasalMetabolicRateRecord'),
@@ -8240,7 +8358,7 @@ class SeedHl7PhrSourceCodesTest(TestCase):
             with self.subTest(vocabulary):
                 row = self._row(vocabulary, code)
                 self.assertEqual(row.target_concept_id, local.pk)
-                self.assertEqual(row.destination_vocabulary_id, 'HK-Wearable')
+                self.assertEqual(row.destination_vocabulary_id, 'phrame-wearable')
 
     def test_the_hl7_spelling_of_a_code_is_the_source_code(self):
         call_command('seed_hl7_phr_mappings', verbosity=0)
@@ -8276,7 +8394,7 @@ class SeedHl7PhrSourceCodesTest(TestCase):
                     self._rows(vocabulary).filter(category__in=self.OUT_OF_SCOPE).exists())
         codes = set(self._rows().values_list('source_code', flat=True))
         for code in (
-                'HKCategoryTypeIdentifierHeadache', 'headache',              # Symptoms
+                'HKCategoryTypeIdentifierHeadache',   # Symptoms: the HL7 codes are seeded (below), HealthKit's are not
                 'HKQuantityTypeIdentifierDietaryCalcium', 'dietaryBiotin',   # Nutrition
                 'HKCategoryTypeIdentifierMenstrualFlow', 'MenstruationFlowRecord',
                 'menstrualFlow', 'CervicalMucusRecord',                      # Reproductive Health
@@ -8287,6 +8405,21 @@ class SeedHl7PhrSourceCodesTest(TestCase):
                 'HKCorrelationTypeIdentifierFood', 'food', 'medicationAdherence'):
             self.assertNotIn(code, codes)
 
+    def test_the_symptom_codes_are_hl7_phr_rows_with_no_destination_for_suggest(self):
+        from omop_core.management.commands.seed_hl7_phr_mappings import HL7_PHR_SYMPTOMS
+        call_command('seed_hl7_phr_mappings', verbosity=0)
+        rows = self._rows().filter(category='Symptoms')
+        self.assertEqual(
+            set(rows.values_list('source_vocabulary_id', 'source_code')),
+            {('HL7-PHR', code) for code in HL7_PHR_SYMPTOMS})
+        for row in rows:
+            with self.subTest(row.source_code):
+                # Suggest proposes the concept: the table's SNOMED findings are
+                # mostly Conditions, which a symptom report is not filed under.
+                self.assertEqual(row.status, 'proposed')
+                self.assertIsNone(row.target_concept_id)
+                self.assertEqual(row.omop_table, 'observation')
+
     def test_the_only_nutrition_rows_are_the_six_the_first_list_seeds(self):
         call_command('seed_hl7_phr_mappings', verbosity=0)
         self.assertEqual(
@@ -8296,14 +8429,17 @@ class SeedHl7PhrSourceCodesTest(TestCase):
                 'dietaryCalcium', 'dietaryCarbohydrates', 'dietaryEnergyConsumed',
                 'dietaryFatTotal', 'dietaryProtein', 'dietarySodium')})
         self.assertFalse(self._rows().filter(
-            category__in=[c for c in self.OUT_OF_SCOPE if c != 'Nutrition']).exists())
+            category__in=[c for c in self.OUT_OF_SCOPE if c not in ('Nutrition', 'Symptoms')]).exists())
 
     # ── The device seed's Apple rows ────────────────────────────────────
 
     def test_the_device_seeds_apple_codes_are_not_seeded_again(self):
-        from omop_core.management.commands.seed_wearable_device_mappings import APPLE_METRICS
-        device_codes = {metric[0] for metric in APPLE_METRICS}
-        self.assertEqual(len(device_codes), 17)
+        from omop_core.management.commands.seed_wearable_device_mappings import (
+            APPLE_METRICS, APPLE_NIGHT_METRICS, APPLE_PHONE_METRICS, APPLE_RMSSD_METRICS,
+        )
+        device_codes = {metric[0] for metric in (
+            APPLE_METRICS + APPLE_PHONE_METRICS + APPLE_RMSSD_METRICS + APPLE_NIGHT_METRICS)}
+        self.assertGreaterEqual(len(device_codes), 17)
         self.assertFalse(device_codes & {m[0] for m in self.seed_sets['Apple'][1]})
         call_command('seed_hl7_phr_mappings', verbosity=0)
         self.assertFalse(SourceCodeConceptMapping.objects.filter(
@@ -8311,10 +8447,11 @@ class SeedHl7PhrSourceCodesTest(TestCase):
 
     def test_the_device_seeds_rows_are_left_exactly_as_they_are(self):
         call_command('seed_wearable_device_mappings', verbosity=0)
-        device = dict(origin_system__in=('hk-wearables-apple', 'hk-wearables-garmin'))
+        device = dict(origin_system__in=('phrame-wearables-apple', 'phrame-wearables-garmin'))
         before = self._snapshot(**device)
-        self.assertEqual(len(before), 28)
-        self.assertEqual({row['status'] for row in before}, {'approved'})
+        self.assertEqual(len(before), 48)
+        # Approved, but for the one Garmin row that is a judgement call.
+        self.assertEqual({row['status'] for row in before if row['source_code'] != 'sleep_awake'}, {'approved'})
         # A blank this command could fill, were the row its own.
         SourceCodeConceptMapping.objects.filter(
             source_vocabulary_id='Apple',
@@ -8327,17 +8464,42 @@ class SeedHl7PhrSourceCodesTest(TestCase):
         self.assertEqual(self._snapshot(**device), before)
         # 17 approved device rows and 60 proposed ones beside them.
         apple = SourceCodeConceptMapping.objects.filter(source_vocabulary_id='Apple')
-        self.assertEqual(apple.filter(status='approved').count(), 17)
-        self.assertEqual(apple.filter(status='proposed').count(), 60)
-        self.assertEqual(apple.values('source_code').distinct().count(), 77)
+        from omop_core.services.mappings import WEARABLE_PHONE_METRICS
+        from omop_core.services.wearable_parsers import apple_metric_codes
+        approved_phone = [c for k, c in apple_metric_codes().items()
+                          if WEARABLE_PHONE_METRICS.get(k, {}).get('approved')]
+        self.assertEqual(apple.filter(status='approved').exclude(
+            source_code__in=approved_phone).count(), 17)
+        # ...beside them, plus the phone sync's own where their concepts exist.
+        self.assertGreaterEqual(apple.filter(status='proposed').count(), 60)
+        self.assertEqual(apple.values('source_code').distinct().count(), apple.count())
 
     def test_the_device_seed_still_seeds_its_rows_after_this_one(self):
         call_command('seed_hl7_phr_mappings', verbosity=0)
         before = self._snapshot(origin_system='HL7 PHR')
         call_command('seed_wearable_device_mappings', verbosity=0)
-        self.assertEqual(self._snapshot(origin_system='HL7 PHR'), before)
+        # The phone sync's codes (#2963) are the one exception: the device seed
+        # gives a queued row with no destination its destination, still proposed.
+        from omop_core.services.mappings import WEARABLE_PHONE_METRICS
+        from omop_core.services.wearable_parsers import apple_metric_codes
+        phone = [c for k, c in apple_metric_codes().items() if k in WEARABLE_PHONE_METRICS]
+        after = self._snapshot(origin_system='HL7 PHR')
+        keep = lambda rows: [r for r in rows if r['source_code'] not in phone]
+        self.assertEqual(keep(after), keep(before))
+        approved_phone = [c for k, c in apple_metric_codes().items()
+                          if WEARABLE_PHONE_METRICS.get(k, {}).get('approved')
+                          and Concept.objects.filter(
+                              vocabulary_id='LOINC', concept_code=WEARABLE_PHONE_METRICS[k]['code']).exists()]
+        for row in after:
+            if row['source_code'] in phone:
+                # Body measures and blood pressure are approved (standard LOINC codes),
+                # a proposal the HL7 seed queued first included, once their concept is
+                # loaded; the rest stay proposed.
+                self.assertEqual(
+                    row['status'], 'approved' if row['source_code'] in approved_phone else 'proposed')
         self.assertEqual(SourceCodeConceptMapping.objects.filter(
-            source_vocabulary_id='Apple', status='approved').count(), 17)
+            source_vocabulary_id='Apple', status='approved').exclude(
+            source_code__in=approved_phone).count(), 17)
 
     def test_proposed_apple_rows_do_not_reach_the_apple_adapter(self):
         from omop_core.services.mappings import resolve_wearable_mappings
@@ -8346,21 +8508,69 @@ class SeedHl7PhrSourceCodesTest(TestCase):
         call_command('seed_hl7_phr_mappings', verbosity=0)
         self.assertEqual(resolve_wearable_mappings('apple'), resolved)
 
-    def test_oura_rows_are_seeded_proposed_and_reach_no_adapter_until_approved(self):
+    def test_oura_rows_are_seeded_proposed_but_the_approved_ones_and_reach_no_adapter_until_approved(self):
         from omop_core.services.mappings import resolve_wearable_mappings
         call_command('seed_wearable_device_mappings', verbosity=0)
         oura = SourceCodeConceptMapping.objects.filter(source_vocabulary_id='Oura')
-        self.assertEqual(oura.count(), 9)
-        self.assertEqual(set(oura.values_list('status', flat=True)), {'proposed'})
+        from omop_core.management.commands.seed_wearable_device_mappings import APPROVED_ROWS
+        self.assertEqual(oura.count(), 24)
+        # All proposed but the rows #3048 and #3288 seed approved.
+        approved = {code for vocabulary, code in APPROVED_ROWS if vocabulary == 'Oura'}
+        self.assertEqual(set(oura.filter(status='approved').values_list('source_code', flat=True)), approved)
+        self.assertEqual(oura.exclude(status='approved').count(), 24 - len(approved))
         # Oura's HRV is RMSSD, never SDNN.
         self.assertEqual(oura.get(source_code='oura_hrv_rmssd').metric_key, 'hrv_rmssd')
         self.assertFalse(oura.filter(source_code__contains='sdnn').exists())
         # Oura's codes are not Garmin's spellings.
         self.assertFalse(oura.filter(source_code='steps').exists())
-        self.assertEqual(resolve_wearable_mappings('oura'), {})
+        self.assertEqual(set(resolve_wearable_mappings('oura')), {
+            'sleep_time_in_bed', 'workout_minutes', 'sleep_efficiency', 'total_energy',
+            'skin_temperature_deviation', 'breathing_disturbance_index'})
         oura.filter(source_code='oura_steps').update(status='approved')
-        self.assertEqual(set(resolve_wearable_mappings('oura')), {'steps'})
+        self.assertIn('steps', resolve_wearable_mappings('oura'))
         self.assertEqual(set(resolve_wearable_mappings('garmin')) & {'steps'}, {'steps'})
+
+    def test_whoop_rows_are_seeded_proposed_but_the_approved_ones_and_reach_no_adapter_until_approved(self):
+        from omop_core.management.commands import seed_wearable_device_mappings as seed
+        from omop_core.services.mappings import resolve_wearable_mappings
+        call_command('seed_wearable_device_mappings', verbosity=0)
+        whoop = SourceCodeConceptMapping.objects.filter(source_vocabulary_id='Whoop', organization=None)
+        self.assertEqual(whoop.count(), 21)
+        approved = {code for vocabulary, code in seed.APPROVED_ROWS if vocabulary == 'Whoop'}
+        self.assertEqual(set(whoop.filter(status='approved').values_list('source_code', flat=True)), approved)
+        self.assertEqual(set(whoop.exclude(status='approved').values_list('status', flat=True)), {'proposed'})
+        self.assertEqual(set(whoop.values_list('origin_system', flat=True)), {'phrame-wearables-whoop'})
+        # The key behind a prefix, never Garmin's or Oura's spelling; RMSSD, never SDNN.
+        self.assertEqual(set(whoop.values_list('source_code', flat=True)),
+                         {'whoop_' + key for key in seed.WHOOP_DISPLAY} | {'whoop_' + key for key in seed._WHOOP_ONLY})
+        self.assertFalse(whoop.filter(source_code__contains='sdnn').exists())
+        oura = {row.metric_key: row for row in SourceCodeConceptMapping.objects.filter(
+            source_vocabulary_id='Oura', organization=None)}
+        garmin = {row.metric_key: row for row in SourceCodeConceptMapping.objects.filter(
+            source_vocabulary_id='Garmin', organization=None)}
+        for row in whoop.exclude(metric_key__in=list(seed._WHOOP_ONLY)):
+            # Exercise minutes are heart-rate based, so they follow Garmin's, not Oura's movement-based time.
+            twin = (garmin if row.metric_key in seed._WHOOP_LIKE_GARMIN else oura)[row.metric_key]
+            self.assertEqual(row.source_code, 'whoop_' + row.metric_key)
+            self.assertEqual(
+                (row.target_concept_id, row.omop_table, row.domain_id, row.category, row.measure_class),
+                (twin.target_concept_id, twin.omop_table, twin.domain_id, twin.category, twin.measure_class),
+                row.source_code)
+        self.assertEqual(set(resolve_wearable_mappings('whoop')), {
+            'sleep_efficiency', 'total_energy', 'skin_temperature', 'skin_temperature_deviation',
+            'sleep_debt', 'sleep_consistency'})
+        whoop.filter(source_code='whoop_resting_hr').update(status='approved')
+        self.assertIn('resting_hr', resolve_wearable_mappings('whoop'))
+        # Seeding again adds nothing.
+        call_command('seed_wearable_device_mappings', verbosity=0)
+        self.assertEqual(whoop.count(), 21)
+
+    def test_garmin_awake_time_is_seeded_proposed_and_the_rest_of_garmin_approved(self):
+        call_command('seed_wearable_device_mappings', verbosity=0)
+        garmin = SourceCodeConceptMapping.objects.filter(source_vocabulary_id='Garmin', organization=None)
+        self.assertEqual(garmin.get(source_code='sleep_awake').status, 'proposed')
+        self.assertEqual(garmin.get(source_code='body_bmi').status, 'approved')
+        self.assertEqual(garmin.exclude(source_code='sleep_awake').exclude(status='approved').count(), 0)
 
     def test_an_oura_code_queued_before_the_seed_gets_its_destination_still_proposed(self):
         queued = SourceCodeConceptMapping.objects.create(
@@ -8386,11 +8596,11 @@ class SeedHl7PhrSourceCodesTest(TestCase):
         call_command('seed_hl7_phr_mappings', '--dry-run', stdout=out)
         self.assertFalse(self._rows().exists())
         text = out.getvalue()
-        self.assertIn('DRY RUN [HL7-PHR]: would have 122 created, 0 already existed', text)
-        self.assertIn('DRY RUN [Apple]: would have 60 created, 0 already existed', text)
+        self.assertIn('DRY RUN [HL7-PHR]: would have 161 created, 0 already existed', text)
+        self.assertIn('DRY RUN [Apple]: would have 44 created, 0 already existed', text)
         self.assertIn('DRY RUN [HealthConnect]: would have 35 created, 0 already existed', text)
-        self.assertIn('DRY RUN total: would have 217 created, 0 already existed', text)
-        self.assertIn('(of 217 total).', text)
+        self.assertIn('DRY RUN total: would have 240 created, 0 already existed', text)
+        self.assertIn('(of 240 total).', text)
         self.assertIn('[CREATE MAPPED] HeartRateRecord -> LOINC:8867-4', text)
         self.assertIn('[CREATE UNMAPPED] PowerRecord -> -:-', text)
 
@@ -8404,15 +8614,15 @@ class SeedHl7PhrSourceCodesTest(TestCase):
     def test_rerun_is_idempotent(self):
         call_command('seed_hl7_phr_mappings', verbosity=0)
         before = self._snapshot()
-        self.assertEqual(len(before), 217)
+        self.assertEqual(len(before), 240)
         out = io.StringIO()
         call_command('seed_hl7_phr_mappings', stdout=out)
         self.assertEqual(self._snapshot(), before)
         text = out.getvalue()
-        self.assertIn('HL7-PHR: 0 created, 122 already existed', text)
-        self.assertIn('Apple: 0 created, 60 already existed', text)
+        self.assertIn('HL7-PHR: 0 created, 161 already existed', text)
+        self.assertIn('Apple: 0 created, 44 already existed', text)
         self.assertIn('HealthConnect: 0 created, 35 already existed', text)
-        self.assertIn('Done: 0 created, 217 already existed', text)
+        self.assertIn('Done: 0 created, 240 already existed', text)
         # --update-seeded has nothing to change on rows it just seeded.
         call_command('seed_hl7_phr_mappings', '--update-seeded', verbosity=0)
         self.assertEqual(self._snapshot(), before)
@@ -8426,7 +8636,7 @@ class SeedHl7PhrSourceCodesTest(TestCase):
             status='approved', reviewer=curator, updated_by=curator,
             decision_surface='code2concept', category='Fitness')
         rejected = SourceCodeConceptMapping.objects.create(
-            source_vocabulary_id='Apple', source_code='HKQuantityTypeIdentifierHeartRate',
+            source_vocabulary_id='Apple', source_code='HKCategoryTypeIdentifierHighHeartRateEvent',
             domain_id='Measurement', omop_table='measurement', status='rejected')
         before = self._snapshot(pk__in=(held.pk, rejected.pk))
         for flags in ((), ('--update-seeded',)):
@@ -8464,8 +8674,7 @@ class SeedHl7PhrSourceCodesTest(TestCase):
         """The API refuses a save that names a locked concept (#2390); so does a create."""
         curator = Identity.objects.create_user(email='hkhc-lock-create@example.test')
         lock = ConceptMappingLock.objects.create(concept=self.hr_concept, locked_by=curator)
-        codes = (('HL7-PHR', 'heartRate'), ('Apple', 'HKQuantityTypeIdentifierHeartRate'),
-                 ('HealthConnect', 'HeartRateRecord'))
+        codes = (('HL7-PHR', 'heartRate'), ('HealthConnect', 'HeartRateRecord'))
         dry = io.StringIO()
         call_command('seed_hl7_phr_mappings', '--dry-run', stdout=dry)
         self.assertIn('Concept is locked by a curator: LOINC:8867-4 for metric heartRate', dry.getvalue())
@@ -8510,15 +8719,12 @@ class SeedHl7PhrSourceCodesTest(TestCase):
 
     def test_update_seeded_fills_blanks_in_every_vocabulary(self):
         call_command('seed_hl7_phr_mappings', verbosity=0)
-        for vocabulary, code in (('Apple', 'HKQuantityTypeIdentifierHeartRate'),
-                                 ('HealthConnect', 'HeartRateRecord')):
-            self._rows(vocabulary).filter(source_code=code).update(
-                category='', measure_class='', metric_key='', source_unit_evidence=[])
+        self._rows('HealthConnect').filter(source_code='HeartRateRecord').update(
+            category='', measure_class='', metric_key='', source_unit_evidence=[])
         call_command('seed_hl7_phr_mappings', verbosity=0)
         self.assertEqual(self._row('HealthConnect', 'HeartRateRecord').metric_key, '')
         call_command('seed_hl7_phr_mappings', '--update-seeded', verbosity=0)
-        for vocabulary, code in (('Apple', 'HKQuantityTypeIdentifierHeartRate'),
-                                 ('HealthConnect', 'HeartRateRecord')):
+        for vocabulary, code in (('HealthConnect', 'HeartRateRecord'),):
             with self.subTest(vocabulary):
                 row = self._row(vocabulary, code)
                 self.assertEqual(
@@ -8526,13 +8732,47 @@ class SeedHl7PhrSourceCodesTest(TestCase):
                     ('Heart & Cardiovascular', 'Direct measurement', 'heart_rate'))
                 self.assertEqual(row.source_unit_evidence[0]['code'], '/min')
 
+    def test_every_row_this_command_writes_is_proposed_even_after_the_device_seed(self):
+        """It runs last and holds only what the other seeds do not: none of its rows is approved."""
+        call_command('seed_openwearables_mappings', verbosity=0)
+        call_command('seed_wearable_device_mappings', verbosity=0)
+        call_command('seed_hl7_phr_mappings', verbosity=0)
+        hl7 = SourceCodeConceptMapping.objects.filter(origin_system='HL7 PHR', organization=None)
+        self.assertEqual(hl7.count(), 240)
+        self.assertEqual(set(hl7.values_list('status', flat=True)), {'proposed'})
+        # None of the codes it wrote is one the device seed holds.
+        from omop_core.services.wearable_mapping_seeds import overlapping_codes
+        self.assertEqual(overlapping_codes(), {})
+
+    def test_every_row_takes_the_proposals_unit_where_the_proposal_has_one(self):
+        """The proposal's unit is the row's destination unit, for every code of every vocabulary."""
+        from omop_core.management.commands.seed_openwearables_mappings import UCUM_BY_UNIT
+        codes = sorted(set(UCUM_BY_UNIT.values()))
+        for index, code in enumerate(codes):
+            self._ucum(2_000_000_000 + index, code)
+        call_command('seed_hl7_phr_mappings', verbosity=0)
+        with_unit = without_unit = 0
+        for vocabulary, metrics, *_maps in self.seed_sets.values():
+            for code, _name, unit, *_rest in metrics:
+                row = self._row(vocabulary, code)
+                with self.subTest(f'{vocabulary}:{code}'):
+                    if unit:
+                        with_unit += 1
+                        self.assertEqual(row.destination_unit_concept.concept_code, UCUM_BY_UNIT[unit])
+                        self.assertEqual(row.source_unit_evidence[0]['display'], unit)
+                    else:
+                        without_unit += 1
+                        self.assertIsNone(row.destination_unit_concept)
+                        self.assertEqual(row.source_unit_evidence, [])
+        # 77 rows (symptoms and the like) have no unit in the proposal: nothing to put in.
+        self.assertEqual((with_unit, without_unit), (163, 77))
+
     # ── Units ───────────────────────────────────────────────────────────
 
     def test_units_follow_the_proposal_and_a_blank_unit_seeds_none(self):
         per_minute = self._ucum(8541, '/min')
         call_command('seed_hl7_phr_mappings', verbosity=0)
-        for vocabulary, code in (('Apple', 'HKQuantityTypeIdentifierHeartRate'),
-                                 ('HealthConnect', 'HeartRateRecord'),
+        for vocabulary, code in (('HealthConnect', 'HeartRateRecord'),
                                  ('HL7-PHR', 'heartRate')):
             with self.subTest(vocabulary):
                 row = self._row(vocabulary, code)
@@ -8592,19 +8832,47 @@ class SeedHl7PhrSourceCodesTest(TestCase):
             OPENWEARABLES_METRIC_KEYS,
         )
         from omop_core.management.commands.seed_wearable_device_mappings import (
-            APPLE_METRIC_KEYS, GARMIN_METRIC_KEYS,
+            APPLE_METRIC_KEYS, APPLE_PHONE_METRIC_KEYS, APPLE_RMSSD_METRIC_KEYS,
+            GARMIN_METRIC_KEYS, HEALTH_CONNECT_DERIVED_METRIC_KEYS,
+            APPLE_NIGHT_METRIC_KEYS, HEALTH_CONNECT_NIGHT_METRIC_KEYS,
+            HEALTH_CONNECT_RMSSD_METRIC_KEYS,
         )
         call_command('seed_openwearables_mappings', verbosity=0)
         call_command('seed_wearable_device_mappings', verbosity=0)
         call_command('seed_hl7_phr_mappings', verbosity=0)
+        # The phone sync's Apple codes (#2963, and iOS 27's RMSSD, #3032): the device seed
+        # owns every one, including those the HL7 table also lists (#3338).
+        phone_only = ((set(APPLE_PHONE_METRIC_KEYS) | set(APPLE_RMSSD_METRIC_KEYS)
+                       | set(APPLE_NIGHT_METRIC_KEYS))
+                      - set(APPLE_METRIC_KEYS))
         wearable = SourceCodeConceptMapping.objects.filter(source_vocabulary_id__in=(
             'OpenWearables', 'Apple', 'Garmin', 'HL7-PHR', 'HealthConnect'))
         stored = {(row.source_vocabulary_id, row.source_code): row for row in wearable}
+        # A phone-sync code is seeded only where its destination concept exists.
+        seeded_phone = [code for code in phone_only if ('Apple', code) in stored]
+        # So are an Android phone's derived codes (#3057), which no proposal lists.
+        seeded_phone += [code for code in HEALTH_CONNECT_DERIVED_METRIC_KEYS
+                         if ('HealthConnect', code) in stored]
+        # ... and the night's awake, in-bed and efficiency codes of both phones (#3309).
+        seeded_phone += [code for code in HEALTH_CONNECT_NIGHT_METRIC_KEYS
+                         if ('HealthConnect', code) in stored]
+        # ... and Health Connect's HRV RMSSD (#3319), which no proposal lists either.
+        seeded_phone += [code for code in HEALTH_CONNECT_RMSSD_METRIC_KEYS
+                         if ('HealthConnect', code) in stored]
         self.assertEqual(
-            len(stored),
+            len(stored) - len(seeded_phone),
             len(OPENWEARABLES_METRIC_KEYS) + len(APPLE_METRIC_KEYS) + len(GARMIN_METRIC_KEYS)
-            + 217)
+            + 240)
 
+        # A code the device seed holds waits for its destination concept (#3338): this test
+        # database lacks the LOINC concepts of exactly these three, so they have no row yet. Any
+        # other missing row fails the loop below.
+        waiting_for_a_concept = {
+            ('Apple', 'HKQuantityTypeIdentifierDistanceCycling'),
+            ('Apple', 'HKQuantityTypeIdentifierSixMinuteWalkTestDistance'),
+            ('Apple', 'HKQuantityTypeIdentifierWaistCircumference')}
+        self.assertEqual({('Apple', code) for code in phone_only if ('Apple', code) not in stored},
+                         waiting_for_a_concept)
         # Every code the proposal lists for a metric is a row with that key.
         self.assertEqual(len({row[0] for row in PHR_SOURCE_METRICS}), len(PHR_SOURCE_METRICS))
         ow_code = {key: code for code, key in OPENWEARABLES_METRIC_KEYS.items()}
@@ -8615,6 +8883,8 @@ class SeedHl7PhrSourceCodesTest(TestCase):
                      ('OpenWearables', ow_code.get(key)), ('Garmin', garmin_code.get(key)))
             for vocabulary, code in codes:
                 if code:
+                    if (vocabulary, code) in waiting_for_a_concept:
+                        continue
                     with self.subTest(key=key, vocabulary=vocabulary):
                         self.assertEqual(stored[(vocabulary, code)].metric_key, key)
 
@@ -8674,9 +8944,9 @@ class SeedHl7PhrSourceCodesTest(TestCase):
         everything = SourceCodeConceptMapping.objects.filter(origin_system='HL7 PHR')
         on_tab = tab_queryset(everything, 'OpenWearables')
         self.assertEqual(on_tab.filter(source_vocabulary_id='HealthConnect').count(), 35)
-        self.assertEqual(on_tab.filter(source_vocabulary_id='Apple').count(), 60)
+        self.assertEqual(on_tab.filter(source_vocabulary_id='Apple').count(), 44)
         for tab in ('OpenWearables', 'HealthConnect'):
-            self.assertEqual(everything.filter(source_tab_filter(tab)).count(), 217)
+            self.assertEqual(everything.filter(source_tab_filter(tab)).count(), 240)
         # Suggest answers the rows waiting for a destination, and only those.
         waiting = suggestable_queryset(
             None, source_vocabulary_id='OpenWearables', min_occurrences=1)
@@ -8695,7 +8965,7 @@ class SeedHl7PhrSourceCodesTest(TestCase):
 class MintOpenWearablesLocalConceptsMigrationTest(TestCase):
     """Migration 0343 against the states a deployment can be in (#2595)."""
 
-    CODES = ('HK-WEAR-OW-WORKOUT-EFFORT', 'HK-WEAR-OW-CARDIO-AGE')
+    CODES = ('phrame-wear-ow-workout-effort', 'phrame-wear-ow-cardio-age')
 
     def _run(self):
         from importlib import import_module
@@ -8703,20 +8973,25 @@ class MintOpenWearablesLocalConceptsMigrationTest(TestCase):
 
         mig = import_module(
             'omop_core.migrations.0343_mint_openwearables_local_concepts')
+        # 0343 mints under the old names, which 0388 has since renamed: replay
+        # it as it ran, then apply the rename again.
+        rename = import_module('omop_core.migrations.0388_rename_hk_identifiers_to_phrame')
+        rename.backwards(live_apps, None)
         mig.mint_openwearables_local_concepts(live_apps, None)
+        rename.forwards(live_apps, None)
 
     def _concepts(self):
         return Concept.objects.filter(
-            vocabulary_id='HK-Wearable', concept_code__in=self.CODES)
+            vocabulary_id='phrame-wearable', concept_code__in=self.CODES)
 
     def test_migration_installed_both_concepts(self):
         """The test database is built by migrating, so they are already here."""
         rows = {c.concept_code: c for c in self._concepts()}
         self.assertEqual(set(rows), set(self.CODES))
-        self.assertEqual(rows['HK-WEAR-OW-WORKOUT-EFFORT'].concept_id, 2029606355)
-        self.assertEqual(rows['HK-WEAR-OW-WORKOUT-EFFORT'].domain_id, 'Observation')
-        self.assertEqual(rows['HK-WEAR-OW-CARDIO-AGE'].concept_id, 2029606356)
-        self.assertEqual(rows['HK-WEAR-OW-CARDIO-AGE'].domain_id, 'Measurement')
+        self.assertEqual(rows['phrame-wear-ow-workout-effort'].concept_id, 2029606355)
+        self.assertEqual(rows['phrame-wear-ow-workout-effort'].domain_id, 'Observation')
+        self.assertEqual(rows['phrame-wear-ow-cardio-age'].concept_id, 2029606356)
+        self.assertEqual(rows['phrame-wear-ow-cardio-age'].domain_id, 'Measurement')
         for concept in rows.values():
             self.assertEqual(concept.source, 'HealthKey')
             self.assertIsNone(concept.standard_concept)
@@ -8738,7 +9013,7 @@ class MintOpenWearablesLocalConceptsMigrationTest(TestCase):
     def test_concept_under_another_id_is_kept_and_not_minted_again(self):
         """Matched on the code: an instance that minted it elsewhere keeps its id."""
         Concept.objects.filter(
-            vocabulary_id='HK-Wearable', concept_code='HK-WEAR-OW-CARDIO-AGE',
+            vocabulary_id='phrame-wearable', concept_code='phrame-wear-ow-cardio-age',
         ).update(concept_id=2_100_999_001)
         self._run()
         self.assertEqual(
@@ -8748,21 +9023,21 @@ class MintOpenWearablesLocalConceptsMigrationTest(TestCase):
 
     def test_taken_id_mints_at_the_next_free_local_id(self):
         """An id another concept holds must not fail the deploy or be overwritten."""
-        self._concepts().filter(concept_code='HK-WEAR-OW-CARDIO-AGE').delete()
+        self._concepts().filter(concept_code='phrame-wear-ow-cardio-age').delete()
         squatter = Concept.objects.create(
             concept_id=2029606356, concept_name='Somebody else', domain_id='Measurement',
-            vocabulary_id='HK-Wearable', concept_class_id='Clinical Observation',
+            vocabulary_id='phrame-wearable', concept_class_id='Clinical Observation',
             concept_code='HK-SOMETHING-ELSE', source='HealthKey',
             valid_start_date=date(1970, 1, 1), valid_end_date=date(2099, 12, 31),
         )
         highest = Concept.objects.order_by('-concept_id').first().concept_id
         self._run()
         minted = Concept.objects.get(
-            vocabulary_id='HK-Wearable', concept_code='HK-WEAR-OW-CARDIO-AGE')
+            vocabulary_id='phrame-wearable', concept_code='phrame-wear-ow-cardio-age')
         self.assertEqual(minted.concept_id, highest + 1)
         self.assertGreaterEqual(minted.concept_id, 2_000_000_000)
         squatter.refresh_from_db()
-        self.assertEqual(squatter.concept_code, 'HK-SOMETHING-ELSE')
+        self.assertEqual(squatter.concept_code, 'phrame-something-else')  # renamed by 0388
 
 
 class WearableDeviceVocabularyTest(TestCase):
@@ -8837,6 +9112,8 @@ class SeedWearableDeviceMappingsTest(TestCase):
         from omop_core.management.commands.seed_wearable_device_mappings import (
             APPLE_METRICS, GARMIN_METRICS,
         )
+        # The phone sync's metrics point at concepts these fixtures do not seed
+        # (tests/test_phone_sync_watch_types.py seeds and checks them).
         cls.apple_count = len(APPLE_METRICS)
         cls.garmin_count = len(GARMIN_METRICS)
         seed_test_concepts()
@@ -8855,7 +9132,9 @@ class SeedWearableDeviceMappingsTest(TestCase):
         count = SourceCodeConceptMapping.objects.filter(
             source_vocabulary_id='Apple',
         ).count()
-        self.assertEqual(count, self.apple_count)
+        # At least the long-standing ones; the phone sync's (#2963) are seeded
+        # beside them wherever their concepts exist.
+        self.assertGreaterEqual(count, self.apple_count)
 
     def test_creates_all_garmin_metrics(self):
         call_command('seed_wearable_device_mappings', verbosity=0)
@@ -8874,7 +9153,7 @@ class SeedWearableDeviceMappingsTest(TestCase):
         self.assertEqual(row.domain_id, 'Observation')
         self.assertEqual(row.omop_table, 'observation')
         self.assertEqual(row.status, 'approved')
-        self.assertEqual(row.origin_system, 'hk-wearables-apple')
+        self.assertEqual(row.origin_system, 'phrame-wearables-apple')
         self.assertIsNotNone(row.target_concept)
 
     def test_garmin_resting_hr_mapped_correctly(self):
@@ -8887,7 +9166,7 @@ class SeedWearableDeviceMappingsTest(TestCase):
         self.assertEqual(row.domain_id, 'Measurement')
         self.assertEqual(row.omop_table, 'measurement')
         self.assertEqual(row.status, 'approved')
-        self.assertEqual(row.origin_system, 'hk-wearables-garmin')
+        self.assertEqual(row.origin_system, 'phrame-wearables-garmin')
         self.assertIsNotNone(row.target_concept)
 
     def test_garmin_hrv_rmssd_uses_hk_wearable(self):
@@ -8896,7 +9175,7 @@ class SeedWearableDeviceMappingsTest(TestCase):
             source_vocabulary_id='Garmin',
             source_code='hrv_rmssd',
         )
-        self.assertEqual(row.destination_vocabulary_id, 'HK-Wearable')
+        self.assertEqual(row.destination_vocabulary_id, 'phrame-wearable')
         self.assertIsNotNone(row.target_concept)
 
     def test_idempotent(self):
@@ -8970,11 +9249,19 @@ class SeedWearableDeviceSourceUnitsTest(TestCase):
     def test_new_rows_carry_the_category_measure_class_and_metric_key(self):
         from omop_core.management.commands.seed_wearable_device_mappings import (
             APPLE_CATEGORIES, APPLE_MEASURE_CLASSES, APPLE_METRIC_KEYS,
+            APPLE_PHONE_CATEGORIES, APPLE_PHONE_MEASURE_CLASSES, APPLE_PHONE_METRIC_KEYS,
+            APPLE_RMSSD_CATEGORIES, APPLE_RMSSD_MEASURE_CLASSES, APPLE_RMSSD_METRIC_KEYS,
+            APPLE_NIGHT_CATEGORIES, APPLE_NIGHT_MEASURE_CLASSES, APPLE_NIGHT_METRIC_KEYS,
             GARMIN_CATEGORIES, GARMIN_MEASURE_CLASSES, GARMIN_METRIC_KEYS,
         )
         call_command('seed_wearable_device_mappings', verbosity=0)
         for vocabulary, categories, measure_classes, metric_keys in (
-            ('Apple', APPLE_CATEGORIES, APPLE_MEASURE_CLASSES, APPLE_METRIC_KEYS),
+            ('Apple', {**APPLE_CATEGORIES, **APPLE_PHONE_CATEGORIES, **APPLE_RMSSD_CATEGORIES,
+                       **APPLE_NIGHT_CATEGORIES},
+             {**APPLE_MEASURE_CLASSES, **APPLE_PHONE_MEASURE_CLASSES, **APPLE_RMSSD_MEASURE_CLASSES,
+              **APPLE_NIGHT_MEASURE_CLASSES},
+             {**APPLE_METRIC_KEYS, **APPLE_PHONE_METRIC_KEYS, **APPLE_RMSSD_METRIC_KEYS,
+              **APPLE_NIGHT_METRIC_KEYS}),
             ('Garmin', GARMIN_CATEGORIES, GARMIN_MEASURE_CLASSES, GARMIN_METRIC_KEYS),
         ):
             rows = self._rows().filter(source_vocabulary_id=vocabulary)
@@ -9001,7 +9288,8 @@ class SeedWearableDeviceSourceUnitsTest(TestCase):
                      .values_list('source_vocabulary_id', 'source_code'))
         self.assertEqual(shared, {
             ('Apple', 'HKQuantityTypeIdentifierRestingHeartRate'),
-            ('Garmin', 'resting_hr'), ('Oura', 'oura_resting_hr'),
+            ('AppleWatch', 'watch_resting_hr'),
+            ('Garmin', 'resting_hr'), ('Oura', 'oura_resting_hr'), ('Whoop', 'whoop_resting_hr'),
             ('OpenWearables', 'resting_heart_rate')})
 
     def test_rerun_fills_the_blank_described_fields_on_an_approved_row(self):
@@ -9144,7 +9432,7 @@ class SeedHkLabsMappingsTest(TestCase):
         ]))
 
         # Clean up any prior SCCM rows from this origin
-        SourceCodeConceptMapping.objects.filter(origin_system='hk-labs-seed').delete()
+        SourceCodeConceptMapping.objects.filter(origin_system='phrame-labs-seed').delete()
 
     def tearDown(self):
         import shutil
@@ -9155,7 +9443,7 @@ class SeedHkLabsMappingsTest(TestCase):
                      '--hklabs-root', self.tmpdir, verbosity=0)
         self.assertEqual(
             SourceCodeConceptMapping.objects.filter(
-                origin_system='hk-labs-seed',
+                origin_system='phrame-labs-seed',
             ).count(),
             0,
         )
@@ -9164,7 +9452,7 @@ class SeedHkLabsMappingsTest(TestCase):
         call_command('seed_hklabs_mappings',
                      '--hklabs-root', self.tmpdir, verbosity=0)
         rows = SourceCodeConceptMapping.objects.filter(
-            origin_system='hk-labs-seed',
+            origin_system='phrame-labs-seed',
         )
         # 3 from loinc_common (wbc, hemoglobin, fake test)
         # + 1 from catalog (white blood cell count — distinct from "wbc")
@@ -9176,7 +9464,7 @@ class SeedHkLabsMappingsTest(TestCase):
         call_command('seed_hklabs_mappings',
                      '--hklabs-root', self.tmpdir, verbosity=0)
         rows = SourceCodeConceptMapping.objects.filter(
-            origin_system='hk-labs-seed',
+            origin_system='phrame-labs-seed',
         )
         for row in rows:
             self.assertEqual(row.source_vocabulary_id, '',
@@ -9209,12 +9497,12 @@ class SeedHkLabsMappingsTest(TestCase):
         call_command('seed_hklabs_mappings',
                      '--hklabs-root', self.tmpdir, verbosity=0)
         count1 = SourceCodeConceptMapping.objects.filter(
-            origin_system='hk-labs-seed',
+            origin_system='phrame-labs-seed',
         ).count()
         call_command('seed_hklabs_mappings',
                      '--hklabs-root', self.tmpdir, verbosity=0)
         count2 = SourceCodeConceptMapping.objects.filter(
-            origin_system='hk-labs-seed',
+            origin_system='phrame-labs-seed',
         ).count()
         self.assertEqual(count1, count2)
 

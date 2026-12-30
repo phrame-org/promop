@@ -172,7 +172,7 @@ def test_migrate_builds_an_empty_database(empty_database):
         concept = conn.execute(
             'SELECT concept_id, concept_name, domain_id FROM concept '
             'WHERE vocabulary_id = %s AND concept_code = %s',
-            ('HK-Observation', 'hko:pd-l1-assay-clone-version'),
+            ('phrame-observation', 'hko:pd-l1-assay-clone-version'),
         ).fetchone()
         assert concept is not None, '0413 minted no PD-L1 assay concept'
         assert concept[1:] == ('PD-L1 Assay (Clone/Version)', 'Observation')
@@ -201,10 +201,10 @@ def test_migrate_builds_an_empty_database(empty_database):
             'SELECT concept_id, concept_name, domain_id, vocabulary_id, '
             'concept_class_id, standard_concept, source FROM concept '
             'WHERE vocabulary_id = %s AND concept_code = %s',
-            ('HK-Drug', 'hkd:other-chemotherapy'),
+            ('phrame-drug', 'hkd:other-chemotherapy'),
         ).fetchone()
         assert other_chemo == (
-            2100010000, 'Other Chemotherapy', 'Drug', 'HK-Drug',
+            2100010000, 'Other Chemotherapy', 'Drug', 'phrame-drug',
             'Component Class', None, 'HealthKey',
         )
 

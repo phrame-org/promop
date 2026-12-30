@@ -1,7 +1,7 @@
 """
 Management command: audit_hkl_duplicates
 
-Read-only audit of the auto-created HK-Labs (``hkl:``) concepts that migration
+Read-only audit of the auto-created phrame-labs (``hkl:``) concepts that migration
 0380 removes (#2922). For every one present on this instance it lists
 
 * every reference to it: each foreign key to Concept on every model (found by
@@ -48,7 +48,7 @@ _OUTCOME_TEXT = {
 
 
 class Command(BaseCommand):
-    help = ('Read-only audit of the HK-Labs duplicates of standard LOINC tests that migration '
+    help = ('Read-only audit of the phrame-labs duplicates of standard LOINC tests that migration '
             '0380 removes. Exits 1 when one will be kept.')
 
     def add_arguments(self, parser):
@@ -101,7 +101,7 @@ class Command(BaseCommand):
 
     def _print(self, plans, kept):
         out = self.stdout.write
-        out(f'Auto-created HK-Labs (hkl:) concepts present on this instance: {len(plans)}.')
+        out(f'Auto-created phrame-labs (hkl:) concepts present on this instance: {len(plans)}.')
         if not plans:
             out(self.style.SUCCESS('Nothing to remove.'))
             return

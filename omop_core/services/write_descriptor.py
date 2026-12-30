@@ -467,6 +467,26 @@ _WEARABLE_METRIC = {
     'active_energy_per_day_30d': 'active_energy',
     'basal_energy_per_day_30d': 'basal_energy',
     'body_mass_avg_30d': 'body_mass',
+    'deep_sleep_hours_avg_30d': 'sleep_deep_duration',
+    'light_sleep_hours_avg_30d': 'sleep_light_duration',
+    'rem_sleep_hours_avg_30d': 'sleep_rem_duration',
+    'awake_hours_avg_30d': 'sleep_awake',
+    'heart_rate_mean_avg_30d': 'hr_24h_mean',
+    'heart_rate_max_avg_30d': 'hr_24h_max',
+    'heart_rate_min_avg_30d': 'hr_24h_min',
+    'sedentary_hours_per_day_30d': 'sedentary_time',
+    'body_bmi_avg_30d': 'body_bmi',
+    'body_fat_pct_avg_30d': 'body_fat_pct',
+    'systolic_bp_avg_30d': 'bp_systolic',
+    'diastolic_bp_avg_30d': 'bp_diastolic',
+    'time_in_bed_hours_avg_30d': 'sleep_time_in_bed',
+    'body_water_pct_avg_30d': 'body_water_pct',
+    'muscle_mass_kg_avg_30d': 'body_muscle_mass',
+    'bone_mass_kg_avg_30d': 'body_bone_mass',
+    'workout_minutes_per_day_30d': 'workout_minutes',
+    'sleep_efficiency_pct_avg_30d': 'sleep_efficiency',
+    'total_energy_per_day_30d': 'total_energy',
+    'skin_temp_deviation_avg_30d': 'skin_temperature_deviation',
 }
 
 #: `inputs` that name a RESOURCE, not a PatientRecord field.
@@ -2412,4 +2432,27 @@ def build_writable_field_descriptor():
         'documentation': 'docs/writable-field-descriptor.md',
     }
 
+    return _apply_read_only(descriptor)
+
+
+def _apply_read_only(descriptor):
+    """Report a field a curator set read-only as not writable.
+
+    Editable is what a mapping gives a field; ``FieldConceptMapping.read_only`` takes
+    it back for one field, for the other columns of the same lab result and for a
+    column's second API name. Only a field that took an edit is changed, and the entry
+    keeps its kind and projection, so everything that reads how the field is stored
+    still works. A canonical lab value takes an edit through ``normalised_read_model``,
+    so a locked one loses it.
+    """
+    from omop_core.services.provisional_record import read_only_fields
+    for field in read_only_fields(descriptor):
+        entry = descriptor[field]
+        if entry.get('writable') or entry.get('normalised_read_model'):
+            descriptor[field] = {
+                **{key: value for key, value in entry.items()
+                   if key != 'normalised_read_model'},
+                'writable': False, 'read_only': True,
+                'reason': 'Set read-only in Field Mappings; values arrive from the record\'s source data.',
+            }
     return descriptor

@@ -482,3 +482,24 @@ it('applies a saved category the list no longer offers as All, without losing th
   await waitFor(() => expect(lastParams()).toMatchObject({ disease_category: 'all', disease: 'all', ecog: '1' }));
   expect(screen.getByLabelText('Disease Category')).toHaveValue('all');
 });
+
+it('marks the signed-in account\'s own record with "You" and still opens it', async () => {
+  mockUseAuth.mockReturnValue({ currentUser: {
+    is_staff: false, person_id: null, org_accesses: [{ role: 'doctor' }],
+    effective_roles: [
+      { role: 'doctor', scope: 'organization', source: 'org_grant' },
+      { role: 'patient', scope: 'patient', source: 'patient_link', person_id: 2 },
+    ],
+  } });
+  vi.mocked(api.get).mockResolvedValue({ data: { count: 2, results: [
+    { person_id: 1, patient_name: 'Other Person', therapy_lines_count: 0, unmapped_source_code_count: 0 },
+    { person_id: 2, patient_name: 'My Own Record', therapy_lines_count: 0, unmapped_source_code_count: 0 },
+  ] } });
+  render(<MemoryRouter><PatientList /></MemoryRouter>);
+  const own = (await screen.findByTitle('My Own Record')).closest('tr')!;
+  const other = screen.getByTitle('Other Person').closest('tr')!;
+  expect(within(own).getByText('You')).toBeInTheDocument();
+  expect(within(other).queryByText('You')).not.toBeInTheDocument();
+  fireEvent.click(within(own).getByTitle('My Own Record'));
+  expect(navigate).toHaveBeenCalledWith('/patient/2');
+});
