@@ -189,6 +189,25 @@ def from_garmin(activities) -> list[WorkoutDraft]:
     return out
 
 
+def from_garmin_push(entry) -> WorkoutDraft | None:
+    """One ``activities`` summary of Garmin's push (the Health API).
+
+    ``activityId`` is the number the activity search gives (:func:`from_garmin`), so an
+    activity read both ways is one row.
+    """
+    start = _num(entry.get('startTimeInSeconds'), high=4102444800)   # before 2100
+    seconds = _num(entry.get('durationInSeconds'), high=MAX_MINUTES * 60)
+    if start is None or seconds is None:
+        return None
+    began = datetime.fromtimestamp(start, tz=dt_timezone.utc)
+    return _draft(GARMIN, entry.get('activityId') or '', entry.get('activityType'),
+                  began, began + timedelta(seconds=seconds),
+                  title=entry.get('activityName'), distance_m=entry.get('distanceInMeters'),
+                  kcal=entry.get('activeKilocalories'),
+                  avg_hr=entry.get('averageHeartRateInBeatsPerMinute'),
+                  max_hr=entry.get('maxHeartRateInBeatsPerMinute'))
+
+
 # ── Store and list ──────────────────────────────────────────────────────────
 
 def store(person, drafts) -> int:

@@ -36082,6 +36082,42 @@ class GarminOAuthEndpointTest(TestCase):
     def _steps(self, person=None, day=None):
         return self._values('steps', person=person, day=day)
 
+    # ── Activities: the Workouts list ───────────────────────────────────────
+
+    def _ride(self, **more):
+        from datetime import datetime, timezone as dt_timezone
+        start = datetime(self.day.year, self.day.month, self.day.day, 10, tzinfo=dt_timezone.utc)
+        return {'userId': self.GARMIN_USER, 'summaryId': '555-detail', 'activityId': 555,
+                'activityType': 'INDOOR_CYCLING', 'activityName': 'Indoor Cycling',
+                'startTimeInSeconds': int(start.timestamp()), 'startTimeOffsetInSeconds': 0,
+                'durationInSeconds': 3666, 'distanceInMeters': 25000.0, 'activeKilocalories': 540,
+                'averageHeartRateInBeatsPerMinute': 132, 'maxHeartRateInBeatsPerMinute': 165, **more}
+
+    def test_a_pushed_activity_is_listed_as_a_workout_and_sent_again_stays_one(self):
+        from omop_core.models import WearableWorkout
+        self._connect()
+        for name in ('Indoor Cycling', 'Morning ride'):
+            response, _ = self._push({'activities': [self._ride(activityName=name)]})
+            self.assertEqual(response.status_code, 200)
+        row = WearableWorkout.objects.get(person=self.person)
+        self.assertEqual((row.source, row.external_id, row.activity_type, row.title),
+                         ('Garmin', '555', 'indoor_cycling', 'Morning ride'))
+        self.assertEqual((float(row.duration_minutes), float(row.distance_km)), (61.1, 25.0))
+        self.assertEqual((float(row.avg_heart_rate), float(row.max_heart_rate)), (132, 165))
+
+    def test_an_activity_the_key_sync_already_stored_is_not_listed_twice(self):
+        from omop_core.models import WearableWorkout
+        from omop_core.services import workouts
+        ride = self._ride()
+        from datetime import datetime, timezone as dt_timezone
+        started = datetime.fromtimestamp(ride['startTimeInSeconds'], tz=dt_timezone.utc)
+        workouts.store(self.person, workouts.from_garmin([{
+            'activityId': 555, 'activityType': {'typeKey': 'indoor_cycling'},
+            'startTimeGMT': f'{started:%Y-%m-%d %H:%M:%S}', 'duration': 3666}]))
+        self._connect()
+        self._push({'activities': [ride]})
+        self.assertEqual(WearableWorkout.objects.filter(person=self.person).count(), 1)
+
     # ── Backfill: asking Garmin for history ─────────────────────────────────
 
     BACKFILL = '/api/v1/garmin/backfill/'
@@ -36728,7 +36764,7 @@ class GarminOAuthEndpointTest(TestCase):
         self._connect(person=self.other_person, garmin_user='olgas-garmin')
         calls = []
 
-        def flaky(garmin_user_id, samples, readings):
+        def flaky(garmin_user_id, samples, readings, sessions):
             calls.append(garmin_user_id)
             if garmin_user_id == self.GARMIN_USER:
                 raise RuntimeError('database went away')
