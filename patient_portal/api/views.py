@@ -5503,11 +5503,18 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         does not replace a larger figure this device already stored for the
         day, a file's or an earlier sync's.
 
-        ``superseded`` is what an earlier upload of this file's data stored
-        when sleep was dated by its start (``_sleep_by_start``): those rows of
-        this device's files are removed, or the night would be counted twice.
-        An Apple export holds whole nights, so its ``sleep_duration`` also
-        replaces a smaller one an earlier export wrote for the day."""
+        ``superseded`` is what this file's data was stored as when sleep was
+        dated by its start (``_sleep_by_start``). A file's sleep entry in the
+        history says ``night`` when it is dated by wake date; a file row
+        without it is from before, and would count a night twice:
+
+        * An Apple export holds whole nights, so on every date it covers, by
+          either rule, the older rows of earlier exports are removed. Among
+          rows dated by night the larger figure for a day stands.
+        * ``.fit`` files are pieces of a day: an older row goes only when it is
+          exactly what this file's data was stored as, and rows stack. A day
+          the Garmin Connect sync or push holds is theirs unless the file has
+          more of it."""
         from django.db import connection
         from omop_core.services.pk import next_pk_batch as _next_pk_batch
         from omop_core.services import wearable_rows as device_rows
@@ -5697,11 +5704,16 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         # would come back to replace it.
         synced_days = {} if replace_daily else self._synced_days(person, device_type, days)
 
+        slept = [s for s in samples if s.metric_key == 'sleep_duration']
+        from_file = not replace_daily and filename.lower().endswith(('.zip', '.fit'))
         # A night is one day's sleep in an Apple export, which holds it whole.
-        whole_nights = device_type == 'apple' and not replace_daily
-        file_rows = {}
-        if superseded or (whole_nights and any(s.metric_key == 'sleep_duration' for s in samples)):
-            file_rows = self._file_upload_rows(person, device_type, 'sleep_duration', days, wearable_rows)
+        whole_nights = from_file and device_type == 'apple'
+        old_rows, night_rows, garmin_sync_rows = {}, {}, {}
+        if from_file and (slept or superseded):
+            old_rows, night_rows, sync_rows = self._sleep_rows_by_upload(
+                person, device_type, days, wearable_rows)
+            if device_type == 'garmin':
+                garmin_sync_rows = sync_rows
 
         pending_measurements = []
         pending_observations = []
@@ -5719,16 +5731,21 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
             (stale_observation_ids if row_table == 'observation'
              else stale_measurement_ids).append(row_id)
 
-        current = {(s.date, round(s.value, 2)) for s in samples if s.metric_key == 'sleep_duration'}
-        for old in superseded:
-            day_value = (old.date, round(old.value, 2))
-            if day_value in current:
-                continue
-            rows = file_rows.get(old.date, [])
-            for row in [r for r in rows if round(r[2], 2) == day_value[1]]:
+        def outdated(day, rows):
+            for row in rows:
                 drop(row[0], row[1])
-                rows.remove(row)
-                existing_keys.discard(('sleep_duration', old.date, row[2]))
+                existing_keys.discard(('sleep_duration', day, row[2]))
+
+        if whole_nights:
+            for day in {s.date for s in (*slept, *superseded)}:
+                outdated(day, old_rows.pop(day, []))
+        else:
+            current = {(s.date, round(s.value, 2)) for s in slept}
+            for old in superseded:
+                value = round(old.value, 2)
+                if (old.date, value) not in current:
+                    rows = old_rows.get(old.date, [])
+                    outdated(old.date, [r for r in rows if round(r[2], 2) == value])
 
         for sample in samples:
             code = codes.get(sample.metric_key)
@@ -5776,13 +5793,16 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                 duplicates_skipped += 1
                 continue
 
-            if whole_nights and sample.metric_key == 'sleep_duration':
-                held = file_rows.get(sample.date, [])
+            if sample.metric_key == 'sleep_duration':
+                held = garmin_sync_rows.get(sample.date, [])
+                if whole_nights:
+                    held = night_rows.get(sample.date, [])
                 if any(round(value, 2) >= dedup_key[2] for _table, _id, value in held):
                     duplicates_skipped += 1
                     continue
-                for row_table, row_id, _value in held:
+                for row_table, row_id, value in held:
                     drop(row_table, row_id)
+                    existing_keys.discard(('sleep_duration', sample.date, value))
 
             if replace_daily:
                 # Keep one stored row that already says this, drop the rest of
@@ -5881,6 +5901,8 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                      'row_id': None if row is None else row.pk}
             if row is not None:
                 entry['row_table'] = table
+            if from_file and s.metric_key == 'sleep_duration':
+                entry['night'] = True       # dated by wake date
             sample_summary.append(entry)
         WearableUpload.objects.create(
             person=person,
@@ -5977,40 +5999,47 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         return result
 
     @staticmethod
-    def _file_upload_rows(person, device_type, metric_key, days, stored):
-        """``{date: [(table, id, value), ...]}``: the rows of ``stored`` for a
-        metric that uploaded files of this device wrote.
+    def _sleep_rows_by_upload(person, device_type, days, stored):
+        """``(old, night, sync)``, each ``{date: [(table, id, value), ...]}``:
+        the ``sleep_duration`` rows of ``stored`` within ``days`` that this
+        device's files wrote dated by start and by night, and that its syncs
+        wrote.
 
         On the evidence of the upload history: an entry that names the row, or,
-        from before rows were recorded, one that lists the value where no other
-        upload names the row. A sync's rows are not a file's.
+        from before rows were recorded, one that lists the value of a file
+        where no other upload names the row.
         """
         suffix = {'apple': '.zip', 'garmin': '.fit'}.get(device_type)
-        if suffix is None:
-            return {}
-        named, others, values = set(), set(), set()
+        named, others, values = {}, set(), set()
         for upload in WearableUpload.objects.filter(person=person).only(
                 'device_type', 'filename', 'sample_summary'):
-            from_file = (upload.device_type == device_type
-                         and (upload.filename or '').lower().endswith(suffix))
+            own = upload.device_type == device_type
+            a_file = suffix is not None and (upload.filename or '').lower().endswith(suffix)
             for entry in upload.sample_summary or []:
-                if not isinstance(entry, dict) or entry.get('metric') != metric_key:
+                if not isinstance(entry, dict) or entry.get('metric') != 'sleep_duration':
                     continue
                 if 'row_id' in entry:
-                    if entry['row_id'] is not None:
-                        (named if from_file else others).add((entry.get('row_table'), entry['row_id']))
-                elif from_file and isinstance(entry.get('value'), (int, float)):
+                    if entry['row_id'] is None:
+                        continue
+                    key = (entry.get('row_table'), entry['row_id'])
+                    if not own:
+                        others.add(key)
+                    else:
+                        named[key] = ('night' if entry.get('night') else 'old') if a_file else 'sync'
+                elif own and a_file and isinstance(entry.get('value'), (int, float)):
                     values.add((str(entry.get('date')), round(entry['value'], 2)))
-        found = defaultdict(list)
+        found = {kind: defaultdict(list) for kind in ('old', 'night', 'sync')}
         for (metric, day), rows in stored.items():
-            if metric != metric_key or not days[0] <= day <= days[1]:
+            if metric != 'sleep_duration' or not days[0] <= day <= days[1]:
                 continue
             for row_table, row_id, value in rows:
                 key = (row_table, row_id)
-                if key in named or (key not in others
-                                    and (day.isoformat(), round(value, 2)) in values):
-                    found[day].append((row_table, row_id, value))
-        return found
+                kind = named.get(key)
+                if kind is None and key not in others and (day.isoformat(), round(value, 2)) in values:
+                    kind = 'old'
+                if kind is not None:
+                    found[kind][day].append((row_table, row_id, value))
+        return found['old'], found['night'], found['sync']
 
     @staticmethod
     def _close_synced_days(person, upload):

@@ -1055,13 +1055,15 @@ plus 12 hours (noon to noon is one night), Garmin by the last `sleep_level` entr
 before a gap of 4h or more (its timestamps are UTC, so that date can differ from
 the local one).
 
-Uploads made before this filed sleep under the start date. Uploading the same
-data again removes those rows: each parser also works out what the old rule
-stored from the file, and the writer deletes exactly those rows among the ones
-earlier files of that device wrote. An Apple export holds whole nights, so its
-day total also replaces a smaller one from an earlier export; `.fit` files are
-pieces of a day and still stack. A day whose stored figure matches neither is
-left as it is.
+Uploads made before this filed sleep under the start date; a sleep entry in the
+upload history now says `night`, and a file row without it is one of those.
+Uploading again replaces them. An Apple export holds whole nights, so on every
+date it covers, by either rule, the older rows of earlier exports are removed,
+and among rows dated by night the larger day total stands. `.fit` files are
+pieces of a day and still stack: an older row is removed only when it is exactly
+what the same data was stored as, and a day the Garmin Connect sync or push
+holds is left to it unless the file has more. Deleting the newer export does not
+bring the replaced rows back.
 
 ---
 

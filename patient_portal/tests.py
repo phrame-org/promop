@@ -19108,6 +19108,11 @@ class WearableUploadEndpointTest(TestCase):
                     return parse_apple_health_export(file_bytes)
             with mock.patch.object(wearable_parsers, 'parse_apple_health_export', parse):
                 response = upload()
+            from omop_core.models import WearableUpload
+            for row in WearableUpload.objects.filter(person=self.person):
+                for entry in row.sample_summary:
+                    entry.pop('night', None)
+                row.save(update_fields=['sample_summary'])
         else:
             response = upload()
         self.assertEqual(response.status_code, 200, response.data)
@@ -19139,6 +19144,34 @@ class WearableUploadEndpointTest(TestCase):
         self._upload_export(*self.NIGHTS[:1])
         self.assertEqual(self._sleep_rows(), [('2024-07-02', 8.0)])
 
+    def test_an_old_row_is_replaced_even_when_the_new_export_dates_the_records_differently(self):
+        # As a re-export after the clocks changed writes them: an hour earlier.
+        self._upload_export(('2024-07-02 00:30:00', '2024-07-02 06:30:00'),
+                            ('2024-07-02 22:00:00', '2024-07-03 00:00:00'), old_dating=True)
+        self.assertEqual(self._sleep_rows(), [('2024-07-02', 8.0)])
+        self._upload_export(('2024-07-01 23:30:00', '2024-07-02 05:30:00'),
+                            ('2024-07-02 21:00:00', '2024-07-02 23:00:00'))
+        self.assertEqual(self._sleep_rows(), [('2024-07-02', 6.0), ('2024-07-03', 2.0)])
+
+    def test_a_fit_file_leaves_a_day_the_garmin_sync_holds_unless_it_has_more(self):
+        from unittest import mock
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from omop_core.services.wearable_parsers import WearableSample
+        from patient_portal.api.views import PatientRecordViewSet
+
+        slept = lambda hours: WearableSample('sleep_duration', date(2024, 7, 2), hours)
+        PatientRecordViewSet()._write_wearable_samples(
+            self.identity, self.person, 'garmin', [slept(7.2)], 'Garmin Connect sync x', True)
+        for hours, expected in ((7.0, 7.2), (7.5, 7.5)):
+            with mock.patch('omop_core.services.wearable_parsers.parse_garmin_fit',
+                            return_value=[slept(hours)]):
+                response = self._client_as(self.identity).post(
+                    '/api/v1/patient-records/upload-wearable/',
+                    {'device_type': 'garmin', 'file': SimpleUploadedFile('n.fit', b'x')},
+                    format='multipart')
+            self.assertEqual(response.status_code, 200, response.data)
+            self.assertEqual(self._sleep_rows(), [('2024-07-02', expected)])
+
     def test_a_fit_file_uploaded_again_replaces_its_old_rows_and_other_files_stack(self):
         from unittest import mock
 
@@ -19157,9 +19190,17 @@ class WearableUploadEndpointTest(TestCase):
         from django.core.files.uploadedfile import SimpleUploadedFile
         from omop_core.services.wearable_parsers import WearableSample
 
+        def unmarked():
+            from omop_core.models import WearableUpload
+            for row in WearableUpload.objects.filter(person=self.person):
+                for entry in row.sample_summary:
+                    entry.pop('night', None)
+                row.save(update_fields=['sample_summary'])
+
         slept = lambda day, hours: WearableSample('sleep_duration', date(2024, 7, day), hours)
         old = [slept(1, 1.0), slept(2, 7.0)]
         upload(old)
+        unmarked()                                    # as before the change
         upload([slept(2, 1.5)])                       # a nap, another file
         upload([slept(2, 8.0)], by_start=old)         # the night's file again
         self.assertEqual(self._sleep_rows(), [('2024-07-02', 1.5), ('2024-07-02', 8.0)])
