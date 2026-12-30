@@ -8,6 +8,10 @@ All notable changes to PRomop are documented here.
 
 ### Fixed
 
+- **A workout saved to a health store twice is listed once** (#3433) — an app that saves a
+  workout to Apple Health or Health Connect again gives it a new id, and the Workouts list showed
+  the second copy as another session. Rows with the same source, activity, start and end now count
+  once when the list is read. Stored rows are unchanged.
 - **The Sleep note is written again when a new night arrives** — the note beside Sleep was
   checked against the 30-day figures only, so one written before last night had synced could keep
   naming an older night for twelve hours, or all day. It is now also checked against the newest
