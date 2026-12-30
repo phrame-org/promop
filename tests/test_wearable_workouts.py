@@ -243,3 +243,26 @@ def test_a_short_piece_does_not_name_the_session():
         _row('Whoop', 'w', 'running', _at(10, 0), _at(10, 10), active_energy_kcal=50.0, avg_heart_rate=100.0),
     ]
     assert workouts._merged(workouts._group(rows)[0])['activity_type'] == 'padel'
+
+
+@pytest.mark.django_db
+def test_a_workout_saved_to_the_health_store_twice_is_listed_once():
+    person = Person.objects.create(person_id=990_042)
+    start, end = (datetime(2026, 12, 29, h, m, tzinfo=tz.utc) for h, m in ((12, 43), (13, 30)))
+    for source, ext in (('Apple', 'first-save'), ('Oura', 'ring'), ('Apple', 'second-save')):
+        workouts.store(person, [workouts.WorkoutDraft(source, ext, 'walking', start, end, distance_km=3.2)])
+
+    [listed] = workouts.listing(person, now=end)['workouts']
+
+    assert [s['source'] for s in listed['sources']] == ['Apple', 'Oura']
+    assert listed['distance_km'] == 3.2
+    assert WearableWorkout.objects.filter(person=person).count() == 3  # nothing is deleted
+
+
+def test_the_copy_with_the_most_figures_stands_and_different_recordings_stay():
+    bare = _row('Apple', 'a', 'walking', _at(12, 0), _at(13, 0))
+    full = _row('Apple', 'b', 'walking', _at(12, 0), _at(13, 0), avg_heart_rate=100.0)
+    other_activity = _row('Apple', 'c', 'running', _at(12, 0), _at(13, 0))
+    later_end = _row('Apple', 'd', 'walking', _at(12, 0), _at(13, 1))
+    kept = workouts._without_copies([full, bare, other_activity, later_end])
+    assert [w.external_id for w in kept] == ['b', 'c', 'd']

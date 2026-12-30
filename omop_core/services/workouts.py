@@ -251,6 +251,22 @@ def _covered_minutes(longest, row) -> float:
     return (min(longest.end, row.end) - max(longest.start, row.start)).total_seconds() / 60.0
 
 
+def _without_copies(rows) -> list:
+    """Rows with one source's copies of a recording counted once.
+
+    An app that saves a workout to a health store again gives it a new id, so
+    the same session arrives as a second row: same source, activity, start and
+    end. The copy with the most figures stands, the newest among equals.
+    """
+    kept = {}
+    for row in rows:
+        key = (row.source, row.activity_type, row.start, row.end)
+        held = kept.get(key)
+        if held is None or (_metric_count(row), row.pk or 0) > (_metric_count(held), held.pk or 0):
+            kept[key] = row
+    return list(kept.values())
+
+
 def _group(rows) -> list[list]:
     """Rows grouped so one session recorded by several devices is one group.
 
@@ -375,6 +391,6 @@ def listing(person, now=None) -> dict:
     now = now or timezone.now()
     rows = list(WearableWorkout.objects.filter(person=person, start__gte=now - timedelta(days=WINDOW_DAYS))
                 .order_by('-start', '-pk')[:MAX_LISTED])
-    merged = [_merged(group) for group in _group(rows)]
+    merged = [_merged(group) for group in _group(_without_copies(rows))]
     merged.sort(key=lambda w: (w['start'], w['id']), reverse=True)
     return {'workouts': merged}
