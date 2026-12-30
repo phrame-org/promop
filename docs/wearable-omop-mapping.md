@@ -797,7 +797,10 @@ developer portal, so check the reader against the portal's sample pushes before 
   in through a partner host cannot connect.
 - The tokens are stored encrypted under `GARMIN_TOKEN_KEY` and used only to tell Garmin when a
   patient disconnects, or when their record is erased.
-- No history, no activities, body composition or stress. A `.fit` upload after a push for the same
+- A pushed activity is also listed in Workouts, under its `activityId`; a multisport activity's
+  legs are not listed apart. Edits and hand-entered activities (`manuallyUpdatedActivities`) and
+  deletions are not read.
+- No stress. A `.fit` upload after a push for the same
   day stacks beside it, as it does after a sync (#442).
 
 ## Phone sync through the Open Wearables SDK
