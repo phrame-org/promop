@@ -10,7 +10,7 @@ from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from omop_core.services.patient_record_service import forget_stated_bound
+from omop_core.services.patient_record_service import replaced_result_columns
 from omop_core.models import (
     CareSite, Concept, LoincClass, LoincCodeClass,
     Measurement, MeasurementOwnership, PatientRecord,
@@ -662,19 +662,10 @@ class MeasurementDetailView(APIView):
             'range_low': 'range_low',
             'range_high': 'range_high',
         }
-        if data.get('value') is not None and data['value'] != m.value_as_number:
-            # The dialog sends the stored text back unseen: only a text the
-            # caller changed says anything about the new number.
-            if data.get('value_string') == m.value_as_string:
-                data.pop('value_string', None)
-            forget_stated_bound(m)
-        updated = False
-        for api_field, model_field in field_map.items():
-            if api_field in data:
-                setattr(m, model_field, data[api_field] if data[api_field] is not None else None)
-                updated = True
-
-        if updated:
+        columns = {field_map[name]: data[name] for name in field_map if name in data}
+        if columns:
+            for column, stated in replaced_result_columns(m, columns).items():
+                setattr(m, column, stated)
             with transaction.atomic():
                 m.save()
                 source = self._provenance_source(request, m.person_id)

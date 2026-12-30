@@ -856,7 +856,12 @@ def project_single_value(person, field_name, value, projection, *, acknowledge_e
                 })
             answer_fields = ('value_as_number', 'value_as_string', 'value_as_concept_id',
                              'value_source_value', 'unit_source_value', 'unit_concept_id')
+            # An import's `>` was about the number this replaces; `=` states no bound.
+            replaces_bound = False
             if target == 'measurement':
+                from omop_core.services.patient_record_service import _operator_is_bounded
+                replaces_bound = _operator_is_bounded(instance)
+            if replaces_bound:
                 answer_fields += ('operator_concept_id',)
             previous = {f: getattr(instance, f) for f in answer_fields} if val_num else {}
             note_changed = False
@@ -865,8 +870,7 @@ def project_single_value(person, field_name, value, projection, *, acknowledge_e
                 instance.value_as_number = None
                 instance.value_as_string = None
                 instance.value_as_concept_id = None
-                if target == 'measurement':
-                    # An import's `>` was about the number this replaces.
+                if replaces_bound:
                     instance.operator_concept_id = None
                 instance.value_source_value = CLEAR_VALUE if _is_empty(value) else None
                 if not _is_empty(value):

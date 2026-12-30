@@ -532,15 +532,41 @@ def _operator_is_bounded(measurement):
     return _TEXT_BOUND.match(getattr(measurement, 'value_as_string', None) or '') is not None
 
 
-def forget_stated_bound(measurement):
-    """Drop the comparison a row states, for a caller that replaces its number.
+def replaced_result_columns(measurement, columns):
+    """``columns`` to write on a result, with the bound of its old number gone.
 
-    The comparison was about the old number. Left behind, it makes the reader
-    take the correction for a bound and drop it.
+    ``columns`` maps ``value_as_number`` and ``value_as_string`` to what the
+    caller sent, where it sent them. A `>` was about the number it came with:
+    left behind, it makes the reader take the correction for a bound and drop
+    it. A client may send the stored text back unseen, so only a text it changed
+    says anything about the new number; a bound stated there is kept, and its
+    operator with it.
     """
-    measurement.operator_concept_id = None
-    if _TEXT_BOUND.match(measurement.value_as_string or ''):
-        measurement.value_as_string = None
+    columns = dict(columns)
+    stored = (measurement.value_as_string or '').strip()
+    text = (columns.get('value_as_string') or '').strip()
+    number = columns.get('value_as_number')
+    new_number = number is not None and number != measurement.value_as_number
+    new_text = 'value_as_string' in columns and text != stored
+    stated = _TEXT_BOUND.match(text) if new_text else None
+    if new_number and not new_text and _TEXT_BOUND.match(stored):
+        columns['value_as_string'] = None
+    if stated or (new_number and _operator_is_bounded(measurement)):
+        columns['operator_concept'] = _stated_operator(stated)
+    return columns
+
+
+def _stated_operator(bound):
+    """The operator concept a ``_TEXT_BOUND`` match names, None if not loaded."""
+    if bound is None:
+        return None
+    symbol = {'\u2264': '<=', '\u2265': '>='}.get(bound.group(1), bound.group(1))
+    if '=' in bound.group(0) and len(symbol) == 1:
+        symbol += '='
+    pk = next(key for key, value in _OPERATOR_SYMBOLS.items()
+              if value == symbol and key.isdigit())
+    return Concept.objects.filter(
+        pk=pk, standard_concept='S', invalid_reason__isnull=True).first()
 
 
 def _remember_crab_bounds(ranges_out, field, measurement, value, unit_code,

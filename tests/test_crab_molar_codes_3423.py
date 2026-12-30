@@ -638,20 +638,24 @@ def _bounded(person, value, text, *, operator, **extra):
     """A result worded as a bound, as an import stores it."""
     if operator:
         extra['operator_concept'] = ConceptFactory(
-            concept_id=4172704 if text[0] == '>' else 4171754, concept_code=text[0])
+            concept_id=4172704, concept_code='>', standard_concept='S')
     return _measure(person, '718-7', value, 'g/dL', value_as_string=text, **extra)
 
 
-def _patch_result(row, payload):
+def _patch_url(url, payload):
     from rest_framework.test import APIClient
 
     from patient_portal.models import Identity
     client = APIClient()
     client.force_authenticate(Identity.objects.create_user(
-        email='lab-editor@example.test', is_staff=True, is_superuser=True))
-    response = client.patch(
-        f'/api/lab-results/measurements/{row.measurement_id}/', payload, format='json')
+        email=f'lab-editor-{Identity.objects.count()}@example.test',
+        is_staff=True, is_superuser=True))
+    response = client.patch(url, payload, format='json')
     assert response.status_code == 200, response.data
+
+
+def _patch_result(row, payload):
+    _patch_url(f'/api/lab-results/measurements/{row.measurement_id}/', payload)
     row.refresh_from_db()
 
 
@@ -667,6 +671,39 @@ def test_a_corrected_number_is_not_the_old_bound(operator):
     assert _refresh(person).hemoglobin_g_dl == Decimal('12.5')
 
 
+def test_a_padded_stored_text_sent_back_is_not_a_new_one():
+    person = PersonFactory()
+    row = _bounded(person, 5, '  >5 ', operator=False)
+    _patch_result(row, {'value': 12.5, 'value_string': '  >5 '})
+    assert row.value_as_string is None
+    assert _refresh(person).hemoglobin_g_dl == Decimal('12.5')
+
+
+@pytest.mark.parametrize('operator', [False, True])
+@pytest.mark.parametrize('bulk', [False, True])
+def test_the_measurement_api_replaces_the_bound_with_the_number(bulk, operator):
+    person = PersonFactory()
+    row = _bounded(person, 5, '>5', operator=operator)
+    if bulk:
+        _patch_url('/api/v1/measurements/bulk_update/',
+                   [{'measurement_id': row.pk, 'value_as_number': 12.5}])
+    else:
+        _patch_url(f'/api/v1/measurements/{row.pk}/', {'value_as_number': 12.5})
+    row.refresh_from_db()
+    assert (row.value_as_string, row.operator_concept_id) == (None, None)
+    assert _refresh(person).hemoglobin_g_dl == Decimal('12.5')
+
+
+def test_the_measurement_api_keeps_an_operator_the_caller_sent():
+    person = PersonFactory()
+    row = _bounded(person, 5, '>5', operator=True)
+    _patch_url(f'/api/v1/measurements/{row.pk}/',
+               {'value_as_number': 6, 'operator_concept': 4172704})
+    row.refresh_from_db()
+    assert row.operator_concept_id == 4172704
+    assert _refresh(person).hemoglobin_g_dl is None
+
+
 def test_a_lab_edit_that_keeps_the_number_keeps_the_bound():
     person = PersonFactory()
     row = _bounded(person, 5, '>5', operator=True)
@@ -679,8 +716,16 @@ def test_a_lab_edit_can_state_a_new_bound_and_keeps_other_text():
     person = PersonFactory()
     row = _bounded(person, 5, '>5', operator=True)
     _patch_result(row, {'value': 6, 'value_string': '>6'})
-    assert (row.value_as_string, row.operator_concept_id) == ('>6', None)
+    assert (row.value_as_string, row.operator_concept_id) == ('>6', 4172704)
     assert _refresh(person).hemoglobin_g_dl is None
+    # `<=` names a concept this database does not hold: the wording says it.
+    _patch_result(row, {'value': 6, 'value_string': '<=6'})
+    assert (row.value_as_string, row.operator_concept_id) == ('<=6', None)
+    assert _refresh(person).hemoglobin_g_dl is None
+    ConceptFactory(concept_id=4171755, concept_code='>=', standard_concept='S')
+    for text in ('>=7', '\u22657'):
+        _patch_result(row, {'value': 7, 'value_string': text})
+        assert (row.value_as_string, row.operator_concept_id) == (text, 4171755)
     noted = _measure(PersonFactory(), '718-7', 5, 'g/dL', value_as_string='hemolyzed')
     _patch_result(noted, {'value': 6, 'value_string': 'hemolyzed'})
     assert noted.value_as_string == 'hemolyzed'
@@ -707,6 +752,23 @@ def test_a_same_day_record_edit_replaces_the_bound(lab_field_mappings, writer, o
         _sync_measurement(person, 'hemoglobin_g_dl', Decimal('12.5'), today)
     assert Measurement.objects.get(person=person).pk == row.pk
     assert _refresh(person).hemoglobin_g_dl == Decimal('12.5')
+
+
+def test_an_unchanged_result_with_an_equals_operator_is_not_rewritten(lab_field_mappings):
+    from omop_core.models import Concept, Measurement
+    from omop_core.services.omop_projection import project_single_value
+    person, day = PersonFactory(), date(2026, 9, 1)
+    ConceptFactory(concept_id=32817)
+    concept = Concept.objects.get(concept_code='718-7', vocabulary_id='LOINC')
+    row = _measure(person, '718-7', 12.5, 'g/dL', day=day, measurement_concept=concept,
+                   operator_concept=ConceptFactory(concept_id=4172703, concept_code='='))
+    project_single_value(person, 'hemoglobin_g_dl', 12.5, {
+        'omop_table': 'measurement', 'source_value': '718-7', 'unit': 'g/dL',
+        'value_kind': 'number', 'type_concept_id': 32817,
+        'concept_id': concept.concept_id, 'concept_code': '718-7'}, fact_date=day)
+    assert Measurement.objects.get(person=person).pk == row.pk
+    row.refresh_from_db()
+    assert (row.operator_concept_id, row.is_erroneous) == (4172703, False)
 
 
 @pytest.mark.parametrize('unit', ['mcmol/L', 'umoles/L', 'umol/L'])
