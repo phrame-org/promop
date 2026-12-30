@@ -29,12 +29,6 @@ CUMULATIVE_METRICS = frozenset({
 })
 
 
-#: A span of sleep belongs to the night whose wake date is the local date of its
-#: start plus this: a span from noon to noon the next day is one night, so 23:00
-#: and 01:00 are the same night and an afternoon nap goes with the night after it.
-NIGHT_START_SHIFT = timedelta(hours=12)
-
-
 def sleep_efficiency_pct(asleep, awake):
     """Time asleep as a percentage of time in bed, for a source that gives no
     efficiency of its own but gives time asleep and time awake in bed (Garmin).
@@ -342,19 +336,16 @@ def parse_garmin_fit(file_bytes: bytes) -> list[WearableSample]:
 
     # Compute sleep duration from sleep_level timestamp spans.
     # Consecutive entries with level > 0 (not awake) contribute to sleep duration.
-    # A night is filed under the date it ends on: the entries up to a gap of 4h.
-    # Its timestamps are UTC, so a noon cut (``NIGHT_START_SHIFT``) would not do.
     if sleep_entries:
         sleep_entries.sort(key=lambda x: x[0])
-        wake = sleep_entries[-1][0]
-        for i in range(len(sleep_entries) - 2, -1, -1):
+        for i in range(len(sleep_entries) - 1):
             ts_curr, level_curr = sleep_entries[i]
             ts_next = sleep_entries[i + 1][0]
-            span_hours = (ts_next - ts_curr).total_seconds() / 3600.0
-            if span_hours >= 4:     # a gap: the night before this one
-                wake = ts_curr
-            elif level_curr > 0 and span_hours > 0:  # 1=light, 2=deep, 3=REM
-                daily['sleep_duration'][wake.date()].append(span_hours)
+            if level_curr > 0:  # 1=light, 2=deep, 3=REM
+                span_hours = (ts_next - ts_curr).total_seconds() / 3600.0
+                if 0 < span_hours < 4:  # cap individual span at 4h to filter gaps
+                    d = ts_curr.date()
+                    daily['sleep_duration'][d].append(span_hours)
 
     # Merge step sources: prefer monitoring (full-day) over session (activity subset).
     # monitoring.cycles is a cumulative counter, so take the max (= total) not the sum.
@@ -587,7 +578,7 @@ def parse_apple_health_export(zip_bytes: bytes) -> list[WearableSample]:
                             end_dt = _parse_apple_datetime(end_str)
                             if start_dt and end_dt and end_dt > start_dt:
                                 hours = (end_dt - start_dt).total_seconds() / 3600.0
-                                d = (start_dt + NIGHT_START_SHIFT).date()
+                                d = start_dt.date()
                                 daily['sleep_duration'][d].append(hours)
                         except (TypeError, ValueError):
                             pass

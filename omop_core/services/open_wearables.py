@@ -79,8 +79,8 @@ from django.utils.crypto import constant_time_compare, salted_hmac
 from omop_core.services import workouts
 from omop_core.services.mappings import APPLE_WATCH_METRICS
 from omop_core.services.wearable_parsers import (
-    CUMULATIVE_METRICS, NIGHT_START_SHIFT, WearableSample, _APPLE_PHONE_DURATION_TYPES,
-    _APPLE_PHONE_TYPE_MAP, _APPLE_TYPE_MAP,
+    CUMULATIVE_METRICS, WearableSample, _APPLE_PHONE_DURATION_TYPES, _APPLE_PHONE_TYPE_MAP,
+    _APPLE_TYPE_MAP,
 )
 
 # ── Limits ──────────────────────────────────────────────────────────────────
@@ -174,6 +174,10 @@ SLEEP_STAGE_METRICS = {'light': 'sleep_light_duration', 'deep': 'sleep_deep_dura
 #: internal (never written): the night's time asleep as the union of its spans.
 NIGHT_ASLEEP, NIGHT_AWAKE, NIGHT_IN_BED = 'sleep_night_asleep', 'sleep_awake', 'sleep_time_in_bed'
 NIGHT_SPAN_KINDS = {'asleep': NIGHT_ASLEEP, 'awake': NIGHT_AWAKE, 'in_bed': NIGHT_IN_BED}
+#: A span belongs to the night whose wake date is the local date of its start plus
+#: this: a span from noon to noon the next day is one night, so 23:00 and 01:00 are
+#: the same night and an afternoon nap goes with the night after it.
+NIGHT_START_SHIFT = timedelta(hours=12)
 #: Spans kept from one body, separately from ``MAX_ITEMS``.
 MAX_SPANS = 50000
 #: Metrics derived from a heart rate record's day: the lowest and highest
@@ -685,10 +689,12 @@ class _Reader:
             self._span(name, record, start, end)
             self._seen_time(end)
             return
-        night, started = self._night(start, record), self._day(start, record)
-        if night is None or started is None:
+        started = self._day(start, record)
+        if started is None:
             self.rejected += 1
             return
+        # A nap on the last day taken has a wake date past it: it keeps its own day.
+        night = self._night(start, record) or started
         hours = (end - start).total_seconds() / 3600.0
         self._seen_time(end)
         self._span('asleep', record, start, end)

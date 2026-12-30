@@ -1200,3 +1200,11 @@ def test_where_the_old_rule_ends(connection, db):
     # Steps have nothing to do with it.
     ow.apply_readings(connection, ow.APPLE, [reading(day=date(2026, 12, 1))])
     assert ow.last_start_dated_night(connection) == date(2026, 11, 21)
+
+
+def test_a_nap_on_the_last_day_taken_is_kept_on_that_day():
+    # Its wake date would be past the last day a phone may send.
+    batch = ow.read_sync({'data': {'sleep': [stage('light', '2026-11-21T14:00:00Z', '2026-11-21T15:00:00Z')]}},
+                         ow.APPLE, today=date(2026, 11, 20))
+    assert batch.rejected == 0
+    assert {r.day for r in batch.readings} == {date(2026, 11, 21)}

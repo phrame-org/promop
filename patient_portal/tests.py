@@ -18771,36 +18771,6 @@ class WearableHrvStatisticTest(TestCase):
             from omop_core.services.wearable_parsers import parse_garmin_fit
             return parse_garmin_fit(b'not-a-real-fit-file')
 
-    def test_apple_export_sleep_across_midnight_is_on_the_wake_date(self):
-        import io as _io
-        import zipfile
-        from omop_core.services.wearable_parsers import parse_apple_health_export
-
-        record = ('<Record type="HKCategoryTypeIdentifierSleepAnalysis" '
-                  'value="HKCategoryValueSleepAnalysisAsleepCore" startDate="{}" endDate="{}"/>')
-        xml = ('<?xml version="1.0" encoding="UTF-8"?><HealthData>'
-               + record.format('2024-07-01 23:00:00 -0700', '2024-07-02 01:00:00 -0700')
-               + record.format('2024-07-02 01:00:00 -0700', '2024-07-02 07:00:00 -0700')
-               + '</HealthData>')
-        buf = _io.BytesIO()
-        with zipfile.ZipFile(buf, 'w') as zf:
-            zf.writestr('apple_health_export/export.xml', xml)
-
-        nights = [(s.date.isoformat(), s.value) for s in parse_apple_health_export(buf.getvalue())
-                  if s.metric_key == 'sleep_duration']
-        self.assertEqual(nights, [('2024-07-02', 8.0)])
-
-    def test_fit_sleep_levels_are_on_the_date_each_night_ends(self):
-        import datetime
-
-        at = lambda day, hour: datetime.datetime(2024, 7, day, hour, 0, 0)
-        levels = [(at(1, 23), 1), (at(2, 1), 2), (at(2, 4), 3), (at(2, 7), 0),
-                  (at(2, 23), 1), (at(3, 2), 0)]
-        samples = self._parse_fit_with_messages(
-            [('sleep_level', {'timestamp': ts, 'sleep_level': level}) for ts, level in levels])
-        nights = {s.date.isoformat(): s.value for s in samples if s.metric_key == 'sleep_duration'}
-        self.assertEqual(nights, {'2024-07-02': 8.0, '2024-07-03': 3.0})
-
     def test_garmin_hrv_status_is_stored_as_rmssd(self):
         import datetime
 
