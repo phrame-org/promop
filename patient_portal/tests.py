@@ -21,6 +21,7 @@ from decimal import Decimal
 from django.conf import settings
 from patient_portal.models import Identity
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import connection
 from django.test import RequestFactory, TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 from django.core.management import call_command
@@ -1833,6 +1834,31 @@ class OmopClinicalPaginationTest(TestCase):
             seen.append(page[0]['measurement_id'])
             after = seen[-1]
         self.assertEqual(seen, [889031, 889032])
+
+    def test_keyset_page_keeps_every_row_when_one_appears_after_the_count(self):
+        # A writer that commits a lower id between the paginator's COUNT and
+        # its SELECT must not push the highest row off the page.
+        appeared = []
+
+        def commit_after_count(execute, sql, params, many, context):
+            result = execute(sql, params, many, context)
+            if not appeared and 'COUNT(' in sql and '"measurement"' in sql:
+                appeared.append(True)
+                Measurement.objects.create(
+                    measurement_id=889001, person=self.person,
+                    measurement_concept=self.concept,
+                    measurement_date=date(2024, 1, 1),
+                    measurement_type_concept=self.type_concept,
+                    measurement_source_value='late-commit')
+            return result
+
+        with connection.execute_wrapper(commit_after_count):
+            resp = self.client.get('/api/v1/measurements/', {
+                'person_id': self.person.person_id,
+                'measurement_id__gt': 0, 'page_size': 1000})
+        self.assertTrue(appeared)
+        self.assertEqual([r['measurement_id'] for r in resp.data['results']],
+                         [889001, 889030, 889031, 889032])
 
     def test_keyset_does_not_widen_the_reader_scope(self):
         other = Person.objects.create(person_id=88902, year_of_birth=1980)

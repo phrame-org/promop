@@ -27,6 +27,7 @@ from django.utils.dateparse import parse_date
 from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.core.paginator import Paginator
 from django.core.validators import validate_email
 from omop_core.services import omop_row_pages
 from omop_core.services.source_descriptions import source_metadata_description
@@ -591,6 +592,21 @@ class ClinicalOmopPagination(PageNumberPagination):
                 return self.page_size
             return min(size, self.max_page_size)
         return super().get_page_size(request)
+
+
+class _UncappedPaginator(Paginator):
+    """A page is ``per_page`` rows, however many the count saw.
+
+    Django ends the last page at the count, read by an earlier statement. A row
+    with a lower id that appears in between would push the highest row off a
+    keyset page, which the reader then takes for the last one (#3401).
+    """
+
+    def page(self, number):
+        number = self.validate_number(number)
+        bottom = (number - 1) * self.per_page
+        rows = self.object_list[bottom:bottom + self.per_page]
+        return self._get_page(rows, number, self)
 
 
 def _serialize_omop_row(obj, include=None):
@@ -8737,6 +8753,11 @@ class _OmopFilterMixin(_ListQueryParamsMixin):
         if not 0 <= value < 2 ** 63:
             raise ValueError(raw)
         return value
+
+    def paginate_queryset(self, queryset):
+        if self._keyset_after() is not None:
+            self.paginator.django_paginator_class = _UncappedPaginator
+        return super().paginate_queryset(queryset)
 
     def list(self, request, *args, **kwargs):
         try:
