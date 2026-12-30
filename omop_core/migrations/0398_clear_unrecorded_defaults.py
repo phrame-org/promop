@@ -8,13 +8,21 @@ is still the old default and that nothing ever wrote:
 * a field named in ``user_edited_fields``, or with any ``RecordRevision`` row,
   is left alone, so a value somebody entered is kept even when it equals the
   old default;
+* a value named in ``legacy_preserved_fields`` is left alone: 0412 carried it
+  over as an answer that may be a person's own;
 * a boolean with an approved field mapping that names a concept is left alone
   on every record: derivation can have stored it from an OMOP fact, a derived
-  ``False`` is an answer, and no row says which values those are. Derivation
-  sets such a field only for a patient who has the fact and never resets it,
-  so a record without one keeps the old default, and re-deriving does not
-  change that. The four mappings are seeded ``proposed``; an instance where a
-  curator approved one has to clear those records by its own review.
+  ``False`` is an answer, and no row says which values those are.
+
+How much that clears depends on when it runs. On a dev database it ran before
+the cb-v2 merge, with the four mappings still ``proposed``, and cleared them all.
+On a database that reaches it after the merge, 0396, 0401, 0403 and 0410 have
+approved those mappings and 0412 has marked the unbacked "no concomitant
+medication" answers. Where the vocabulary holds the concepts, only the Karnofsky
+default is cleared here. The next refresh then resets ``bone_imaging_result`` and
+an unmarked ``no_concomitant_medication_status`` that no fact backs, but
+``pregnancy_test_result``, ``pulmonary_function_test_result`` and a marked
+``no_concomitant_medication_status`` keep the former default (#2759).
 
 Four answers are not cleared here: no_pregnancy_or_lactation_status,
 no_tobacco_use_status, preexisting_conditions and no_pre_existing_conditions. A

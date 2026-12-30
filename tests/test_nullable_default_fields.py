@@ -79,6 +79,16 @@ def test_migration_keeps_an_answer_carried_over_by_0412():
     assert record.no_concomitant_medication_status is True
 
 
+def test_after_the_merge_an_unbacked_medication_answer_is_marked_and_kept():
+    """0412 runs before 0398 there, and marks the former default with the answers."""
+    record = PatientRecordFactory(no_concomitant_medication_status=True)
+    run_data_migration('0412_preserve_legacy_concomitant_answer_3070', 'mark_legacy_cohort')
+    run_data_migration('0398_clear_unrecorded_defaults', 'clear_unrecorded_defaults')
+    record.refresh_from_db()
+    assert record.legacy_preserved_fields == ['no_concomitant_medication_status']
+    assert record.no_concomitant_medication_status is True
+
+
 def test_migration_keeps_answers_it_cannot_tell_from_defaults():
     """A confirmation of a value already stored leaves no revision; the reviewed
     repair commands clear the former defaults, not this migration."""

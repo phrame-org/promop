@@ -1141,12 +1141,17 @@ def read_only_fields(names=None) -> set[str]:
     """The columns a curator made read-only (an approved ``FieldConceptMapping.read_only``):
     the editor drops a write to one, and a reader offers no rejection of it. A lab
     result's lock covers its reported value, unit and canonical value alike. Of *names*
-    when given, else all of them."""
+    when given, else all of them. A second API name for a column (``refractory_status``)
+    is locked with it, whichever of the two the curator named."""
     from omop_core.models import FieldConceptMapping
     from omop_core.services.source_pair_dates import with_paired_fields
+    from omop_core.services.write_descriptor import _SERIALIZER_ALIASES
     locked = with_paired_fields(
         FieldConceptMapping.objects.filter(read_only=True, status='approved')
         .values_list('field_name', flat=True))
+    for alias, column in _SERIALIZER_ALIASES.items():
+        if locked & {alias, column}:
+            locked |= {alias, column}
     return locked if names is None else locked & set(names)
 
 

@@ -121,6 +121,40 @@ def test_the_shared_form_refuses_a_locked_lab_result(record, source, locked):
         assert {name: getattr(saved, name) for name in group} == before
 
 
+# One column under two API names; a lock on either name closes both.
+REFRACTORY = ('treatment_refractory_status', 'refractory_status')
+
+
+@pytest.mark.parametrize('locked', REFRACTORY)
+@pytest.mark.parametrize('edited', REFRACTORY)
+def test_a_locked_column_takes_no_edit_through_its_other_name(record, staff, locked, edited):
+    from omop_core.models import Observation
+    from omop_core.services.patient_form import apply_patient_form_patch
+    _lock(locked)
+    offered = staff.get(WRITABLE, {'person_id': record.person_id}).data
+    assert [name for name in REFRACTORY if offered[name]['writable']] == []
+
+    edit = {edited: 'Primary Refractory'}
+    response = staff.patch(f'/api/patient-info/{record.person_id}/', edit, format='json')
+    assert response.status_code == 200, response.data
+    _, result = apply_patient_form_patch(record.person, dict(edit))
+
+    assert edited in result.rejected
+    assert stored(record).treatment_refractory_status != 'Primary Refractory'
+    assert not Observation.objects.filter(person=record.person).exists()
+
+
+def test_every_editable_second_name_is_locked_with_its_column():
+    from omop_core.services.provisional_record import read_only_fields
+    aliases = {name: entry['canonical'] for name, entry in build_writable_field_descriptor().items()
+               if entry.get('writable') and entry.get('canonical')}
+    assert aliases
+    for alias, column in aliases.items():
+        FieldConceptMapping.objects.all().delete()
+        _lock(column)
+        assert alias in read_only_fields(), alias
+
+
 def test_every_canonical_lab_value_knows_its_source_pair():
     for field, entry in build_writable_field_descriptor().items():
         if entry.get('normalised_read_model'):
