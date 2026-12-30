@@ -136,7 +136,9 @@ _UNIT_WORDS = {
     'microliters': 'uL', 'microliter': 'uL', 'microlitres': 'uL', 'microlitre': 'uL',
     'liters': 'L', 'liter': 'L', 'litres': 'L', 'litre': 'L',
     'millimoles': 'mmol', 'millimole': 'mmol', 'micromoles': 'umol', 'micromole': 'umol',
-    'micromols': 'umol', 'micromol': 'umol',
+    'micromols': 'umol', 'micromol': 'umol', 'mcmol': 'umol',
+    'umoles': 'umol', 'umole': 'umol', 'umols': 'umol',
+    'mmoles': 'mmol', 'mmole': 'mmol', 'mmols': 'mmol',
     'nanomoles': 'nmol', 'nanomole': 'nmol', 'per': '/',
 }
 _UNIT_WORD = re.compile(r'[a-z]+')

@@ -180,8 +180,9 @@ _CRAB_LAB_FIELDS = frozenset({
 #: A comparison as an import words it, ``>5``: ``(comparator, number)``. It is all
 #: that says so when no operator concept is loaded.
 _TEXT_BOUND = re.compile(r'^\s*=?([<>\u2264\u2265])=?\s*(\.?[0-9][0-9.]*)')
-#: A text that is a number and nothing else, not "2nd sample".
-_TEXT_NUMBER = re.compile(r'^\s*\.?[0-9][0-9.]*\s*$')
+#: A text that is a number and nothing else ("6.2", "=6,2", "6.2e0"), not "2nd
+#: sample".
+_TEXT_NUMBER = re.compile(r'^\s*=?\s*[+-]?[.,]?[0-9][0-9.,]*([eE][+-]?[0-9]+)?\s*$')
 #: IMWG's filtration threshold, mL/min.
 _CRAB_FILTRATION_FLOOR = Decimal('40')
 
@@ -529,6 +530,17 @@ def _operator_is_bounded(measurement):
     if operator is not None:
         return operator != '='
     return _TEXT_BOUND.match(getattr(measurement, 'value_as_string', None) or '') is not None
+
+
+def forget_stated_bound(measurement):
+    """Drop the comparison a row states, for a caller that replaces its number.
+
+    The comparison was about the old number. Left behind, it makes the reader
+    take the correction for a bound and drop it.
+    """
+    measurement.operator_concept_id = None
+    if _TEXT_BOUND.match(measurement.value_as_string or ''):
+        measurement.value_as_string = None
 
 
 def _remember_crab_bounds(ranges_out, field, measurement, value, unit_code,

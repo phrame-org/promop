@@ -856,6 +856,8 @@ def project_single_value(person, field_name, value, projection, *, acknowledge_e
                 })
             answer_fields = ('value_as_number', 'value_as_string', 'value_as_concept_id',
                              'value_source_value', 'unit_source_value', 'unit_concept_id')
+            if target == 'measurement':
+                answer_fields += ('operator_concept_id',)
             previous = {f: getattr(instance, f) for f in answer_fields} if val_num else {}
             note_changed = False
             if val_num is not None:
@@ -863,6 +865,9 @@ def project_single_value(person, field_name, value, projection, *, acknowledge_e
                 instance.value_as_number = None
                 instance.value_as_string = None
                 instance.value_as_concept_id = None
+                if target == 'measurement':
+                    # An import's `>` was about the number this replaces.
+                    instance.operator_concept_id = None
                 instance.value_source_value = CLEAR_VALUE if _is_empty(value) else None
                 if not _is_empty(value):
                     kind = projection.get('value_kind')

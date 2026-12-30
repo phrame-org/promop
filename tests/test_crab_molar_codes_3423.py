@@ -630,3 +630,95 @@ def test_another_labs_bound_does_not_revive_an_older_result(
     _measure(row.person, '1742-6', 400, 'U/L', day=OLD)
     assert row.value_as_string == '<5'
     assert _refresh(row.person).alt_u_l == 5
+
+
+# --- Replacing the number of a bounded row replaces the bound -----------------
+
+def _bounded(person, value, text, *, operator, **extra):
+    """A result worded as a bound, as an import stores it."""
+    if operator:
+        extra['operator_concept'] = ConceptFactory(
+            concept_id=4172704 if text[0] == '>' else 4171754, concept_code=text[0])
+    return _measure(person, '718-7', value, 'g/dL', value_as_string=text, **extra)
+
+
+def _patch_result(row, payload):
+    from rest_framework.test import APIClient
+
+    from patient_portal.models import Identity
+    client = APIClient()
+    client.force_authenticate(Identity.objects.create_user(
+        email='lab-editor@example.test', is_staff=True, is_superuser=True))
+    response = client.patch(
+        f'/api/lab-results/measurements/{row.measurement_id}/', payload, format='json')
+    assert response.status_code == 200, response.data
+    row.refresh_from_db()
+
+
+@pytest.mark.parametrize('operator', [False, True])
+def test_a_corrected_number_is_not_the_old_bound(operator):
+    """The lab dialog shows the number only and sends the stored text back."""
+    person = PersonFactory()
+    row = _bounded(person, 5, '>5', operator=operator)
+    assert _refresh(person).hemoglobin_g_dl is None
+    _patch_result(row, {'value': 12.5, 'value_string': '>5', 'measured_at': str(NEW),
+                        'range_low': None, 'range_high': None})
+    assert (row.value_as_string, row.operator_concept_id) == (None, None)
+    assert _refresh(person).hemoglobin_g_dl == Decimal('12.5')
+
+
+def test_a_lab_edit_that_keeps_the_number_keeps_the_bound():
+    person = PersonFactory()
+    row = _bounded(person, 5, '>5', operator=True)
+    _patch_result(row, {'value': 5, 'value_string': '>5', 'measured_at': str(OLD)})
+    assert (row.value_as_string, row.operator_concept_id) == ('>5', 4172704)
+    assert _refresh(person).hemoglobin_g_dl is None
+
+
+def test_a_lab_edit_can_state_a_new_bound_and_keeps_other_text():
+    person = PersonFactory()
+    row = _bounded(person, 5, '>5', operator=True)
+    _patch_result(row, {'value': 6, 'value_string': '>6'})
+    assert (row.value_as_string, row.operator_concept_id) == ('>6', None)
+    assert _refresh(person).hemoglobin_g_dl is None
+    noted = _measure(PersonFactory(), '718-7', 5, 'g/dL', value_as_string='hemolyzed')
+    _patch_result(noted, {'value': 6, 'value_string': 'hemolyzed'})
+    assert noted.value_as_string == 'hemolyzed'
+
+
+@pytest.mark.parametrize('operator', [False, True])
+@pytest.mark.parametrize('writer', ['projection', 'write service'])
+def test_a_same_day_record_edit_replaces_the_bound(lab_field_mappings, writer, operator):
+    from django.utils import timezone
+
+    from omop_core.models import Concept, Measurement
+    person, today = PersonFactory(), timezone.localdate()
+    concept = Concept.objects.get(concept_code='718-7', vocabulary_id='LOINC')
+    row = _bounded(person, 5, '>5', operator=operator, day=today, measurement_concept=concept)
+    if writer == 'projection':
+        from omop_core.services.omop_projection import project_single_value
+        ConceptFactory(concept_id=32817)
+        assert project_single_value(person, 'hemoglobin_g_dl', 12.5, {
+            'omop_table': 'measurement', 'source_value': '718-7', 'unit': 'g/dL',
+            'value_kind': 'number', 'type_concept_id': 32817,
+            'concept_id': concept.concept_id, 'concept_code': '718-7'})
+    else:
+        from omop_core.services.omop_write_service import _sync_measurement
+        _sync_measurement(person, 'hemoglobin_g_dl', Decimal('12.5'), today)
+    assert Measurement.objects.get(person=person).pk == row.pk
+    assert _refresh(person).hemoglobin_g_dl == Decimal('12.5')
+
+
+@pytest.mark.parametrize('unit', ['mcmol/L', 'umoles/L', 'umol/L'])
+def test_a_lab_spelling_of_the_molar_unit_is_read(unit):
+    person = PersonFactory()
+    _measure(person, '14682-9', 300, unit, unit_concept=_ucum('umol/L'))
+    assert _refresh(person).serum_creatinine_mg_dl == Decimal('3.39')
+
+
+@pytest.mark.parametrize('text', ['=6.2', '6.2e0', '6,2', ' 6.2 '])
+def test_a_newer_molar_number_kept_as_text_hides_the_older_one(text):
+    person = PersonFactory()
+    _measure(person, '718-7', 8, 'g/dL', day=OLD)
+    _measure(person, '59260-0', None, 'mmol/L', value_as_string=text)
+    assert _refresh(person).hemoglobin_g_dl is None
