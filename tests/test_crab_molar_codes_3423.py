@@ -282,6 +282,9 @@ def test_a_clearance_with_two_units_needs_the_number_as_sent(
     ('serum_creatinine_mg_dl', '14682-9', 80, 'mg/dL', 'umol/L', '0.9', None),
     ('serum_calcium_mg_dl', '2000-8', 3.2, 'mg/dL', 'mmol/L', '12.8', None),
     ('serum_calcium_mg_dl', '2000-8', 12.8, 'mmol/L', 'mg/dL', '3.2', None),
+    # The concept may name a unit the field does not convert.
+    ('serum_calcium_mg_dl', '2000-8', 92.18, 'mmol/L', 'mg/L', '2.3', None),
+    ('serum_calcium_mg_dl', '2000-8', 2.3, 'mmol/L', 'mg/L', '2.3', '9.2'),
 ])
 def test_text_and_concept_in_two_units_need_the_number_as_sent(
         routing, field, code, stored, text, concept, sent, expected):
@@ -316,10 +319,14 @@ def test_a_text_only_molar_result_is_not_stored_as_mass(
      dict(code='2000-8', value=3200, unit='mmol/L', concept='umol/L')),
     ('renal', 'creatinine_clearance_ml_min', ('2164-2', 90, 'mL/min'),
      dict(code='Creatinine Clearance', value=None, unit='mL/min', value_as_string='< 15')),
+    ('renal', 'creatinine_clearance_ml_min', ('2164-2', 90, 'mL/min'),
+     dict(code='2164-2', value=None, unit='mL/s', value_as_string='=<.5')),
+    ('anemia', 'hemoglobin_g_dl', ('718-7', 8.0, 'g/dL'),
+     dict(code='59260-0', value=None, unit='mmol/L', value_as_string='8.5')),
 ])
 def test_a_newest_result_with_no_number_stops_the_fields_other_codes(
         routing, arm, field, old, newer):
-    """A bound kept as text, and a number whose unit cannot be proven."""
+    """A bound or a molar number kept as text, and an unproven unit."""
     person = PersonFactory()
     _work_up(person, arm)
     _measure(person, *old, day=OLD)
@@ -346,7 +353,10 @@ def test_a_comment_is_not_a_result():
     ((25, 'mL/min/1.73m2', None), NEW, None),
     ((25, 'furlongs', None), NEW, None),
     ((15, 'mL/min', '<'), NEW, None),
-    ((60, 'mL/min', '>'), NEW, False),              # says nothing of a low value
+    ((60, 'mL/min', '>'), NEW, False),              # rules out a low value
+    ((1, 'mL/s', '>='), NEW, False),
+    ((0.5, 'mL/s', '>'), NEW, None),                # above 30 may be below 40
+    ((60, 'mL/min/1.73m2', '>'), NEW, None),
     ((25, 'milliliters per minute', None), NEW, True),
     ((25, 'mL/min/1.73m2', None), OLD, False),      # the eGFR is newer
 ])
@@ -359,7 +369,9 @@ def test_an_unreadable_clearance_is_not_answered_by_an_older_egfr(clearance, day
     assert _refresh(person).meets_crab is expected
 
 
-def test_an_entered_egfr_answers_after_an_unreadable_clearance():
+def test_an_edit_and_a_refresh_agree_beside_an_unreadable_clearance():
+    """An edit does not know the day of the eGFR it carries (it can be entered
+    for an earlier one), so the refresh, which does, decides."""
     from omop_core.services.patient_record_service import recompute_patient_record_fields
 
     person = PersonFactory()
@@ -368,13 +380,49 @@ def test_an_entered_egfr_answers_after_an_unreadable_clearance():
     record = _refresh(person)
     assert record.meets_crab is None
 
-    record.hemoglobin_g_dl = Decimal('12.0')
-    recompute_patient_record_fields(record, changed_fields={'hemoglobin_g_dl'})
-    assert record.meets_crab is None   # the stored marker outlives the refresh
-
     record.egfr_ml_min_173m2 = Decimal('70')
     recompute_patient_record_fields(record, changed_fields={'egfr_ml_min_173m2'})
-    assert record.meets_crab is False
+    assert record.meets_crab is None
+    assert _refresh(person).meets_crab is None
+
+    _measure(person, '62238-1', 70, 'mL/min/1.73m2', day=date(2026, 10, 2))
+    assert _refresh(person).meets_crab is False
+
+
+@pytest.mark.parametrize('extra_code, vocabulary', [
+    ('271026005', 'SNOMED'), ('20509-6', 'LOINC')])
+def test_another_additional_concept_is_still_read(
+        lab_field_mappings, extra_code, vocabulary):
+    """Lab routing takes LOINC ones; the generic reader keeps the rest."""
+    from omop_core.models import FieldConceptMapping, FieldConceptMappingConcept
+
+    concept = ConceptFactory(concept_code=extra_code,
+                             vocabulary=VocabularyFactory(vocabulary_id=vocabulary))
+    FieldConceptMappingConcept.objects.create(
+        mapping=FieldConceptMapping.objects.get(field_name='hemoglobin_g_dl'),
+        concept=concept, status='approved')
+    person = PersonFactory()
+    _measure(person, extra_code, 8.0, 'g/dL', measurement_concept=concept)
+    assert _refresh(person).meets_crab is True
+
+
+def test_a_text_bound_is_read_through_the_curated_routing(lab_field_mappings):
+    """Also when the person has no numeric LOINC row at all. The checked-in
+    table does not list this code."""
+    from omop_core.models import FieldConceptMapping, FieldConceptMappingConcept
+
+    mapping = FieldConceptMapping.objects.get(field_name='hemoglobin_g_dl')
+    concept = ConceptFactory(concept_code='30313-1',
+                             vocabulary=VocabularyFactory(vocabulary_id='LOINC'))
+    FieldConceptMappingConcept.objects.create(
+        mapping=mapping, concept=concept, status='approved')
+    person = PersonFactory()
+    _measure(person, 'Hemoglobin [Mass/volume] in Blood', 8.0, 'g/dL', day=OLD)
+    newest = _measure(person, '30313-1', None, 'g/dL', value_as_string='>8',
+                      measurement_concept=concept)
+    assert _refresh(person).hemoglobin_g_dl is None
+    assert selected_lab_measurements(
+        person, ['hemoglobin_g_dl'])['hemoglobin_g_dl'] == newest
 
 
 MOLAR_LABS = [
@@ -474,8 +522,7 @@ def test_an_edit_still_cannot_state_mmol_per_litre():
     assert hemoglobin_units.canonical_from_pair(8.5, 'mmol/L') == (False, None)
 
 
-@pytest.mark.parametrize('operator_loaded', [True, False])
-def test_a_fhir_upload_keeps_a_comparator(operator_loaded):
+def _upload(observation):
     import json
 
     from django.core.files.uploadedfile import SimpleUploadedFile
@@ -484,35 +531,53 @@ def test_a_fhir_upload_keeps_a_comparator(operator_loaded):
     from omop_core.models import Measurement
     from patient_portal.models import Identity
 
+    client = APIClient()
+    client.force_authenticate(
+        Identity.objects.filter(email='uploader@example.test').first()
+        or Identity.objects.create_user(
+            email='uploader@example.test', is_staff=True, is_superuser=True))
+    bundle = {'resourceType': 'Bundle', 'type': 'collection', 'entry': [
+        {'fullUrl': 'urn:uuid:p1', 'resource': {
+            'resourceType': 'Patient', 'id': 'p1', 'gender': 'female',
+            'birthDate': '1960-01-01',
+            'name': [{'family': 'Bound', 'given': ['Lab']}]}},
+        {'resource': {**observation, 'subject': {'reference': 'Patient/p1'}}},
+    ]}
+    response = client.post('/api/v1/patient-records/upload_fhir/', {
+        'file': SimpleUploadedFile('b.json', json.dumps(bundle).encode(),
+                                   content_type='application/json')},
+        format='multipart')
+    assert response.status_code < 300, response.content
+    return Measurement.objects.get()
+
+
+@pytest.mark.parametrize('operator_loaded', [True, False])
+def test_a_fhir_upload_keeps_a_comparator(operator_loaded):
     if operator_loaded:
         ConceptFactory(concept_id=4172704, concept_code='>')
-    client = APIClient()
-    client.force_authenticate(Identity.objects.create_user(
-        email='uploader@example.test', is_staff=True, is_superuser=True))
 
-    def upload(quantity):
-        bundle = {'resourceType': 'Bundle', 'type': 'collection', 'entry': [
-            {'fullUrl': 'urn:uuid:p1', 'resource': {
-                'resourceType': 'Patient', 'id': 'p1', 'gender': 'female',
-                'birthDate': '1960-01-01',
-                'name': [{'family': 'Bound', 'given': ['Lab']}]}},
-            {'resource': {**_observation('59260-0', 'Hemoglobin', quantity),
-                          'subject': {'reference': 'Patient/p1'}}},
-        ]}
-        response = client.post('/api/v1/patient-records/upload_fhir/', {
-            'file': SimpleUploadedFile('b.json', json.dumps(bundle).encode(),
-                                       content_type='application/json')},
-            format='multipart')
-        assert response.status_code < 300, response.content
-        return Measurement.objects.get()
-
-    row = upload({'value': 5, 'comparator': '>', 'unit': 'mmol/L'})
+    row = _upload(_observation('59260-0', 'Hemoglobin', {
+        'value': 5, 'comparator': '>', 'unit': 'mmol/L'}))
     assert row.value_as_string == '>5'
     assert (row.value_as_number, row.operator_concept_id) == (
         (Decimal('5'), 4172704) if operator_loaded else (None, None))
     assert _refresh(row.person).hemoglobin_g_dl is None
 
     # A corrected, exact result clears the bound.
-    row = upload({'value': 5, 'unit': 'mmol/L'})
+    row = _upload(_observation('59260-0', 'Hemoglobin', {'value': 5, 'unit': 'mmol/L'}))
     assert (row.value_as_number, row.operator_concept_id) == (Decimal('5'), None)
     assert _refresh(row.person).meets_crab is True
+
+
+@pytest.mark.parametrize('importer', ['upload', 'bulk'])
+def test_another_labs_bound_does_not_revive_an_older_result(
+        importer, tmp_path, monkeypatch):
+    """No operator concept is loaded, and ALT's reader skips a row without a
+    number: dropping it would make the 400 current again."""
+    observation = _observation('1742-6', 'ALT', {
+        'value': 5, 'comparator': '<', 'unit': 'U/L'})
+    row = (_upload(observation) if importer == 'upload'
+           else _bulk_import(tmp_path, monkeypatch, observation))
+    _measure(row.person, '1742-6', 400, 'U/L', day=OLD)
+    assert row.value_as_string == '<5'
+    assert _refresh(row.person).alt_u_l == 5

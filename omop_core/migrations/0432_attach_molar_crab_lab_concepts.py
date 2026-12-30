@@ -9,6 +9,9 @@ Not a SourceCodeConceptMapping alias, as 0285 and 0423 seed: an alias also
 rewrites the concept of incoming rows to the mass one. The FHIR sync keeps no
 code beside it, so a result with no unit would then be read in mg/dL.
 
+A mapping that is still proposed gets its concept too: routing reads it once
+the mapping is approved.
+
 On a fresh install the vocabulary loads after the migrations; there
 ``resolve_field_concept_mappings`` attaches them from the curation fixture.
 """
@@ -28,9 +31,9 @@ def attach_molar_concepts(apps, schema_editor):
     db = schema_editor.connection.alias
     for field, (mass_code, molar_code) in MOLAR_CONCEPTS.items():
         mapping = Mapping.objects.using(db).filter(
-            field_name=field, status='approved', omop_table__iexact='measurement',
+            field_name=field, omop_table__iexact='measurement',
             concept__vocabulary_id='LOINC', concept__concept_code=mass_code,
-        ).first()
+        ).exclude(status='rejected').first()
         concept = Concept.objects.using(db).filter(
             vocabulary_id='LOINC', concept_code=molar_code).first()
         if mapping is None or concept is None:

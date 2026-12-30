@@ -173,8 +173,8 @@ def fixture_additional_concepts() -> dict[str, list[dict]]:
 def _attach_additional_concepts(*, dry_run: bool, would_resolve: dict) -> int:
     """Attach the fixture's approved additional concepts that are missing.
 
-    Only to an approved mapping that still names the fixture's own concept: a
-    curator who re-pointed the field decided what feeds it. A row for the same
+    Only to a mapping that still names the fixture's own concept: a curator who
+    re-pointed or rejected the field decided what feeds it. A row for the same
     concept is likewise the curator's, whatever its status or source value.
     ``would_resolve`` holds the pairs a dry run found for mappings it left
     without a concept, so the preview counts what the real run attaches.
@@ -183,8 +183,8 @@ def _attach_additional_concepts(*, dry_run: bool, would_resolve: dict) -> int:
     refs = fixture_concept_refs()
     attached = 0
     for mapping in FieldConceptMapping.objects.filter(
-        field_name__in=wanted, status='approved',
-    ).select_related('concept'):
+        field_name__in=wanted,
+    ).exclude(status='rejected').select_related('concept'):
         pair = would_resolve.get(mapping.field_name) if mapping.concept is None else (
             mapping.concept.vocabulary_id, mapping.concept.concept_code)
         if pair is None or pair != refs.get(mapping.field_name):

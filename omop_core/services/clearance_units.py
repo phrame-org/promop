@@ -1,8 +1,7 @@
 """Creatinine clearance units (#3423): mL/min, or mL/s converted.
 
-``PatientRecord.creatinine_clearance_ml_min`` feeds CRAB's renal arm (< 40) and
-the renal adequacy status. The lab projection used to copy ``value_as_number``
-whatever its unit, so a normal 1.5 mL/s (90 mL/min) read as renal failure.
+``PatientRecord.creatinine_clearance_ml_min`` feeds CRAB's renal arm (< 40).
+The lab projection used to copy ``value_as_number`` whatever its unit, so a normal 1.5 mL/s (90 mL/min) read as renal failure.
 
 A clearance indexed to 1.73 m2 of body surface is **not** the stored scale: it
 differs from the absolute clearance by the patient's own body surface, which

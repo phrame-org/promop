@@ -34,6 +34,7 @@ from django.utils import timezone
 
 from omop_core.services.local_code_system import LOCAL_CODE_SYSTEM
 from omop_core.services.mappings import HK_OBSERVATION_SYSTEM, HK_OBSERVATION_VOCABULARY
+from omop_core.services.patient_record_service import crab_lab_identifiers
 
 logger = logging.getLogger(__name__)
 
@@ -442,6 +443,7 @@ class Command(BaseCommand):
         patient_records = []
         deaths = []
         skipped_undated_observations = 0
+        crab_labs = None
         skipped_undated_patient_extensions = 0
 
         # Track FHIR ID → OMOP PK for cross-references within each patient
@@ -644,14 +646,18 @@ class Command(BaseCommand):
                     if m_concept is None:
                         m_concept = concept_0
                     # `>5 mmol/L` is a bound, not a result of 5. With no
-                    # operator concept to say so, keep the wording as text.
+                    # operator concept to say so, keep the wording as text, and
+                    # no number for a CRAB lab.
                     comparator = _obs_comparator(obs)
                     operator = (self._get_concept_by_id(cache, _OPERATOR_IDS.get(comparator))
                                 if comparator else None)
                     if comparator:
                         val_str = f"{comparator}{obs['valueQuantity'].get('value')}"
                         if operator is None:
-                            val_num = None
+                            if crab_labs is None:
+                                crab_labs = crab_lab_identifiers()
+                            if obs_loinc in crab_labs:
+                                val_num = None
                     measurements.append(Measurement(
                         measurement_id=m_pk,
                         person_id=person_id,

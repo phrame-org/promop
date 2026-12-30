@@ -415,8 +415,10 @@ and `value_kind`.
   result with no unit would then be read in the mass default. The fixture carries these three.
   Migration 0432 attaches them on an existing instance, `resolve_field_concept_mappings` after a
   vocabulary load on a fresh one; neither touches a concept that already has a row, so reject one
-  to turn it off (a deleted one comes back with the next load). Other lab fields, and a concept
-  limited to one source value, are read as before, by the generic reader and without conversion.
+  to turn it off (a deleted one comes back with the next load). `load_field_curation` with the
+  committed fixture replaces the additional concepts of these three fields, a curator's own
+  included. Other lab fields, a concept that is not LOINC, and one limited to one source value
+  are read as before, by the generic reader and without conversion.
 - **Not covered.** The other dedicated readers (clinical inputs, genomics) keep their own
   routing.
 

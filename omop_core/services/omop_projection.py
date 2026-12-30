@@ -302,7 +302,7 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
     from omop_core.services.patient_record_service import (
         _ASSERTION_DETAIL_FIELDS, _CRAB_LAB_FIELDS,
         _latest_assertion_rows, _latest_blood_count_measurements,
-        _latest_loinc_measurement, _trace,
+        _lab_routing, _latest_loinc_measurement, _trace,
         _PDL1_ASSAY_BY_LOINC,
         _pdl1_assay_winner,
     )
@@ -416,9 +416,10 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
                 extra_id, _, extra_source = key.partition('|')
                 extra = indexed[target].get((int(extra_id), extra_source))
                 if (extra is not None and name in _CRAB_LAB_FIELDS
-                        and getattr(extra, f'{target}_concept').concept_code == extra_source):
-                    # The lab pass read it, in its unit. Here a text-only
-                    # "80" umol/L would become 80 mg/dL (#3423 review).
+                        and target == 'measurement'
+                        and _lab_routing(snapshot).get(extra_source, (None,))[0] == name):
+                    # The lab pass routes it, and reads its unit. Here a
+                    # text-only "80" umol/L would become 80 mg/dL (#3423 review).
                     continue
                 if extra is not None and (row is None or _fact_order(extra) > _fact_order(row)):
                     row = extra

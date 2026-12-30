@@ -4641,7 +4641,9 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                     # Accumulate new Measurement objects for bulk_create after the loop
                     # (one INSERT instead of one per observation = eliminates ~48 round-trips).
                     from patient_portal.api.fhir.sync import operator_concept_id
+                    from omop_core.services.patient_record_service import crab_lab_identifiers
                     _operator_cache: dict = {}
+                    _crab_labs = None
                     _local_concepts: dict = {}   # (vocabulary, code) -> resolved concept
                     _local_inventory: dict = {}  # (vocabulary, code, stored value) -> unit / example
                     _pending_measurements: list = []
@@ -4686,14 +4688,10 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                             value_number = value_qty.get('value')
                             comparator = (value_qty.get('comparator') or '').strip()
                             if comparator and comparator != '=':
-                                # `>5` is a bound, not a result of 5 (#3423). As in
-                                # the FHIR sync: with no operator concept to say
-                                # so, keep the wording and store no number.
+                                # `>5` is a bound, not a result of 5 (#3423).
                                 value_string = f'{comparator}{value_number}'
                                 operator_id = operator_concept_id(
                                     comparator, _operator_cache) or None
-                                if operator_id is None:
-                                    value_number = None
                             unit = value_qty.get('unit')
                             if not unit and value_qty.get('system') == 'http://unitsofmeasure.org':
                                 unit = value_qty.get('code')
@@ -4806,6 +4804,14 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                             # No component concepts were found — fall through and write the
                             # panel row itself using measurement_source_value='85354-9' as
                             # a fallback so the observation is not silently discarded.
+
+                        if value_string and value_number is not None and operator_id is None:
+                            # A comparison no loaded concept can state: a CRAB
+                            # lab keeps only its wording.
+                            if _crab_labs is None:
+                                _crab_labs = crab_lab_identifiers()
+                            if obs_loinc in _crab_labs or obs_name in _crab_labs:
+                                value_number = None
 
                         if obs_local:
                             measurement_concept = _cc_by_vocab('phrame-observation', obs_local)
