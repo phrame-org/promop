@@ -1050,7 +1050,18 @@ missing days. Apple additionally requires ≥ 5 heart-rate readings on a day bef
 **Sleep duration — span reconstruction.** Apple sums `HKCategoryTypeIdentifierSleepAnalysis`
 records whose value contains `asleep`, discarding `InBed`. Garmin sorts `sleep_level` entries by
 timestamp and sums the gaps following any entry with level > 0 (1=light, 2=deep, 3=REM), capping
-each span at 4h to filter recording gaps. Both attribute the night to the **start** date.
+each span at 4h to filter recording gaps. Both attribute the night to the date it **ends** on: Apple by each record's start
+plus 12 hours (noon to noon is one night), Garmin by the last `sleep_level` entry
+before a gap of 4h or more (its timestamps are UTC, so that date can differ from
+the local one).
+
+Uploads made before this filed sleep under the start date. Uploading the same
+data again removes those rows: each parser also works out what the old rule
+stored from the file, and the writer deletes exactly those rows among the ones
+earlier files of that device wrote. An Apple export holds whole nights, so its
+day total also replaces a smaller one from an earlier export; `.fit` files are
+pieces of a day and still stack. A day whose stored figure matches neither is
+left as it is.
 
 ---
 

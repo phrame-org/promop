@@ -5408,13 +5408,14 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         # Parse the file
         FILE_KINDS = {'garmin': 'Garmin .fit', 'apple': 'Apple Health export.zip',
                       'oura': 'Oura Ring export'}
+        by_start = []       # the file's sleep as it was dated before, to replace
         try:
             if device_type == 'garmin':
-                samples = parse_garmin_fit(file_bytes)
+                samples = parse_garmin_fit(file_bytes, by_start=by_start)
             elif device_type == 'oura':
                 samples = parse_oura_export(file_bytes, name)
             else:
-                samples = parse_apple_health_export(file_bytes)
+                samples = parse_apple_health_export(file_bytes, by_start=by_start)
         except Exception as e:
             if isinstance(e, OuraExportRefused):
                 # The parser's own refusals (not an archive, no export files, too
@@ -5430,13 +5431,14 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
 
         # An Oura export holds one total per day, and Oura revises recent days,
         # so a later export replaces the days an earlier one wrote (as a Garmin
-        # sync does); .fit and Apple Health files are pieces of a day and stack.
+        # sync does); .fit and Apple Health files are pieces of a day and stack,
+        # sleep apart (``_write_wearable_samples``).
         return self._store_wearable_samples(
             request, person, device_type, samples, uploaded.name or 'unknown',
-            replace_daily=device_type == 'oura')
+            replace_daily=device_type == 'oura', superseded=by_start)
 
     def _store_wearable_samples(self, request, person, device_type, samples, filename,
-                                replace_daily=False):
+                                replace_daily=False, superseded=()):
         """Write wearable samples as OMOP rows, record the upload, and answer.
 
         Shared by the file upload and the Garmin Connect sync, so both resolve
@@ -5478,7 +5480,8 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
             if not record_permitted(person):
                 return Response({'error': RECORD_OFF}, status=status.HTTP_403_FORBIDDEN)
             result = self._write_wearable_samples(
-                request.user, person, device_type, samples, filename, replace_daily)
+                request.user, person, device_type, samples, filename, replace_daily,
+                superseded=superseded)
         if isinstance(result, Response):
             return result
 
@@ -5490,7 +5493,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         return Response(result)
 
     def _write_wearable_samples(self, uploaded_by, person, device_type, samples, filename,
-                                replace_daily, keep_larger=False):
+                                replace_daily, keep_larger=False, superseded=()):
         """The rows and the history row of one upload. Call inside a
         transaction holding the patient's lock (``_store_wearable_samples``).
         Returns the result to answer with, or a Response that refuses.
@@ -5498,7 +5501,13 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         ``keep_larger`` is for a source whose day value is a running total
         that may still be partial (a phone's sync): for a summed metric it
         does not replace a larger figure this device already stored for the
-        day, a file's or an earlier sync's."""
+        day, a file's or an earlier sync's.
+
+        ``superseded`` is what an earlier upload of this file's data stored
+        when sleep was dated by its start (``_sleep_by_start``): those rows of
+        this device's files are removed, or the night would be counted twice.
+        An Apple export holds whole nights, so its ``sleep_duration`` also
+        replaces a smaller one an earlier export wrote for the day."""
         from django.db import connection
         from omop_core.services.pk import next_pk_batch as _next_pk_batch
         from omop_core.services import wearable_rows as device_rows
@@ -5625,7 +5634,8 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         own_rows, other_rows = set(), set()
         own_values = set()                          # (metric_key, date, value)
         # Only the days in this upload can hold a duplicate of one of its samples.
-        days = (min(s.date for s in samples), max(s.date for s in samples))
+        dates = [s.date for s in (*samples, *superseded)]
+        days = (min(dates), max(dates))
         # Build set of (metric_key, date, value) that already exist. Both
         # tables are read: a code whose mapping moved table has rows in the
         # one it left until they are relocated, and a day must not be stored
@@ -5687,6 +5697,12 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         # would come back to replace it.
         synced_days = {} if replace_daily else self._synced_days(person, device_type, days)
 
+        # A night is one day's sleep in an Apple export, which holds it whole.
+        whole_nights = device_type == 'apple' and not replace_daily
+        file_rows = {}
+        if superseded or (whole_nights and any(s.metric_key == 'sleep_duration' for s in samples)):
+            file_rows = self._file_upload_rows(person, device_type, 'sleep_duration', days, wearable_rows)
+
         pending_measurements = []
         pending_observations = []
         # dedup key -> (table, the row this upload writes for it)
@@ -5698,6 +5714,21 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         unmapped_metrics = set()
 
         unresolved_samples = 0
+
+        def drop(row_table, row_id):
+            (stale_observation_ids if row_table == 'observation'
+             else stale_measurement_ids).append(row_id)
+
+        current = {(s.date, round(s.value, 2)) for s in samples if s.metric_key == 'sleep_duration'}
+        for old in superseded:
+            day_value = (old.date, round(old.value, 2))
+            if day_value in current:
+                continue
+            rows = file_rows.get(old.date, [])
+            for row in [r for r in rows if round(r[2], 2) == day_value[1]]:
+                drop(row[0], row[1])
+                rows.remove(row)
+                existing_keys.discard(('sleep_duration', old.date, row[2]))
 
         for sample in samples:
             code = codes.get(sample.metric_key)
@@ -5744,6 +5775,14 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                 # phone has not sent the whole day (yet). Left as stored.
                 duplicates_skipped += 1
                 continue
+
+            if whole_nights and sample.metric_key == 'sleep_duration':
+                held = file_rows.get(sample.date, [])
+                if any(round(value, 2) >= dedup_key[2] for _table, _id, value in held):
+                    duplicates_skipped += 1
+                    continue
+                for row_table, row_id, _value in held:
+                    drop(row_table, row_id)
 
             if replace_daily:
                 # Keep one stored row that already says this, drop the rest of
@@ -5936,6 +5975,42 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         if replace_daily or replaced_count:
             result['replaced'] = replaced_count
         return result
+
+    @staticmethod
+    def _file_upload_rows(person, device_type, metric_key, days, stored):
+        """``{date: [(table, id, value), ...]}``: the rows of ``stored`` for a
+        metric that uploaded files of this device wrote.
+
+        On the evidence of the upload history: an entry that names the row, or,
+        from before rows were recorded, one that lists the value where no other
+        upload names the row. A sync's rows are not a file's.
+        """
+        suffix = {'apple': '.zip', 'garmin': '.fit'}.get(device_type)
+        if suffix is None:
+            return {}
+        named, others, values = set(), set(), set()
+        for upload in WearableUpload.objects.filter(person=person).only(
+                'device_type', 'filename', 'sample_summary'):
+            from_file = (upload.device_type == device_type
+                         and (upload.filename or '').lower().endswith(suffix))
+            for entry in upload.sample_summary or []:
+                if not isinstance(entry, dict) or entry.get('metric') != metric_key:
+                    continue
+                if 'row_id' in entry:
+                    if entry['row_id'] is not None:
+                        (named if from_file else others).add((entry.get('row_table'), entry['row_id']))
+                elif from_file and isinstance(entry.get('value'), (int, float)):
+                    values.add((str(entry.get('date')), round(entry['value'], 2)))
+        found = defaultdict(list)
+        for (metric, day), rows in stored.items():
+            if metric != metric_key or not days[0] <= day <= days[1]:
+                continue
+            for row_table, row_id, value in rows:
+                key = (row_table, row_id)
+                if key in named or (key not in others
+                                    and (day.isoformat(), round(value, 2)) in values):
+                    found[day].append((row_table, row_id, value))
+        return found
 
     @staticmethod
     def _close_synced_days(person, upload):
