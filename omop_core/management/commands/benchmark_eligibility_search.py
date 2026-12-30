@@ -31,7 +31,9 @@ reports and exits non-zero on. Conditions and procedures are read whether or
 not they are flagged entered in error, as the derivation reads them; rows a
 proposed mapping produced (a confidence on the row) are read by neither path.
 
-Three more places where the raw statements are simpler than the derivation:
+Four more places where the raw statements are simpler than the derivation: a
+lab is read from its mass codes as stored, with no unit conversion and without
+the molar codes (2000-8, 14682-9, 59260-0);
 ECOG and Karnofsky are read from observation alone (the derivation also reads
 a measurement row); a blood count's unit is read from unit_source_value, not
 from a UCUM unit_concept; and age is computed from current_date, where the

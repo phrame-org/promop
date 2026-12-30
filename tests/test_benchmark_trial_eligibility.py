@@ -337,6 +337,29 @@ def test_a_loinc_concept_wins_over_a_loinc_shaped_source_value():
     assert _get_laboratory_data(person).get('hemoglobin_g_dl') is None
 
 
+@pytest.mark.parametrize('code,value,unit,field', [
+    ('59260-0', 8.5, 'mmol/L', 'hemoglobin_g_dl'),
+    ('59260-0', 8.5, None, 'hemoglobin_g_dl'),
+    ('2000-8', 2.3, 'mmol/L', 'serum_calcium_mg_dl'),
+    ('2000-8', 2.3, None, 'serum_calcium_mg_dl'),
+    ('14682-9', 80, 'umol/L', 'serum_creatinine_mg_dl'),
+    ('14682-9', 80, None, 'serum_creatinine_mg_dl'),
+    ('2164-2', 1.5, 'mL/s', 'creatinine_clearance_ml_min'),
+    ('2164-2', 90, 'mL/min/1.73m2', 'creatinine_clearance_ml_min'),
+])
+def test_the_benchmark_reads_molar_codes_as_the_derivation_does(
+        code, value, unit, field):
+    """#3423: converted when the row states its unit, no evidence without."""
+    person = PersonFactory(year_of_birth=1960)
+    _measurement(person, code, value, unit)
+
+    derived = _get_laboratory_data(person).get(field)
+    raw = _fetch_omop_trial_row(person.person_id)[field]
+
+    assert raw == (None if derived is None else Decimal(str(derived)))
+    assert (raw is not None) is (unit in ('mmol/L', 'umol/L', 'mL/s'))
+
+
 def test_a_source_only_row_still_names_its_measurement():
     """The positive control for the precedence rule: a non-LOINC concept defers
     to a LOINC-shaped source value, as before."""
@@ -361,12 +384,12 @@ def test_a_row_converted_on_write_is_read_from_the_number_as_sent():
 
 
 def test_a_known_but_unsupported_source_unit_is_no_evidence():
-    """mmol/L haemoglobin is known and is not g/dL; the UCUM concept must not
-    silently replace the number's own unit."""
+    """umol/L is known and haemoglobin is not read in it; the UCUM concept must
+    not silently replace the number's own unit."""
     person = PersonFactory(year_of_birth=1960)
     MeasurementFactory(
         person=person, measurement_source_value='718-7',
-        value_as_number=8.1, unit_source_value='mmol/L',
+        value_as_number=8.1, unit_source_value='umol/L',
         unit_concept=_ucum('g/dL'),
     )
 

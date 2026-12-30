@@ -34,6 +34,17 @@ _SPELLINGS = {
 # Unambiguous lab spellings of g/dL seen in imports.
 _SPELLINGS.update({'gm/dl': 'G/DL', 'g/100ml': 'G/DL'})
 
+#: An imported result may also state mmol/L (LOINC 59260-0). It is read, but it
+#: is not a unit the pair can store: the column's choices, both form writers and
+#: the matcher know only g/dL and g/L, and a reader that does not know mmol/L
+#: takes the bare number, so a normal 8.5 mmol/L would read as 8.5 g/dL (#2538).
+IMPORT_MOLAR_UNIT = 'MMOL/L'
+#: g/dL per mmol/L of the haemoglobin monomer (16,114 g/mol), the basis labs
+#: report haemoglobin in mmol/L on.
+MOLAR_FACTOR = Decimal('1.6114')
+#: `PatientRecord.hemoglobin_level` keeps five decimals.
+PAIR_QUANTUM = Decimal('0.00001')
+
 
 def normalize_unit(value):
     """The stored code for a unit code or display label, or None if unknown."""
@@ -43,6 +54,42 @@ def normalize_unit(value):
     if not text:
         return None
     return _SPELLINGS.get(text.casefold())
+
+
+def normalize_import_unit(value):
+    """``normalize_unit``, plus the mmol/L an imported result may state.
+
+    For reading a source result only: an edit still has to state a unit the
+    pair stores.
+    """
+    code = normalize_unit(value)
+    if code is None and str(value or '').strip().casefold() == 'mmol/l':
+        return IMPORT_MOLAR_UNIT
+    return code
+
+
+def imported_pair(value, unit):
+    """An imported ``(value, unit)`` in a unit the pair can store, **unrounded**.
+
+    mmol/L becomes g/dL; every other pair is returned as it was reported. The
+    same call converts a result's reference bounds, so a value and its LLN are
+    always in one unit.
+    """
+    if unit != IMPORT_MOLAR_UNIT or value is None:
+        return value, unit
+    try:
+        converted = Decimal(str(value)) * MOLAR_FACTOR
+    except (InvalidOperation, TypeError, ValueError):
+        return value, None
+    return converted, DEFAULT_UNIT
+
+
+def stored_pair_value(value):
+    """A pair value with the precision of the pair column, as a Decimal."""
+    number = Decimal(str(value))
+    if number.as_tuple().exponent >= PAIR_QUANTUM.as_tuple().exponent:
+        return number
+    return number.quantize(PAIR_QUANTUM, rounding=ROUND_HALF_UP)
 
 
 def converted_from_pair(value, unit):

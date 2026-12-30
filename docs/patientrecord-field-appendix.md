@@ -195,7 +195,7 @@ Kinds: **Direct** copied from one Person or Location value; **Selected (latest)*
 | `serum_creatinine_level_units` | text | Unit label (printed as Selected (latest)) | serum_creatinine_level | unit text for the value column beside it |
 | `hemoglobin_level` | number | Alias (printed as Selected (latest)) | hemoglobin_g_dl | copy of hemoglobin_g_dl, same unit (g/dL (label in hemoglobin_level_units)) |
 | `hemoglobin_level_units` | text | Unit label (printed as Selected (latest)) | hemoglobin_level | unit text for the value column beside it |
-| `hemoglobin_g_dl` | number | Selected (latest) | Measurement | latest recorded value (718-7) |
+| `hemoglobin_g_dl` | number | Selected (latest) | Measurement | latest recorded value (59260-0, 718-7) |
 | `hematocrit_percent` | number | Selected (latest) | Measurement | latest recorded value (20570-8, 4544-3) |
 | `wbc_count_thousand_per_ul` | number | Selected (latest) | Measurement | latest recorded value (6690-2) |
 | `rbc_million_per_ul` | number | Selected (latest) | Measurement | latest recorded value (789-8) |
@@ -203,10 +203,10 @@ Kinds: **Direct** copied from one Person or Location value; **Selected (latest)*
 | `anc_thousand_per_ul` | number | Selected (latest) | Measurement | latest recorded value (751-8) |
 | `alc_thousand_per_ul` | number | Selected (latest) | Measurement | latest recorded value (731-0) |
 | `amc_thousand_per_ul` | number | Selected (latest) | Measurement | latest recorded value (742-7) |
-| `serum_calcium_mg_dl` | number | Selected (latest) | Measurement | latest recorded value (17861-6, 49765-1) |
+| `serum_calcium_mg_dl` | number | Selected (latest) | Measurement | latest recorded value (17861-6, 2000-8, 49765-1) |
 | `ionized_calcium_mg_dl` | number | Selected (latest) | Measurement | latest recorded value (17863-2, 1995-0) |
 | `albumin_corrected_serum_calcium_mg_dl` | number | Selected (latest) | Measurement | latest recorded value (29265-6, 46099-8) |
-| `serum_creatinine_mg_dl` | number | Selected (latest) | Measurement | latest recorded value (2160-0, 38483-4) |
+| `serum_creatinine_mg_dl` | number | Selected (latest) | Measurement | latest recorded value (14682-9, 2160-0, 38483-4) |
 | `creatinine_clearance_ml_min` | number | Selected (latest) | Measurement | latest recorded value (2164-2) |
 | `creatinine_mg_dl` | number | Alias (printed as Selected (latest)) | serum_creatinine_mg_dl | copy of serum_creatinine_mg_dl, same unit (mg/dL) |
 | `egfr_ml_min_173m2` | number | Selected (latest) | Measurement | latest recorded value (33914-3, 62238-1) |

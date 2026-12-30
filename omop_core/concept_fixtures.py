@@ -303,6 +303,10 @@ _CONCEPTS = [
     _c(3051825, 'Creatinine [Mass/volume] in Blood',           'Measurement', 'LOINC', 'Lab Test', None, '38483-4'),  # mCODE variant
     _c(3006906, 'Calcium [Mass/volume] in Serum or Plasma',    'Measurement', 'LOINC', 'Lab Test', 'S', '17861-6'),
     _c(3032503, 'Calcium [Mass/volume] in Blood',              'Measurement', 'LOINC', 'Lab Test', None, '49765-1'),
+    # The moles/volume codes routed to the same mass fields (#3423, #2538)
+    _c(3020564, 'Creatinine [Moles/volume] in Serum or Plasma', 'Measurement', 'LOINC', 'Lab Test', 'S', '14682-9'),
+    _c(3015377, 'Calcium [Moles/volume] in Serum or Plasma',   'Measurement', 'LOINC', 'Lab Test', 'S', '2000-8'),
+    _c(40762351, 'Hemoglobin [Moles/volume] in Blood',         'Measurement', 'LOINC', 'Lab Test', 'S', '59260-0'),
     _c(3016436, 'Lactate dehydrogenase [Enzymatic activity/volume] in Serum or Plasma',
                                                                'Measurement', 'LOINC', 'Lab Test', 'S', '2532-0'),
     _c(3000285, 'Sodium [Moles/volume] in Blood',              'Measurement', 'LOINC', 'Lab Test', None, '2947-0'),

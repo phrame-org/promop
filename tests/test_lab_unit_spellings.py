@@ -79,19 +79,21 @@ def test_an_mg_per_litre_creatinine_is_not_read_as_mg_per_dl(ucum):
     assert refresh_patient_record(person).meets_crab is None
 
 
-@pytest.mark.parametrize('source, field, value, text, concept', [
-    ('718-7', 'hemoglobin_g_dl', Decimal('8.1'), 'mmol/L', 'g/dL'),
-    ('17861-6', 'serum_calcium_mg_dl', Decimal('95'), 'mg/L', 'mmol/L'),
-    ('1975-2', 'bilirubin_total_mg_dl', Decimal('12'), 'mg/L', 'umol/L'),
+@pytest.mark.parametrize('source, field, value, text, concept, expected', [
+    ('718-7', 'hemoglobin_g_dl', Decimal('8.1'), 'mmol/L', 'g/dL', Decimal('13.1')),
+    ('17861-6', 'serum_calcium_mg_dl', Decimal('95'), 'mg/L', 'mmol/L', None),
+    ('1975-2', 'bilirubin_total_mg_dl', Decimal('12'), 'mg/L', 'umol/L', None),
 ])
-def test_a_known_text_unit_of_another_property_is_never_relabelled(ucum, source, field, value, text, concept):
+def test_a_known_text_unit_of_another_property_is_never_relabelled(
+        ucum, source, field, value, text, concept, expected):
     """A cross-property text/concept pair is left in the text's unit by the
     snapshot; reading it under the concept gave 8.1 g/dL hemoglobin (true ~13)
-    and 380.8 mg/dL calcium (true 9.5). Round-2 review on #2418."""
+    and 380.8 mg/dL calcium (true 9.5). Round-2 review on #2418. Hemoglobin is
+    read in the text's mmol/L since #2538."""
     person = PersonFactory()
     MeasurementFactory(person=person, measurement_source_value=source, measurement_date=DAY,
                        value_as_number=value, unit_source_value=text, unit_concept=ucum(concept))
-    assert _get_laboratory_data(person).get(field) is None
+    assert _get_laboratory_data(person).get(field) == expected
 
 
 @pytest.mark.parametrize('source, field, value, expected', [

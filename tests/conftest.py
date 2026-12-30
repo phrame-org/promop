@@ -51,6 +51,7 @@ def lab_field_mappings(db):
     retire = import_module('omop_core.migrations.0385_retire_invented_generator_codes')
     retire._delete_retired_source_mappings(global_apps, connection.alias)
     run_data_migration('0423_approve_calcium_aliases', 'approve_calcium_aliases')
+    run_data_migration('0432_approve_molar_crab_lab_aliases', 'approve_molar_aliases')
     return resolve_lab_code_fields()
 
 

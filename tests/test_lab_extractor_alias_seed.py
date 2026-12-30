@@ -16,6 +16,8 @@ pytestmark = pytest.mark.django_db
 seed = importlib.import_module('omop_core.migrations.0285_approve_lab_extractor_aliases')
 calcium_seed = importlib.import_module(
     'omop_core.migrations.0423_approve_calcium_aliases')
+molar_seed = importlib.import_module(
+    'omop_core.migrations.0432_approve_molar_crab_lab_aliases')
 
 
 def test_alias_seed_covers_every_real_approved_extractor_alias():
@@ -28,7 +30,8 @@ def test_alias_seed_covers_every_real_approved_extractor_alias():
     # 0285 is applied history and still names the generator's old urine M-spike
     # code, which is not LOINC; 0385 retires that alias and the table dropped it.
     retired_by_0385 = {'32730-5'}
-    aliases = set(seed.ALIASES) | set(calcium_seed.ALIASES)
+    aliases = (set(seed.ALIASES) | set(calcium_seed.ALIASES)
+               | set(molar_seed.ALIASES))
     assert aliases - retired_by_0385 == expected
     assert retired_by_0385 <= set(seed.ALIASES)
 
@@ -208,3 +211,60 @@ def test_calcium_mapping_seed_uses_a_distinct_projection_key_on_collision():
     assert mapping.concept_code == '17863-2'
     assert mapping.source_value
     assert mapping.source_value != '17863-2'
+
+
+def _seed_molar():
+    run_data_migration('0432_approve_molar_crab_lab_aliases', 'approve_molar_aliases')
+
+
+def _crab_field_mappings():
+    for field, code in (('serum_calcium_mg_dl', '17861-6'),
+                        ('serum_creatinine_mg_dl', '2160-0'),
+                        ('hemoglobin_g_dl', '718-7')):
+        FieldConceptMapping.objects.create(
+            field_name=field, status='approved', vocabulary_id='LOINC',
+            concept_code=code, omop_table='measurement', source_value=code,
+        )
+
+
+def test_the_molar_crab_aliases_are_approved_once():
+    _crab_field_mappings()
+    _seed_molar()
+    _seed_molar()
+
+    rows = SourceCodeConceptMapping.objects.filter(
+        organization=None, source_vocabulary_id='LOINC', status='approved')
+    assert sorted(rows.values_list('source_code', 'target_concept_id')) == [
+        ('14682-9', 3016723), ('2000-8', 3006906), ('59260-0', 3000963)]
+
+
+def test_the_molar_seed_takes_over_an_unreviewed_htfhir_identity_only():
+    """The HT-FHIR crossmap import files a code as a proposal for its own
+    concept; a reviewed, rejected or curator-made row is a decision."""
+    from patient_portal.models import Identity
+
+    _crab_field_mappings()
+    loinc = VocabularyFactory(vocabulary_id='LOINC')
+    concepts = {code: ConceptFactory(concept_code=code, vocabulary=loinc)
+                for code in molar_seed.ALIASES}
+
+    def proposal(code, **extra):
+        return SourceCodeConceptMapping.objects.create(**{
+            'source_vocabulary_id': 'LOINC', 'source_code': code,
+            'target_concept': concepts[code], 'status': 'proposed',
+            'origin': 'import', 'origin_system': 'HT-FHIR', 'source': 'HT-FHIR',
+            **extra})
+
+    machine = proposal('2000-8')
+    reviewed = proposal('14682-9', reviewer=Identity.objects.create(
+        issuer='local', sub='alias-curator', uid='alias-curator'))
+    rejected = proposal('59260-0', status='rejected')
+
+    _seed_molar()
+
+    for row in (machine, reviewed, rejected):
+        row.refresh_from_db()
+    assert (machine.status, machine.target_concept_id) == ('approved', 3006906)
+    assert machine.source_concept_id == concepts['2000-8'].concept_id
+    assert reviewed.status == 'proposed'
+    assert rejected.status == 'rejected'

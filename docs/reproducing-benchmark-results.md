@@ -283,13 +283,13 @@ is timed as a block, so cache state, background load and thermal drift fall on b
 | `stage` | `measurement` / `observation` | R-ISS (`hko:r-iss-stage`) before LOINC 21908-9, concept code before source value, first usable answer |
 | `ecog_performance_status` | `observation` | concept name icontains `ecog` |
 | `karnofsky_performance_score` | `observation` | concept name icontains `karnofsky` |
-| `hemoglobin_g_dl` | `measurement` | LOINC 718-7 |
+| `hemoglobin_g_dl` | `measurement` | LOINC 718-7 or 59260-0 |
 | `platelet_count_thousand_per_ul` | `measurement` | LOINC 777-3 |
 | `anc_thousand_per_ul` | `measurement` | LOINC 751-8 |
 | `wbc_count_thousand_per_ul` | `measurement` | LOINC 6690-2 |
-| `serum_creatinine_mg_dl` | `measurement` | LOINC 2160-0 or 38483-4 |
+| `serum_creatinine_mg_dl` | `measurement` | LOINC 2160-0, 38483-4 or 14682-9 |
 | `creatinine_clearance_ml_min` | `measurement` | LOINC 2164-2 |
-| `serum_calcium_mg_dl` | `measurement` | LOINC 17861-6 or 49765-1 |
+| `serum_calcium_mg_dl` | `measurement` | LOINC 17861-6, 49765-1 or 2000-8 |
 | `bilirubin_total_mg_dl` | `measurement` | LOINC 1975-2 |
 | `ast_u_l` | `measurement` | LOINC 1920-8 |
 | `alt_u_l` | `measurement` | LOINC 1742-6 |
@@ -809,7 +809,7 @@ by `measurement_concept.concept_code` (LOINC), then by
 
 | PatientRecord field | Primary LOINC | Alternate LOINC | Source-value alias |
 |---------------------|--------------|----------------|-------------------|
-| `hemoglobin_g_dl` | 718-7 | — | Hemoglobin [Mass/volume] in Blood |
+| `hemoglobin_g_dl` | 718-7 | 59260-0 | Hemoglobin [Mass/volume] in Blood |
 | `hematocrit_percent` | 20570-8 | 4544-3 | Hematocrit [Volume Fraction] of Blood |
 | `wbc_count_thousand_per_ul` | 6690-2 | — | Leukocytes [#/volume] in Blood · White blood cell count |
 | `rbc_million_per_ul` | 789-8 | — | Erythrocytes [#/volume] in Blood · Red blood cell count |
@@ -822,8 +822,8 @@ by `measurement_concept.concept_code` (LOINC), then by
 
 | PatientRecord field | Primary LOINC | Alternate LOINC | Source-value alias |
 |---------------------|--------------|----------------|-------------------|
-| `serum_calcium_mg_dl` | 17861-6 | 49765-1 | Calcium [Mass/volume] in Serum or Plasma · Serum Calcium · Calcium |
-| `serum_creatinine_mg_dl` | 2160-0 | 38483-4 | Creatinine [Mass/volume] in Serum or Plasma · Serum Creatinine · Creatinine |
+| `serum_calcium_mg_dl` | 17861-6 | 49765-1, 2000-8 | Calcium [Mass/volume] in Serum or Plasma · Serum Calcium · Calcium |
+| `serum_creatinine_mg_dl` | 2160-0 | 38483-4, 14682-9 | Creatinine [Mass/volume] in Serum or Plasma · Serum Creatinine · Creatinine |
 | `creatinine_clearance_ml_min` | 2164-2 | — | Creatinine Clearance |
 | `egfr_ml_min_173m2` | 62238-1 | 33914-3 | GFR/BSA pred CKD-EPI ArA |
 | `bun_mg_dl` | 3094-0 | 6299-2 | Urea nitrogen [Mass/volume] in Serum or Plasma · Blood Urea Nitrogen |
