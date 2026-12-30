@@ -210,6 +210,7 @@ def test_a_display_name_clearance_is_converted_too():
 @pytest.mark.parametrize('unit, expected', [
     (None, 'mL/min'), ('', 'mL/min'), ('mL/min', 'mL/min'), ('ML / MIN', 'mL/min'),
     ('mL/minute', 'mL/min'), ('ml/sec', 'mL/s'), ('mL/s', 'mL/s'),
+    ('milliliters per minute', 'mL/min'), ('Milliliter/Second', 'mL/s'),
     ('mL/min/1.73m2', None), ('mL/min/{1.73_m2}', None), ('L/h', None),
 ])
 def test_clearance_units(unit, expected):
@@ -239,24 +240,24 @@ def test_the_newest_clearance_decides_whatever_names_it(old, new, expected):
     assert selected_lab_measurements(person, [field])[field] == newest
 
 
-@pytest.mark.parametrize('second', [
-    (30, 'mL/min/1.73m2', None), (40, 'mL/min', '<')])
-def test_a_clearance_without_a_number_does_not_hide_one_of_its_day(second):
+@pytest.mark.parametrize('value, unit, operator, kept', [
+    (30, 'mL/min/1.73m2', None, True),
+    (15, 'mL/min', '<', False),   # a bound is evidence; 90 does not cancel it
+])
+def test_the_second_clearance_of_a_day(value, unit, operator, kept):
     person = PersonFactory()
-    kept = _measure(person, '2164-2', 25, 'mL/min')
-    value, unit, operator = second
-    _measure(person, '2164-2', value, unit, operator_concept=(
+    first = _measure(person, '2164-2', 90, 'mL/min')
+    second = _measure(person, '2164-2', value, unit, operator_concept=(
         ConceptFactory(concept_code=operator) if operator else None))
     field = 'creatinine_clearance_ml_min'
-    assert getattr(_refresh(person), field) == Decimal('25.0')
-    assert selected_lab_measurements(person, [field])[field] == kept
+    assert getattr(_refresh(person), field) == (Decimal('90.0') if kept else None)
+    assert selected_lab_measurements(person, [field])[field] == (first if kept else second)
 
 
 @pytest.mark.parametrize('stored, text, concept, sent, expected', [
-    (30, 'mL/s', 'mL/min', '0.5', 30),     # converted on load, text kept
-    (0.5, 'mL/s', 'mL/min', '0.5', 30),    # not converted
+    (0.5, 'mL/s', 'mL/min', '0.5', 30),    # the number as sent
+    (30, 'mL/s', 'mL/min', '0.5', None),   # converted on load, text kept
     (30, 'mL/s', 'mL/min', '', None),      # neither can be shown
-    (30, 'mL/s', 'mL/min', '7', None),
     (30, 'mL/min/1.73m2', 'mL/min', '30', None),  # the text says indexed
     (30, 'mL/minute', 'mL/min', '', 30),   # one unit spelled two ways
 ])
@@ -269,16 +270,111 @@ def test_a_clearance_with_two_units_needs_the_number_as_sent(
     assert value == (None if expected is None else Decimal(expected))
 
 
-@pytest.mark.parametrize('stored, sent, expected', [
-    (8.1, '5.0', None), (8.1, '', None), (8.1, '8.1', Decimal('13.1'))])
-def test_a_molar_text_beside_a_mass_unit_concept_needs_the_number_as_sent(
-        stored, sent, expected):
-    """A load that converted 5.0 mmol/L to 8.1 g/dL and kept the text must not
-    be converted again into a normal 13.1."""
+@pytest.mark.parametrize('field, code, stored, text, concept, sent, expected', [
+    # A load that converted 5.0 mmol/L to 8.1 g/dL and kept the text must not
+    # be converted again into a normal 13.1.
+    ('hemoglobin_g_dl', '718-7', 8.1, 'mmol/L', 'g/dL', '5.0', None),
+    ('hemoglobin_g_dl', '718-7', 8.1, 'mmol/L', 'g/dL', '', None),
+    ('hemoglobin_g_dl', '718-7', 8.1, 'mmol/L', 'g/dL', '8.1', '13.1'),
+    ('hemoglobin_g_dl', '59260-0', 8.5, 'g/dL', 'mmol/L', '13.7', None),
+    ('serum_creatinine_mg_dl', '14682-9', 3.39, 'umol/L', 'mg/dL', '300', None),
+    ('serum_creatinine_mg_dl', '14682-9', 300, 'umol/L', 'mg/dL', '300', '3.39'),
+    ('serum_creatinine_mg_dl', '14682-9', 80, 'mg/dL', 'umol/L', '0.9', None),
+    ('serum_calcium_mg_dl', '2000-8', 3.2, 'mg/dL', 'mmol/L', '12.8', None),
+    ('serum_calcium_mg_dl', '2000-8', 12.8, 'mmol/L', 'mg/dL', '3.2', None),
+])
+def test_text_and_concept_in_two_units_need_the_number_as_sent(
+        routing, field, code, stored, text, concept, sent, expected):
     person = PersonFactory()
-    _measure(person, '718-7', stored, 'mmol/L', unit_concept=_ucum('g/dL'),
+    _measure(person, code, stored, text, unit_concept=_ucum(concept),
              value_source_value=sent)
-    assert _refresh(person).hemoglobin_g_dl == expected
+    assert getattr(_refresh(person), field) == (expected and Decimal(expected))
+
+
+@pytest.mark.parametrize('field, code, text', [
+    ('serum_creatinine_mg_dl', '14682-9', '80'),
+    ('hemoglobin_g_dl', '59260-0', '8.5'),
+    ('serum_calcium_mg_dl', '2000-8', '3.2'),
+])
+def test_a_text_only_molar_result_is_not_stored_as_mass(
+        lab_field_mappings, field, code, text):
+    """The generic curated reader matches the row's concept, not only its code."""
+    from omop_core.models import Concept
+
+    person = PersonFactory()
+    _measure(person, code, None, 'mmol/L', value_as_string=text,
+             measurement_concept=Concept.objects.get(concept_code=code))
+    record = _refresh(person)
+    assert getattr(record, field) is None
+    assert record.meets_crab is None
+
+
+@pytest.mark.parametrize('arm, field, old, newer', [
+    ('anemia', 'hemoglobin_g_dl', ('718-7', 8.0, 'g/dL'),
+     dict(code='59260-0', value=None, unit='mmol/L', value_as_string='>8')),
+    ('calcium', 'serum_calcium_mg_dl', ('17861-6', 9.4, 'mg/dL'),
+     dict(code='2000-8', value=3200, unit='mmol/L', concept='umol/L')),
+    ('renal', 'creatinine_clearance_ml_min', ('2164-2', 90, 'mL/min'),
+     dict(code='Creatinine Clearance', value=None, unit='mL/min', value_as_string='< 15')),
+])
+def test_a_newest_result_with_no_number_stops_the_fields_other_codes(
+        routing, arm, field, old, newer):
+    """A bound kept as text, and a number whose unit cannot be proven."""
+    person = PersonFactory()
+    _work_up(person, arm)
+    _measure(person, *old, day=OLD)
+    newer = dict(newer)
+    if concept := newer.pop('concept', None):
+        newer['unit_concept'] = _ucum(concept)
+    newest = _measure(person, newer.pop('code'), newer.pop('value'), **newer)
+
+    record = _refresh(person)
+
+    assert getattr(record, field) is None
+    assert record.meets_crab is None
+    assert selected_lab_measurements(person, [field])[field] == newest
+
+
+def test_a_comment_is_not_a_result():
+    person = PersonFactory()
+    _measure(person, '718-7', 8.0, 'g/dL', day=OLD)
+    _measure(person, '718-7', None, value_as_string='hemolyzed, see comment')
+    assert _refresh(person).hemoglobin_g_dl == Decimal('8.0')
+
+
+@pytest.mark.parametrize('clearance, day, expected', [
+    ((25, 'mL/min/1.73m2', None), NEW, None),
+    ((25, 'furlongs', None), NEW, None),
+    ((15, 'mL/min', '<'), NEW, None),
+    ((60, 'mL/min', '>'), NEW, False),              # says nothing of a low value
+    ((25, 'milliliters per minute', None), NEW, True),
+    ((25, 'mL/min/1.73m2', None), OLD, False),      # the eGFR is newer
+])
+def test_an_unreadable_clearance_is_not_answered_by_an_older_egfr(clearance, day, expected):
+    person = PersonFactory()
+    _work_up(person)
+    value, unit, operator = clearance
+    _measure(person, '2164-2', value, unit, day=day, operator_concept=(
+        ConceptFactory(concept_code=operator) if operator else None))
+    assert _refresh(person).meets_crab is expected
+
+
+def test_an_entered_egfr_answers_after_an_unreadable_clearance():
+    from omop_core.services.patient_record_service import recompute_patient_record_fields
+
+    person = PersonFactory()
+    _work_up(person)
+    _measure(person, '2164-2', 25, 'mL/min/1.73m2')
+    record = _refresh(person)
+    assert record.meets_crab is None
+
+    record.hemoglobin_g_dl = Decimal('12.0')
+    recompute_patient_record_fields(record, changed_fields={'hemoglobin_g_dl'})
+    assert record.meets_crab is None   # the stored marker outlives the refresh
+
+    record.egfr_ml_min_173m2 = Decimal('70')
+    recompute_patient_record_fields(record, changed_fields={'egfr_ml_min_173m2'})
+    assert record.meets_crab is False
 
 
 MOLAR_LABS = [
@@ -376,3 +472,47 @@ def test_an_edit_still_cannot_state_mmol_per_litre():
     """The factor is for reading an import; the pair stores g/dL and g/L."""
     assert hemoglobin_units.normalize_unit('mmol/L') is None
     assert hemoglobin_units.canonical_from_pair(8.5, 'mmol/L') == (False, None)
+
+
+@pytest.mark.parametrize('operator_loaded', [True, False])
+def test_a_fhir_upload_keeps_a_comparator(operator_loaded):
+    import json
+
+    from django.core.files.uploadedfile import SimpleUploadedFile
+    from rest_framework.test import APIClient
+
+    from omop_core.models import Measurement
+    from patient_portal.models import Identity
+
+    if operator_loaded:
+        ConceptFactory(concept_id=4172704, concept_code='>')
+    client = APIClient()
+    client.force_authenticate(Identity.objects.create_user(
+        email='uploader@example.test', is_staff=True, is_superuser=True))
+
+    def upload(quantity):
+        bundle = {'resourceType': 'Bundle', 'type': 'collection', 'entry': [
+            {'fullUrl': 'urn:uuid:p1', 'resource': {
+                'resourceType': 'Patient', 'id': 'p1', 'gender': 'female',
+                'birthDate': '1960-01-01',
+                'name': [{'family': 'Bound', 'given': ['Lab']}]}},
+            {'resource': {**_observation('59260-0', 'Hemoglobin', quantity),
+                          'subject': {'reference': 'Patient/p1'}}},
+        ]}
+        response = client.post('/api/v1/patient-records/upload_fhir/', {
+            'file': SimpleUploadedFile('b.json', json.dumps(bundle).encode(),
+                                       content_type='application/json')},
+            format='multipart')
+        assert response.status_code < 300, response.content
+        return Measurement.objects.get()
+
+    row = upload({'value': 5, 'comparator': '>', 'unit': 'mmol/L'})
+    assert row.value_as_string == '>5'
+    assert (row.value_as_number, row.operator_concept_id) == (
+        (Decimal('5'), 4172704) if operator_loaded else (None, None))
+    assert _refresh(row.person).hemoglobin_g_dl is None
+
+    # A corrected, exact result clears the bound.
+    row = upload({'value': 5, 'unit': 'mmol/L'})
+    assert (row.value_as_number, row.operator_concept_id) == (Decimal('5'), None)
+    assert _refresh(row.person).meets_crab is True

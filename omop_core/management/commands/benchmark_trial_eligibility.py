@@ -102,6 +102,7 @@ from omop_core.services.patient_record_service import (
     STAGE_BOOLEAN_ANSWERS,
     _LOINC_CODE_RE,
     _clearance_canonical,
+    _operator_is_bounded,
     _resolve_hemoglobin_unit,
     _resolve_reported_unit,
     resolve_lab_code_fields,
@@ -403,6 +404,9 @@ def _latest_measurement_pair_subquery(concept_codes):
                 test_concept_id='measurement_concept_id',
                 test_code='measurement_concept__concept_code',
                 test_source='measurement_source_value',
+                operator_id='operator_concept_id',
+                operator_code='operator_concept__concept_code',
+                operator_name='operator_concept__concept_name',
             ),
         ).values('measurement_payload')[:1]
     )
@@ -423,10 +427,15 @@ def _reading(payload):
         measurement_source_value=payload.get('test_source'),
         measurement_concept_id=payload.get('test_concept_id'),
         measurement_concept=SimpleNamespace(concept_code=payload.get('test_code')),
+        operator_concept=(SimpleNamespace(
+            concept_id=payload['operator_id'],
+            concept_code=payload.get('operator_code'),
+            concept_name=payload.get('operator_name'),
+        ) if payload.get('operator_id') is not None else None),
     )
 
 
-def _canonical_pair(payload, resolve_unit, from_pair, in_range):
+def _canonical_pair(payload, resolve_unit, from_pair, in_range, reads_bounds=False):
     """A measurement payload in its canonical unit, or None (no evidence).
 
     Read exactly as the derivation does: first put the number back in
@@ -434,13 +443,15 @@ def _canonical_pair(payload, resolve_unit, from_pair, in_range):
     ``unit_concept``'s, #2249), then resolve the reported unit and convert.
     A unit that cannot be proven is no evidence, not a number to guess, and so
     is a canonical the destination column cannot hold (``in_range``, the same
-    predicate the derivation applies after conversion, #2475).
+    predicate the derivation applies after conversion, #2475). A stated
+    comparison is no evidence either, except for a field whose derivation keeps
+    its number (``reads_bounds``).
     """
     if not payload:
         return None
     reading = _reading(payload)
     sent = value_in_source_unit(reading)
-    if sent is None:
+    if sent is None or (_operator_is_bounded(reading) and not reads_bounds):
         return None
     _reported, code = resolve_unit(reading)
     if code is None:
@@ -706,7 +717,8 @@ def _fetch_omop_trial_row(person_id, code_fields=None):
             _chemistry_unit_resolver('bilirubin_total_mg_dl'),
             lambda value, unit: chemistry_canonical_from_pair(
                 'bilirubin_total_mg_dl', value, unit),
-            lambda value: chemistry_canonical_in_range('bilirubin_total_mg_dl', value)),
+            lambda value: chemistry_canonical_in_range('bilirubin_total_mg_dl', value),
+            reads_bounds=True),
         'ast_u_l': row['ast_u_l'],
         'alt_u_l': row['alt_u_l'],
         'albumin_g_dl': _canonical_pair(

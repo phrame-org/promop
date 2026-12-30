@@ -490,6 +490,18 @@ def is_unproven(measurement):
     return _reading(**_reading_args(measurement))[0] == _UNKNOWN
 
 
+def number_is_as_sent(measurement):
+    """Whether ``value_source_value`` shows value_as_number was not converted.
+
+    For a row whose text and unit concept name units ``UNIT_GROUPS`` does not
+    relate (mass and moles, two flow rates), which ``_reading`` leaves as sent.
+    """
+    sent = _sent_number(measurement.value_source_value)
+    if sent is None or measurement.value_as_number is None:
+        return False
+    return Decimal(str(measurement.value_as_number)) in {sent, _as_stored(sent)}
+
+
 def value_in_source_unit(measurement):
     """value_as_number in unit_source_value's unit, or None when that cannot be shown."""
     verdict, sent = _reading(**_reading_args(measurement))

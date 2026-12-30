@@ -4640,6 +4640,8 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
 
                     # Accumulate new Measurement objects for bulk_create after the loop
                     # (one INSERT instead of one per observation = eliminates ~48 round-trips).
+                    from patient_portal.api.fhir.sync import operator_concept_id
+                    _operator_cache: dict = {}
                     _local_concepts: dict = {}   # (vocabulary, code) -> resolved concept
                     _local_inventory: dict = {}  # (vocabulary, code, stored value) -> unit / example
                     _pending_measurements: list = []
@@ -4676,11 +4678,22 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                         value_number = None
                         value_string = None
                         unit = None
+                        operator_id = None
                         qualifier_source_value = None
                         
                         if observation.get('valueQuantity'):
                             value_qty = observation['valueQuantity']
                             value_number = value_qty.get('value')
+                            comparator = (value_qty.get('comparator') or '').strip()
+                            if comparator and comparator != '=':
+                                # `>5` is a bound, not a result of 5 (#3423). As in
+                                # the FHIR sync: with no operator concept to say
+                                # so, keep the wording and store no number.
+                                value_string = f'{comparator}{value_number}'
+                                operator_id = operator_concept_id(
+                                    comparator, _operator_cache) or None
+                                if operator_id is None:
+                                    value_number = None
                             unit = value_qty.get('unit')
                             if not unit and value_qty.get('system') == 'http://unitsofmeasure.org':
                                 unit = value_qty.get('code')
@@ -4859,9 +4872,11 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                                 # pointless writes on every re-import of the same bundle.
                                 if (existing_m.value_as_number != value_number
                                         or existing_m.value_as_string != value_string
+                                        or existing_m.operator_concept_id != operator_id
                                         or existing_m.unit_source_value != (unit[:50] if unit else None)):
                                     existing_m.value_as_number = value_number
                                     existing_m.value_as_string = value_string
+                                    existing_m.operator_concept_id = operator_id
                                     existing_m.unit_source_value = unit[:50] if unit else None
                                     existing_m.qualifier_source_value = qualifier_source_value
                                     existing_m._skip_patient_record_refresh = True
@@ -4881,6 +4896,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                                     measurement_type_concept=type_concept,
                                     value_as_number=value_number,
                                     value_as_string=value_string,
+                                    operator_concept_id=operator_id,
                                     measurement_source_value=source_value,
                                     unit_source_value=unit[:50] if unit else None,
                                     qualifier_source_value=qualifier_source_value,

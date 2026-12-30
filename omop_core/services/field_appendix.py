@@ -184,7 +184,7 @@ RULE_FIELDS = {
     'transformed_to_dlbcl': ('ConditionOccurrence', 'true when a DLBCL transformation is recorded'),
     'bone_only_metastasis_status': ('Observation, ConditionOccurrence', 'rule over the recorded metastatic sites'),
     'crab_reference_bounds': (
-        'Measurement (reference ranges)', 'the reference bounds of the laboratory rows the CRAB rule reads'),
+        'Measurement (reference ranges)', 'the reference bounds of the laboratory rows the CRAB rule reads, and a newest clearance it cannot read'),
     'b_symptoms': ('b_symptom_fever, b_symptom_night_sweats, b_symptom_weight_loss',
                    'true when any B symptom is recorded'),
     'prior_therapy': ('therapy_lines_count', 'wording for the number of stored lines'),

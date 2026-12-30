@@ -170,20 +170,24 @@ def fixture_additional_concepts() -> dict[str, list[dict]]:
             for row in data.get('mappings', []) if row.get('additional_concepts')}
 
 
-def _attach_additional_concepts(*, dry_run: bool) -> int:
+def _attach_additional_concepts(*, dry_run: bool, would_resolve: dict) -> int:
     """Attach the fixture's approved additional concepts that are missing.
 
     Only to an approved mapping that still names the fixture's own concept: a
-    curator who re-pointed the field decided what feeds it.
+    curator who re-pointed the field decided what feeds it. A row for the same
+    concept is likewise the curator's, whatever its status or source value.
+    ``would_resolve`` holds the pairs a dry run found for mappings it left
+    without a concept, so the preview counts what the real run attaches.
     """
     wanted = fixture_additional_concepts()
     refs = fixture_concept_refs()
     attached = 0
     for mapping in FieldConceptMapping.objects.filter(
-        field_name__in=wanted, status='approved', concept__isnull=False,
+        field_name__in=wanted, status='approved',
     ).select_related('concept'):
-        pair = (mapping.concept.vocabulary_id, mapping.concept.concept_code)
-        if pair != refs.get(mapping.field_name):
+        pair = would_resolve.get(mapping.field_name) if mapping.concept is None else (
+            mapping.concept.vocabulary_id, mapping.concept.concept_code)
+        if pair is None or pair != refs.get(mapping.field_name):
             continue
         for item in wanted[mapping.field_name]:
             concept = Concept.objects.filter(
@@ -191,14 +195,14 @@ def _attach_additional_concepts(*, dry_run: bool) -> int:
                 concept_code=item['concept_code']).first()
             if item['status'] != 'approved' or concept is None:
                 continue
-            key = {'mapping': mapping, 'concept': concept,
-                   'source_value': item['source_value']}
-            if dry_run:
-                attached += not FieldConceptMappingConcept.objects.filter(**key).exists()
+            if FieldConceptMappingConcept.objects.filter(
+                    mapping=mapping, concept=concept).exists():
                 continue
-            _, created = FieldConceptMappingConcept.objects.get_or_create(
-                **key, defaults={'status': 'approved'})
-            attached += created
+            if not dry_run:
+                FieldConceptMappingConcept.objects.create(
+                    mapping=mapping, concept=concept, status='approved',
+                    source_value=item['source_value'])
+            attached += 1
     return attached
 
 
@@ -239,6 +243,7 @@ def resolve_field_concept_mappings(
     projected.
     """
     result = ResolutionResult(dry_run=dry_run)
+    would_resolve: dict[str, tuple[str, str]] = {}
     # (pk, field_name, text read, pair): the text the pair was computed from
     # travels with the candidate so the row lock can check it is unchanged.
     candidates = []
@@ -279,6 +284,9 @@ def resolve_field_concept_mappings(
                 result.retired_refs.append((field_name, vocab, code))
         if dry_run:
             result.resolved += len(concept_by_pk)
+            would_resolve.update(
+                (field_name, pair) for pk, field_name, _, pair in chunk
+                if pk in concept_by_pk)
             continue
         for pk in sorted(concept_by_pk):
             with transaction.atomic():
@@ -299,5 +307,6 @@ def resolve_field_concept_mappings(
                 mapping.concept_id = concept_by_pk[pk]
                 mapping.save(update_fields=['concept'])
                 result.resolved += 1
-    result.attached = _attach_additional_concepts(dry_run=dry_run)
+    result.attached = _attach_additional_concepts(
+        dry_run=dry_run, would_resolve=would_resolve)
     return result

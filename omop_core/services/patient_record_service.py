@@ -73,7 +73,6 @@ from omop_core.services.hemoglobin_units import (
     IMPORT_MOLAR_UNIT as HEMOGLOBIN_MOLAR_UNIT,
     imported_pair as hemoglobin_imported_pair,
     normalize_import_unit as normalize_hemoglobin_import_unit,
-    normalize_unit as normalize_hemoglobin_unit,
     stored_pair_value as hemoglobin_stored_pair_value,
     same_number,
 )
@@ -163,6 +162,23 @@ _MOLAR_CALCIUM_LOINC_CODES = frozenset({'1995-0', '29265-6'})
 #: mmol/L hemoglobin as anemia, and a molar default would read a mass result
 #: filed under the code (9.4 mg/dL calcium) as hypercalcaemia.
 _UNIT_REQUIRED_LOINC_CODES = frozenset({'59260-0', '2000-8', '14682-9'})
+_CLEARANCE_FIELD = 'creatinine_clearance_ml_min'
+_EGFR_FIELD = 'egfr_ml_min_173m2'
+#: The lab columns ``derive_meets_crab`` reads. For these (#3423):
+#:
+#: - the newest *stated* result, under any of the field's codes, owns the field.
+#:   It is a number, or it is unreadable: a unit that cannot be shown, or a
+#:   bound. Unreadable leaves the field unknown; an older number does not stand
+#:   in for it. A row that states no result (a comment) owns nothing;
+#: - within a day, a readable result comes before one in an unreadable unit;
+#: - an approved additional concept (#3008) is read by the lab pass, which
+#:   converts units, and never by the generic curated reader, which does not.
+_CRAB_LAB_FIELDS = frozenset({
+    HEMOGLOBIN_CANONICAL, _SERUM_CALCIUM_FIELD, CREATININE_CANONICAL,
+    _CLEARANCE_FIELD, _EGFR_FIELD,
+})
+#: A bound an import could only keep as text: no operator concept was loaded.
+_TEXT_BOUND = re.compile(r'\s*([<>\u2264\u2265])=?\s*\d')
 
 
 def corrected_calcium_from_pair(total_mg_dl, albumin_g_dl):
@@ -238,11 +254,18 @@ def _names_unit_required_code(measurement) -> bool:
     return getattr(concept, 'concept_code', None) in _UNIT_REQUIRED_LOINC_CODES
 
 
-def _is_unitless_molar_row(measurement) -> bool:
-    """A row of ``_UNIT_REQUIRED_LOINC_CODES`` that states no unit at all."""
-    return (_names_unit_required_code(measurement)
-            and not (measurement.unit_source_value or '').strip()
-            and _concept_unit_code(measurement) is None)
+def _states_unreadable_result(measurement) -> bool:
+    """A row with no usable number that still says a result exists."""
+    return measurement.value_as_number is None and (
+        getattr(measurement, 'value_unproven', False)
+        or _TEXT_BOUND.match(measurement.value_as_string or '') is not None)
+
+
+def _states_lower_bound(measurement) -> bool:
+    """``>60``: a bound that does not say the value may be low."""
+    text = _TEXT_BOUND.match(measurement.value_as_string or '')
+    return (_measurement_operator(measurement) in ('>', '>=')
+            or (text is not None and text.group(1) in '>\u2265'))
 
 
 def _filtration_field(measurement, code_fields):
@@ -254,22 +277,54 @@ def _filtration_field(measurement, code_fields):
     return None
 
 
-def _uninformative_last_in_day(measurements, code_fields):
-    """Newest-first rows, with each day's rows that state no number put last.
+def _pair_field(measurement, code_fields):
+    """``(field, representation)`` for the unit-pair column a row answers.
 
-    A unitless molar result (#2482) or a filtration rate in no unit its column
-    is read in must not hide a usable result of the same day: a lab may report
-    an absolute and an indexed clearance together. Between days it keeps its
-    place: a newer unreadable result still blocks the older ones, which are no
-    longer current.
+    By its routed code, else its display name, else its historical concept name.
+    """
+    for field, representation in (
+        (code_fields.get(_measurement_code(measurement), (None,))[0], 'coded'),
+        (_SOURCE_VALUE_LAB_FIELDS.get(measurement.measurement_source_value), 'display'),
+    ):
+        if field in _UNIT_PAIR_SELECTED_FIELDS:
+            return field, representation
+    concept = measurement.measurement_concept
+    name = ((concept.concept_name if concept else '') or '').casefold().strip()
+    legacy = _LEGACY_LAB_CONCEPT_FIELDS.get(name)
+    field = _CHEMISTRY_PAIR_CANONICAL.get(legacy)
+    if field is None and legacy == HEMOGLOBIN_CANONICAL:
+        field = HEMOGLOBIN_CANONICAL
+    if field is None and legacy == CREATININE_PAIR:
+        field = CREATININE_CANONICAL
+    return field, 'legacy' if field is not None else None
+
+
+def _crab_lab_field(measurement, code_fields):
+    """The CRAB lab column a row answers, or None."""
+    field = (_filtration_field(measurement, code_fields)
+             or _pair_field(measurement, code_fields)[0])
+    return field if field in _CRAB_LAB_FIELDS else None
+
+
+def _uninformative_last_in_day(measurements, code_fields):
+    """Newest-first rows, with each day's unreadable CRAB labs put last.
+
+    A result in no unit its column is read in must not hide a usable one of
+    the same day (#2482): a lab may report an absolute and an indexed clearance
+    together. Between days it keeps its place, and so does a bound: ``<15`` is
+    evidence, and a number beside it does not cancel it.
     """
     def uninformative(row):
-        if row.value_as_number is None:
+        field = _crab_lab_field(row, code_fields)
+        if field is None:
             return False
-        if _is_unitless_molar_row(row):
-            return True
-        field = _filtration_field(row, code_fields)
-        return field is not None and _FILTRATION_READERS[field](row) is None
+        if row.value_as_number is None:
+            return getattr(row, 'value_unproven', False)
+        if _operator_is_bounded(row):
+            return False
+        if field in _FILTRATION_READERS:
+            return _FILTRATION_READERS[field](row) is None
+        return _CRAB_UNIT_READERS[field](row)[1] is None
 
     ordered = []
     for _day, group in groupby(measurements, key=lambda row: row.measurement_date):
@@ -277,7 +332,7 @@ def _uninformative_last_in_day(measurements, code_fields):
     return ordered
 
 
-def _resolve_reported_unit(measurement, normalize, default):
+def _resolve_reported_unit(measurement, normalize, default, needs_proof=()):
     """``(reported_unit, unit_code)`` for a lab row, preferring a readable unit.
 
     The source text wins when the converter reads it. A spelling it does not
@@ -287,8 +342,16 @@ def _resolve_reported_unit(measurement, normalize, default):
     With neither, the field's default unit applies, except under a code that
     has none (``_UNIT_REQUIRED_LOINC_CODES``); an unreadable or missing unit
     gives ``unit_code=None`` and the caller blocks the field.
+
+    Text and a unit concept that name two units the snapshot cannot relate
+    (mass and moles) may mean the load converted the number and kept the text.
+    For a molar code, and for a unit in ``needs_proof``, the text is then
+    believed only when the number as sent is the stored one: 8.1 g/dL would
+    otherwise be multiplied again into a normal 13.1 (#3423 review).
     """
-    from omop_core.services.canonical_units import is_known_unit, unit_code
+    from omop_core.services.canonical_units import (
+        is_known_unit, number_is_as_sent, unit_code,
+    )
     text = (measurement.unit_source_value or '').strip()
     concept_unit = _concept_unit_code(measurement)
     if not text and concept_unit is None:
@@ -298,6 +361,11 @@ def _resolve_reported_unit(measurement, normalize, default):
         code = normalize(text)
         if code is None:
             code = normalize(unit_code(text))
+        if (code is not None and concept_unit is not None
+                and (code in needs_proof or _names_unit_required_code(measurement))
+                and normalize(concept_unit) not in (None, code)
+                and not number_is_as_sent(measurement)):
+            return text, None
         if code is not None or concept_unit is None:
             return text, code
         # Invariant: when the text names a unit promop knows, the snapshot
@@ -322,49 +390,24 @@ def _clearance_canonical(measurement):
     `CrCl < 40` says CRAB's renal criterion may be met; read as 40 it would
     answer the arm negative (#3101 review). A unit that is not a clearance's
     leaves the field unknown rather than copying the raw number (#3423).
-
-    When the text and the unit concept name different clearance units, the row
-    may have been converted on load with its text kept. ``canonical_units`` does
-    not relate flow rates, so the number as sent decides here, by its own rule
-    (#2249): without it, neither unit is proven.
     """
     if _operator_is_bounded(measurement):
         return None
     _reported, unit_code = _resolve_reported_unit(
-        measurement, clearance_units.normalize_unit, clearance_units.DEFAULT_UNIT)
-    value = measurement.value_as_number
-    recognised, canonical = clearance_units.canonical_from_source(value, unit_code)
+        measurement, clearance_units.normalize_unit, clearance_units.DEFAULT_UNIT,
+        needs_proof=clearance_units.UNIT_FACTORS)
+    recognised, canonical = clearance_units.canonical_from_source(
+        measurement.value_as_number, unit_code)
     if unit_code is None or not recognised:
         return None
-    concept_unit = clearance_units.normalize_unit(_concept_unit_code(measurement))
-    if concept_unit in clearance_units.UNIT_FACTORS and concept_unit != unit_code:
-        sent = _decimal_or_none(measurement.value_source_value)
-        if sent is None:
-            return None
-        if sent != _decimal_or_none(value):
-            _, converted = clearance_units.canonical_from_source(value, concept_unit)
-            if converted != clearance_units.canonical_from_source(sent, unit_code)[1]:
-                return None
-            return converted
     return canonical
 
 
 def _resolve_hemoglobin_unit(measurement):
-    """``_resolve_reported_unit`` for hemoglobin, whose import may state mmol/L.
-
-    mmol/L text beside a g/dL or g/L unit concept says the load may have
-    converted the number and kept the text. No unit table relates the two, so
-    the text is believed only when the number as sent is the stored one;
-    otherwise 8.1 g/dL would be multiplied into a normal 13.1 (#3423 review).
-    """
-    reported, code = _resolve_reported_unit(
-        measurement, normalize_hemoglobin_import_unit, HEMOGLOBIN_DEFAULT_UNIT)
-    if (code == HEMOGLOBIN_MOLAR_UNIT
-            and normalize_hemoglobin_unit(_concept_unit_code(measurement)) is not None
-            and _decimal_or_none(measurement.value_source_value)
-            != _decimal_or_none(measurement.value_as_number)):
-        return None, None
-    return reported, code
+    """``_resolve_reported_unit`` for hemoglobin, whose import may state mmol/L."""
+    return _resolve_reported_unit(
+        measurement, normalize_hemoglobin_import_unit, HEMOGLOBIN_DEFAULT_UNIT,
+        needs_proof=(HEMOGLOBIN_MOLAR_UNIT,))
 
 
 def _egfr_canonical(measurement):
@@ -389,8 +432,19 @@ def _egfr_canonical(measurement):
 
 #: The filtration columns, each with the reader that converts its unit.
 _FILTRATION_READERS = {
-    'egfr_ml_min_173m2': _egfr_canonical,
-    'creatinine_clearance_ml_min': _clearance_canonical,
+    _EGFR_FIELD: _egfr_canonical,
+    _CLEARANCE_FIELD: _clearance_canonical,
+}
+
+#: The other CRAB lab columns, each with the reader of its reported unit.
+_CRAB_UNIT_READERS = {
+    HEMOGLOBIN_CANONICAL: _resolve_hemoglobin_unit,
+    CREATININE_CANONICAL: lambda measurement: _resolve_reported_unit(
+        measurement, creatinine_normalize_unit, CREATININE_DEFAULT_UNIT),
+    _SERUM_CALCIUM_FIELD: lambda measurement: _resolve_reported_unit(
+        measurement,
+        lambda unit: normalize_chemistry_unit(_SERUM_CALCIUM_FIELD, unit),
+        _CHEMISTRY_PAIRS[_SERUM_CALCIUM_FIELD]['canonical_unit']),
 }
 
 
@@ -923,7 +977,9 @@ def resolve_lab_code_fields(
     and approved global SourceCodeConceptMapping LOINC aliases whose target is
     that mapping's concept add further codes for it, as do the mapping's
     approved additional LOINC concepts (#3008), whose rows keep their own
-    concept. ``_LOINC_LAB_FIELDS``
+    concept. Those are read only for the columns in ``_CRAB_LAB_FIELDS``, whose
+    readers take the unit from the row, and only when they are not limited to
+    one source's spelling, which a code cannot express. ``_LOINC_LAB_FIELDS``
     supplies a field only while it has no such mapping: a fresh install before
     Athena loads (migration 0240 seeds the rows with no concept), or a test
     database built without migrations.
@@ -955,6 +1011,7 @@ def resolve_lab_code_fields(
             concept_id__isnull=False,
         ).annotate(extra_codes=ArraySubquery(
             FieldConceptMappingConcept.objects.filter(
+                Q(source_value='') | Q(source_value=models.F('concept__concept_code')),
                 mapping=models.OuterRef('pk'), status='approved',
                 concept__vocabulary_id='LOINC',
             ).values('concept__concept_code')
@@ -978,7 +1035,7 @@ def resolve_lab_code_fields(
         field = field_by_target[target_id]
         code_fields[code] = (field, _LAB_FIELD_CASTS[field])
     for field, _, _, extra_codes in approved:
-        for code in extra_codes:
+        for code in extra_codes if field in _CRAB_LAB_FIELDS else ():
             # A primary code or an alias already names its own field.
             code_fields.setdefault(code, (field, _LAB_FIELD_CASTS[field]))
     return code_fields
@@ -1196,6 +1253,10 @@ def _lab_fields_for_measurement(
                 and _legacy_pair_field(legacy) is None
                 and name not in BLOOD_COUNT_CONCEPT_NAMES):
             take(legacy)
+    elif _states_unreadable_result(measurement):
+        crab_field = _crab_lab_field(measurement, code_fields)
+        if crab_field is not None:
+            take(crab_field)
     if (numeric and getattr(concept, 'concept_code', None)
             in _CONCEPT_CODE_LAB_FIELDS):
         fields.add(_CONCEPT_CODE_LAB_FIELDS[getattr(concept, 'concept_code')])
@@ -1263,7 +1324,8 @@ def selected_lab_measurements(
     Measurements that can answer the fields asked about, with the same two
     readings derivation gives them: the unit proof of
     ``_read_values_in_source_units`` (#2249, a value that cannot be shown is not
-    read, nor are the older results of its test) and the cleared-history rows of
+    read, nor are the older results of its test; for a CRAB lab its row still
+    owns the field, #3423) and the cleared-history rows of
     ``without_cleared_history``. The first row that can answer a field decides
     it — the readers' own selection, not a second list of codes (#3030):
     each reader's precedence (see ``_lab_fields_for_measurement``) is applied per
@@ -1723,6 +1785,9 @@ def _read_values_in_source_units(person, measurements):
         value = None if test in blocked else value_in_source_unit(measurement)
         if value is None and measurement.value_as_number is not None:
             unknown += 1
+            # The field's other codes are other tests here; the readers of
+            # CRAB's labs stop at this row for them too (#3423).
+            measurement.value_unproven = test not in blocked
             blocked.add(test)
         # The bounds were stored in the same unit as the value; restore both
         # before the value is replaced (#3101 review).
@@ -3029,6 +3094,9 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
         cleared = {
             _CRAB_PAIR_TRIGGER_FIELDS.get(name, name) for name in triggers
         }
+        if _EGFR_FIELD in cleared:
+            # The entered eGFR is newer than the unreadable clearance.
+            cleared.add(_CLEARANCE_FIELD)
         if cleared.intersection(bounds):
             bounds = {field: entry for field, entry in bounds.items()
                       if field not in cleared}
@@ -7121,11 +7189,17 @@ def crab_projection_value(patient_info, field, value, *, from_pair=False):
     return exact
 
 
+#: What ``_CLEARANCE_FIELD`` maps to among the reference bounds when the newest
+#: clearance is unreadable and no newer eGFR exists. The column alone cannot
+#: say it: None there also means that no clearance was measured (#3423).
+_UNREADABLE_RESULT = (None, None, None)
+
+
 def _crab_bounds_json(ranges):
     """The record's serialisable form of ``{field: (value, low, high)}``."""
     return {
         field: {
-            'value': str(value),
+            'value': None if value is None else str(value),
             'low': None if low is None else str(low),
             'high': None if high is None else str(high),
         }
@@ -7142,6 +7216,9 @@ def _crab_bounds_from_record(patient_info):
     raw = patient_info.crab_reference_bounds or {}
     ranges = {}
     for field, entry in raw.items():
+        if field == _CLEARANCE_FIELD:
+            ranges[field] = _UNREADABLE_RESULT
+            continue
         if not isinstance(entry, dict) or entry.get('value') in (None, ''):
             continue
         try:
@@ -7262,6 +7339,11 @@ def derive_meets_crab(patient_info: PatientRecord, reference_ranges=None):
     # mL/min is the clearance itself, and a recorded clearance decides first.
     filtration = clearance if clearance is not None else egfr
     renal = filtration < Decimal('40') if filtration is not None else None
+    if (renal is False and clearance is None
+            and _CLEARANCE_FIELD in (reference_ranges or {})):
+        # A clearance was measured and cannot be read. An eGFR no newer than
+        # it cannot say that clearance is normal (#3423 review).
+        renal = None
     if creatinine is not None and creatinine > Decimal('2'):
         # The renal arm is an OR: a normal filtration does not cancel a
         # creatinine above 2. A normal creatinine cannot decide the arm the
@@ -8183,13 +8265,18 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
     # it. Deciding per representation let an old unreadable coded row block a
     # newer readable display-name one (#3423 review).
     ordered_measurements = _uninformative_last_in_day(measurements, code_fields)
+    unreadable_clearance_date = None
     for m in ordered_measurements:
         field = _filtration_field(m, code_fields)
-        if field is None or field in data or m.value_as_number is None:
+        if field is None or field in data or (
+                m.value_as_number is None and not _states_unreadable_result(m)):
             continue
-        canonical_value = _FILTRATION_READERS[field](m)
+        canonical_value = (None if m.value_as_number is None
+                           else _FILTRATION_READERS[field](m))
         if canonical_value is None:
             data[field] = None
+            if field == _CLEARANCE_FIELD and not _states_lower_bound(m):
+                unreadable_clearance_date = m.measurement_date
             logger.warning(
                 '%s projection skipped for person_id=%s: unusable unit '
                 'or a stated comparison (unit %s)',
@@ -8197,6 +8284,10 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
             )
         elif select_lab_value(field, float(canonical_value), m):
             _trace(snapshot, field, m)
+    if (ranges_out is not None and unreadable_clearance_date is not None
+            and unreadable_clearance_date >= selected_dates.get(
+                _EGFR_FIELD, unreadable_clearance_date)):
+        ranges_out[_CLEARANCE_FIELD] = _UNREADABLE_RESULT
 
     # --- New UI fields via LOINC concept code (primary path) ---
     # Lazy unit_system: queried at most once, outside the per-measurement loop.
@@ -8313,37 +8404,17 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
     chemistry_winners = {}
     chemistry_by_date = defaultdict(dict)
     for measurement in ordered_measurements:
-        if measurement.value_as_number is None:
+        field, representation = _pair_field(measurement, code_fields)
+        if measurement.value_as_number is None and not (
+                field in _CRAB_LAB_FIELDS and _states_unreadable_result(measurement)):
             continue
-        field = None
-        representation = None
-        code = _measurement_code(measurement)
-        if code in code_fields:
-            candidate = code_fields[code][0]
-            if candidate in _UNIT_PAIR_SELECTED_FIELDS:
-                field, representation = candidate, 'coded'
-        if field is None:
-            candidate = _SOURCE_VALUE_LAB_FIELDS.get(
-                measurement.measurement_source_value)
-            if candidate in _UNIT_PAIR_SELECTED_FIELDS:
-                field, representation = candidate, 'display'
-        if field is None:
-            concept = measurement.measurement_concept
-            concept_name = (
-                (concept.concept_name if concept else '') or ''
-            ).casefold().strip()
-            legacy_field = _LEGACY_LAB_CONCEPT_FIELDS.get(concept_name)
-            candidate = _CHEMISTRY_PAIR_CANONICAL.get(legacy_field)
-            if candidate is None and legacy_field == HEMOGLOBIN_CANONICAL:
-                candidate = HEMOGLOBIN_CANONICAL
-            if candidate is None and legacy_field == CREATININE_PAIR:
-                candidate = CREATININE_CANONICAL
-            if candidate is not None:
-                field, representation = candidate, 'legacy'
         if field is not None and field not in chemistry_winners:
             chemistry_winners[field] = (measurement, representation)
     for field, (measurement, representation) in chemistry_winners.items():
-        if field == HEMOGLOBIN_CANONICAL and _operator_is_bounded(measurement):
+        # A winner with no number is a CRAB lab whose newest result is unreadable.
+        unusable = (measurement.value_as_number is None
+                    or _operator_is_bounded(measurement))
+        if field == HEMOGLOBIN_CANONICAL and unusable:
             # `Hb > 9` read as 9 is anemia the row does not state; `Hb < 11`
             # read as 11 is not anemia the row may contradict. Unknown
             # (#3101 review).
@@ -8351,8 +8422,8 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
             data[HEMOGLOBIN_PAIR] = None
             data[HEMOGLOBIN_UNIT] = None
             logger.warning(
-                'Hemoglobin projection skipped for person_id=%s: stated '
-                'comparison (unit %s)',
+                'Hemoglobin projection skipped for person_id=%s: no exact '
+                'number (unit %s)',
                 person.person_id, unit_presence(measurement.unit_source_value),
             )
             continue
@@ -8407,7 +8478,7 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
                 dates_out[HEMOGLOBIN_PAIR] = measurement.measurement_date
             continue
         if field == CREATININE_CANONICAL:
-            if _operator_is_bounded(measurement):
+            if unusable:
                 # `<3 mg/dL` is an upper bound, not a result: read as 3 it
                 # would establish CRAB's renal arm beside a normal clearance,
                 # which the row does not prove (#3101 review).
@@ -8416,7 +8487,7 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
                 data[CREATININE_UNIT] = None
                 logger.warning(
                     'Serum creatinine projection skipped for person_id=%s: '
-                    'stated comparison (unit %s)',
+                    'no exact number (unit %s)',
                     person.person_id, unit_presence(measurement.unit_source_value),
                 )
                 continue
@@ -8504,7 +8575,7 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
                 dates_out[_DIRECT_ALIAS_FIELD] = measurement.measurement_date
             continue
         if field in (_SERUM_CALCIUM_FIELD, _IONIZED_CALCIUM_FIELD,
-                     _CORRECTED_CALCIUM_FIELD, _ALBUMIN_FIELD) and _operator_is_bounded(measurement):
+                     _CORRECTED_CALCIUM_FIELD, _ALBUMIN_FIELD) and unusable:
             # `>11 mg/dL` read as 11 is not hypercalcaemia by the fixed
             # threshold, and the relative arm has no exact value to compare
             # (#3101 review). A bounded albumin (`<2 g/dL`) is likewise not
@@ -8516,7 +8587,7 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
                 unusable_out.add(field)
             logger.warning(
                 'Calcium/albumin projection skipped for person_id=%s field=%s: '
-                'stated comparison (unit %s)',
+                'no exact number (unit %s)',
                 person.person_id, field,
                 unit_presence(measurement.unit_source_value),
             )

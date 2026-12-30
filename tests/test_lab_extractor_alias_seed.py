@@ -263,12 +263,13 @@ def test_the_molar_concepts_are_attached_once(crab_mappings):
     assert not SourceCodeConceptMapping.objects.exists()
 
 
-def test_the_molar_seed_respects_the_curator(crab_mappings):
+@pytest.mark.parametrize('source_value', ['', '59260-0', 'LAB-A'])
+def test_the_molar_seed_respects_the_curator(crab_mappings, source_value):
     """A rejected concept stays rejected, a re-pointed field gets nothing, and
     neither the migration nor a later vocabulary load turns them back on."""
     hemoglobin = crab_mappings['hemoglobin_g_dl']
     FieldConceptMappingConcept.objects.create(
-        mapping=hemoglobin, status='rejected',
+        mapping=hemoglobin, status='rejected', source_value=source_value,
         concept=Concept.objects.get(concept_code='59260-0'))
     calcium = crab_mappings['serum_calcium_mg_dl']
     calcium.concept = ConceptFactory(
@@ -290,3 +291,33 @@ def test_a_vocabulary_load_attaches_them_on_a_fresh_install(crab_mappings):
     assert resolve_field_concept_mappings().attached == 3
     assert resolve_field_concept_mappings().attached == 0
     assert '14682-9' in resolve_lab_code_fields()
+
+
+def test_a_dry_run_counts_what_unresolved_mappings_would_get(crab_mappings):
+    FieldConceptMapping.objects.update(concept=None)
+    for mapping in crab_mappings.values():
+        FieldConceptMapping.objects.filter(pk=mapping.pk).update(
+            concept_code=mapping.source_value)
+    assert resolve_field_concept_mappings(dry_run=True).attached == 3
+    assert resolve_field_concept_mappings().attached == 3
+
+
+@pytest.mark.parametrize('field, mass, extra, source_value, routed', [
+    ('hemoglobin_g_dl', '718-7', '20509-6', '', True),
+    ('hemoglobin_g_dl', '718-7', '20509-6', '20509-6', True),
+    # A code cannot say "only as LAB-A spells it".
+    ('hemoglobin_g_dl', '718-7', '20509-6', 'LAB-A', False),
+    # The glucose reader does not convert units: 5.5 mmol/L would be 5.5 mg/dL.
+    ('glucose_mg_dl', '2345-7', '14749-6', '', False),
+])
+def test_an_additional_concept_is_routed_where_its_unit_is_read(
+        field, mass, extra, source_value, routed):
+    loinc = VocabularyFactory(vocabulary_id='LOINC')
+    mapping = FieldConceptMapping.objects.create(
+        field_name=field, status='approved', vocabulary_id='LOINC', concept_code=mass,
+        concept=ConceptFactory(concept_code=mass, vocabulary=loinc),
+        omop_table='measurement', source_value=mass)
+    FieldConceptMappingConcept.objects.create(
+        mapping=mapping, status='approved', source_value=source_value,
+        concept=ConceptFactory(concept_code=extra, vocabulary=loinc))
+    assert (extra in resolve_lab_code_fields()) is routed

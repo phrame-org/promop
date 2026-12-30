@@ -210,7 +210,7 @@ class TestBenchmarkTrialEligibility:
 
 
 def _measurement(person, code, value, unit):
-    MeasurementFactory(
+    return MeasurementFactory(
         person=person,
         measurement_source_value=code,
         value_as_number=value,
@@ -358,6 +358,26 @@ def test_the_benchmark_reads_molar_codes_as_the_derivation_does(
 
     assert raw == (None if derived is None else Decimal(str(derived)))
     assert (raw is not None) is (unit in ('mmol/L', 'umol/L', 'mL/s'))
+
+
+@pytest.mark.parametrize('code,value,unit,field', [
+    ('59260-0', 5, 'mmol/L', 'hemoglobin_g_dl'),
+    ('2160-0', 3, 'mg/dL', 'serum_creatinine_mg_dl'),
+    ('2164-2', 40, 'mL/min', 'creatinine_clearance_ml_min'),
+    ('1975-2', 3, 'mg/dL', 'bilirubin_total_mg_dl'),
+])
+def test_the_benchmark_reads_a_stated_comparison_as_the_derivation_does(
+        code, value, unit, field):
+    person = PersonFactory(year_of_birth=1960)
+    row = _measurement(person, code, value, unit)
+    row.operator_concept = ConceptFactory(concept_code='<')
+    row.save()
+
+    derived = _get_laboratory_data(person).get(field)
+
+    assert _fetch_omop_trial_row(person.person_id)[field] == (
+        None if derived is None else Decimal(str(derived)))
+    assert (derived is None) is (field != 'bilirubin_total_mg_dl')
 
 
 def test_a_source_only_row_still_names_its_measurement():

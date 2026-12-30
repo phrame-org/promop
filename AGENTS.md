@@ -114,8 +114,8 @@ document for interactive edits, and the rules below assume it.
 - **Lab derivation routes through the mapping tables.** Which LOINC code feeds
   which `PatientRecord` lab field is read from the approved, concept-resolved
   `FieldConceptMapping` per field plus its approved `SourceCodeConceptMapping`
-  LOINC aliases and approved additional LOINC concepts
-  (`resolve_lab_code_fields` in `patient_record_service.py`),
+  LOINC aliases and, for the CRAB lab columns, approved additional LOINC
+  concepts (`resolve_lab_code_fields` in `patient_record_service.py`),
   once per refresh, by every lab reader: the extractor, the FLC pairing, the
   SLiM scan, the blood-count selection and the provenance registry.
   `_LOINC_LAB_FIELDS` in that module is the inventory those rows are seeded
@@ -135,7 +135,8 @@ document for interactive edits, and the rules below assume it.
   code that measures the same analyte in another property (moles instead of
   mass) is an additional concept instead: an alias rewrites incoming rows to
   the mass concept, and a result with no unit then reads in the mass default
-  (#3423). The
+  (#3423). Those are read only for `_CRAB_LAB_FIELDS`; another field joins that
+  set when its reader takes the unit from the row. The
   FHIR bundle generators read the table directly: they run before import with
   no database in reach. See
   [field_concept_mapping_architecture.md](docs/field_concept_mapping_architecture.md#lab-derivation-reads-the-mapping-tables).

@@ -339,8 +339,9 @@ def test_every_reader_field_is_in_the_witness():
         assert prs._lab_field_family(field) <= prs._LAB_WITNESS_FIELDS, field
 
 
-def test_a_newer_row_the_unit_proof_rejects_does_not_hold_the_answer_back(patient):  # noqa: F811
-    """`_read_values_in_source_units` removes a row whose number cannot be proved (#2249)."""
+def test_a_newer_row_the_unit_proof_rejects_owns_a_crab_lab(patient):  # noqa: F811
+    """`_read_values_in_source_units` removes a number that cannot be proved
+    (#2249); for a CRAB lab its row still says a newer result exists (#3423)."""
     record, _ = patient
     concept = _approved('hemoglobin_g_dl', '718-7', 718, 'Hemoglobin')
     ucum = VocabularyFactory(vocabulary_id='UCUM', vocabulary_name='UCUM')
@@ -357,10 +358,11 @@ def test_a_newer_row_the_unit_proof_rejects_does_not_hold_the_answer_back(patien
         measurement_source_value='Hemoglobin [Mass/volume] in Blood',
         unit_source_value='g/L', unit_concept=unit)
 
-    # The reader cannot place the newer number, so it falls back to the older
-    # coded result; the answer between the two is that older fact's successor.
-    assert _dropped(record, {'hemoglobin_g_dl': 11.5}, 'hemoglobin_g_dl', answered) == set()
-    assert _get_laboratory_data(record.person)['hemoglobin_g_dl'] == 12.0
+    # The older coded result does not come back, and neither does the answer:
+    # the same as for a newer row in a unit the reader does not know.
+    assert _dropped(record, {'hemoglobin_g_dl': 11.5}, 'hemoglobin_g_dl', answered) == {
+        'hemoglobin_g_dl', 'hemoglobin_level', 'hemoglobin_level_units'}
+    assert _get_laboratory_data(record.person)['hemoglobin_g_dl'] is None
 
 
 def test_a_pair_unit_answer_alone_is_withheld_with_its_field(patient):  # noqa: F811
@@ -415,8 +417,9 @@ def test_a_routed_wbc_alias_with_the_display_name_keeps_the_legacy_column_alone(
     assert 'white_blood_cell_count' not in dropped
 
 
-def test_a_row_the_unit_proof_rejects_is_not_a_mapping_witness(patient):  # noqa: F811
-    """The exact mapping match must not answer from a number the readers reject."""
+def test_a_row_the_unit_proof_rejects_leaves_the_field_unknown(patient):  # noqa: F811
+    """The exact mapping match must not answer from a number the readers reject,
+    nor an older answer stand in for it (#3423)."""
     record, _ = patient
     concept = _approved('hemoglobin_g_dl', '718-7', 718, 'Hemoglobin')
     ucum = VocabularyFactory(vocabulary_id='UCUM', vocabulary_name='UCUM')
@@ -431,7 +434,8 @@ def test_a_row_the_unit_proof_rejects_is_not_a_mapping_witness(patient):  # noqa
         measurement_source_value='718-7',
         unit_source_value='g/L', unit_concept=unit)
 
-    assert _dropped(record, {'hemoglobin_g_dl': 12.0}, 'hemoglobin_g_dl', answered) == set()
+    assert _dropped(record, {'hemoglobin_g_dl': 12.0}, 'hemoglobin_g_dl', answered) == {
+        'hemoglobin_g_dl', 'hemoglobin_level', 'hemoglobin_level_units'}
     assert _get_laboratory_data(record.person).get('hemoglobin_g_dl') is None
 
 

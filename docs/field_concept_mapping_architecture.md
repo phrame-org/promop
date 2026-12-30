@@ -405,15 +405,18 @@ and `value_kind`.
   `(vocabulary_id, concept_code)`, status; reviewers never travel), only where a mapping has
   some; a payload without the key leaves them alone.
   Reference data for `copy_reference_data`.
-- **Labs.** Lab routing (`resolve_lab_code_fields`) reads a lab field's approved additional
-  LOINC concepts beside its aliases, in the same query, so their results go through the unit
-  conversion. Use one, not an alias, for the same analyte in another property: the molar
-  `2000-8`, `14682-9` and `59260-0` feed the mg/dL and g/dL fields this way (#3423). An alias
-  also rewrites incoming rows to the mass concept, and a result with no unit would then be
-  read in the mass default. The fixture carries these three. Migration 0432 attaches them on an
-  existing instance, `resolve_field_concept_mappings` after a vocabulary load on a fresh one;
-  neither touches a row that exists, so reject one to turn it off (a deleted one comes back
-  with the next load).
+- **Labs.** For the five columns CRAB reads (`_CRAB_LAB_FIELDS`: hemoglobin, total calcium,
+  creatinine, creatinine clearance, eGFR), lab routing (`resolve_lab_code_fields`) reads the
+  approved additional LOINC concepts beside the aliases, in the same query, so their results go
+  through the unit conversion. The generic curated reader then leaves them alone, because it
+  takes a number or a text without looking at the unit. Use one, not an alias, for the same
+  analyte in another property: the molar `2000-8`, `14682-9` and `59260-0` feed the mg/dL and
+  g/dL fields this way (#3423). An alias also rewrites incoming rows to the mass concept, and a
+  result with no unit would then be read in the mass default. The fixture carries these three.
+  Migration 0432 attaches them on an existing instance, `resolve_field_concept_mappings` after a
+  vocabulary load on a fresh one; neither touches a concept that already has a row, so reject one
+  to turn it off (a deleted one comes back with the next load). Other lab fields, and a concept
+  limited to one source value, are read as before, by the generic reader and without conversion.
 - **Not covered.** The other dedicated readers (clinical inputs, genomics) keep their own
   routing.
 
@@ -896,8 +899,8 @@ resolved once per refresh. An approved `FieldConceptMapping` with a loaded
 concept names each lab field's canonical code; approved global
 `SourceCodeConceptMapping` rows whose target is that concept add alias codes,
 so a curator's alias selects, converts and attributes a result exactly as the
-canonical code does. The mapping's approved additional LOINC concepts (#3008)
-add theirs without changing the stored row's concept. `_LOINC_LAB_FIELDS` in the same module is the checked-in
+canonical code does. For the CRAB lab columns the mapping's approved additional
+LOINC concepts (#3008) add theirs without changing the stored row's concept. `_LOINC_LAB_FIELDS` in the same module is the checked-in
 inventory of the lab fields and their codes: migration 0240 seeds the mapping
 rows from `field_curation_v1.json`, 0285 approves the alias codes and 0327
 approves what the seed left proposed. The table decides a field's codes only

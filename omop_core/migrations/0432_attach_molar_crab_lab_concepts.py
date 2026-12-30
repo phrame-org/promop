@@ -35,11 +35,11 @@ def attach_molar_concepts(apps, schema_editor):
             vocabulary_id='LOINC', concept_code=molar_code).first()
         if mapping is None or concept is None:
             continue
-        # An existing row is a curator's decision, whatever its status.
-        Extra.objects.using(db).get_or_create(
-            mapping=mapping, concept=concept, source_value='',
-            defaults={'status': 'approved'},
-        )
+        # An existing row is a curator's decision, whatever its status or the
+        # source spelling it is keyed by.
+        if not Extra.objects.using(db).filter(mapping=mapping, concept=concept).exists():
+            Extra.objects.using(db).create(
+                mapping=mapping, concept=concept, status='approved')
 
 
 class Migration(migrations.Migration):

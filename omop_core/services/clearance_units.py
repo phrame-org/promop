@@ -10,6 +10,7 @@ the row does not state. It is still a unit the reader knows, so that its text is
 not overruled by a plain mL/min unit concept beside it. Any other unit leaves
 the field unknown rather than guessing.
 """
+import re
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 #: The unit every canonical value is recorded in.
@@ -26,15 +27,20 @@ CANONICAL_LIMIT = Decimal('99999.9')
 #: A clearance per body surface: recognised, with no factor into mL/min.
 INDEXED = 'indexed'
 
-_SPELLINGS = {
-    'ml/min': 'mL/min', 'ml/minute': 'mL/min', 'cc/min': 'mL/min',
-    'ml/s': 'mL/s', 'ml/sec': 'mL/s', 'ml/second': 'mL/s',
+_SPELLINGS = {'ml/min': 'mL/min', 'cc/min': 'mL/min', 'ml/s': 'mL/s'}
+_WORDS = {
+    'per': '/', 'milliliter': 'ml', 'milliliters': 'ml', 'millilitre': 'ml',
+    'millilitres': 'ml', 'mls': 'ml', 'mins': 'min', 'minute': 'min',
+    'minutes': 'min', 'sec': 's', 'secs': 's', 'second': 's', 'seconds': 's',
 }
+_WORD = re.compile(r'[a-z]+')
 
 
 def normalize_unit(value):
     """The code for a unit or label, ``INDEXED`` per 1.73 m2, None if unknown."""
-    text = ''.join(str(value or '').split()).casefold()
+    text = _WORD.sub(lambda word: _WORDS.get(word.group(), word.group()),
+                     str(value or '').casefold())
+    text = ''.join(text.split())
     if '1.73' in text:
         return INDEXED
     return _SPELLINGS.get(text)
