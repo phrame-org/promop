@@ -21,6 +21,7 @@ from decimal import Decimal
 from django.conf import settings
 from patient_portal.models import Identity
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import connection
 from django.test import RequestFactory, TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 from django.core.management import call_command
@@ -1749,6 +1750,128 @@ class OmopClinicalPaginationTest(TestCase):
         self.assertEqual(resp.status_code, status.HTTP_200_OK, resp.data)
         self.assertIsInstance(resp.data, list)
         self.assertEqual(len(resp.data), 3)
+
+    # --- keyset: <pk>__gt (#3401) ------------------------------------------
+
+    KEYSET_ROUTES = [
+        ('conditions', 'condition_occurrence_id', 889010),
+        ('drug-exposures', 'drug_exposure_id', 889020),
+        ('measurements', 'measurement_id', 889030),
+        ('observations', 'observation_id', 889040),
+        ('procedures', 'procedure_occurrence_id', 889050),
+    ]
+
+    def test_keyset_returns_rows_after_the_id_in_ascending_order(self):
+        for route, pk, first in self.KEYSET_ROUTES:
+            with self.subTest(route=route):
+                resp = self.client.get(f'/api/v1/{route}/', {
+                    'person_id': self.person.person_id,
+                    f'{pk}__gt': first,
+                    'page_size': 1000,
+                })
+                self.assertEqual(resp.status_code, status.HTTP_200_OK, resp.data)
+                self.assertEqual(resp.data['count'], 2)
+                self.assertEqual(
+                    [r[pk] for r in resp.data['results']], [first + 1, first + 2])
+
+    def test_keyset_without_paging_is_a_bare_array(self):
+        resp = self.client.get('/api/measurements/', {
+            'person_id': self.person.person_id, 'measurement_id__gt': 0})
+        self.assertEqual(resp.status_code, status.HTTP_200_OK, resp.data)
+        self.assertEqual([r['measurement_id'] for r in resp.data],
+                         [889030, 889031, 889032])
+
+    def test_keyset_orders_by_id_even_with_a_date_filter(self):
+        # A date filter alone orders newest first; a keyset read must not.
+        resp = self.client.get('/api/v1/measurements/', {
+            'person_id': self.person.person_id,
+            'measurement_date__gte': '2024-01-01',
+            'measurement_id__gt': 0,
+            'page_size': 10,
+        })
+        self.assertEqual(resp.status_code, status.HTTP_200_OK, resp.data)
+        self.assertEqual([r['measurement_id'] for r in resp.data['results']],
+                         [889030, 889031, 889032])
+
+    def test_keyset_rejects_a_value_that_is_not_a_non_negative_integer(self):
+        for bad in ('abc', '-1', '1.5', '', str(2 ** 63)):
+            with self.subTest(value=bad):
+                resp = self.client.get('/api/v1/measurements/', {
+                    'person_id': self.person.person_id,
+                    'measurement_id__gt': bad,
+                })
+                self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertIn('measurement_id__gt', resp.data['detail'])
+
+    def test_keyset_param_belongs_to_its_own_table(self):
+        resp = self.client.get('/api/v1/conditions/', {
+            'person_id': self.person.person_id, 'measurement_id__gt': 0})
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(resp.data['unsupported_params'], ['measurement_id__gt'])
+
+    def test_keyset_read_misses_nothing_when_a_read_row_is_deleted(self):
+        """The case page numbers get wrong: a delete between two pages."""
+        def keyset_page(after):
+            return self.client.get('/api/v1/measurements/', {
+                'person_id': self.person.person_id,
+                'measurement_id__gt': after, 'page_size': 1,
+            }).data['results']
+
+        def number_page(n):
+            return self.client.get('/api/v1/measurements/', {
+                'person_id': self.person.person_id,
+                'page': n, 'page_size': 1,
+            }).data['results']
+
+        # Page numbers: page 1 read, its row deleted, page 2 is now the third row.
+        first = number_page(1)[0]['measurement_id']
+        Measurement.objects.filter(measurement_id=first).delete()
+        self.assertEqual(number_page(2)[0]['measurement_id'], 889032)  # 889031 skipped
+
+        # Keyset from the same point sees every row that still exists.
+        seen, after = [], first
+        while page := keyset_page(after):
+            seen.append(page[0]['measurement_id'])
+            after = seen[-1]
+        self.assertEqual(seen, [889031, 889032])
+
+    def test_keyset_page_keeps_every_row_when_one_appears_after_the_count(self):
+        # A writer that commits a lower id between the paginator's COUNT and
+        # its SELECT must not push the highest row off the page.
+        appeared = []
+
+        def commit_after_count(execute, sql, params, many, context):
+            result = execute(sql, params, many, context)
+            if not appeared and 'COUNT(' in sql and '"measurement"' in sql:
+                appeared.append(True)
+                Measurement.objects.create(
+                    measurement_id=889001, person=self.person,
+                    measurement_concept=self.concept,
+                    measurement_date=date(2024, 1, 1),
+                    measurement_type_concept=self.type_concept,
+                    measurement_source_value='late-commit')
+            return result
+
+        with connection.execute_wrapper(commit_after_count):
+            resp = self.client.get('/api/v1/measurements/', {
+                'person_id': self.person.person_id,
+                'measurement_id__gt': 0, 'page_size': 1000})
+        self.assertTrue(appeared)
+        self.assertEqual([r['measurement_id'] for r in resp.data['results']],
+                         [889001, 889030, 889031, 889032])
+
+    def test_keyset_does_not_widen_the_reader_scope(self):
+        other = Person.objects.create(person_id=88902, year_of_birth=1980)
+        Measurement.objects.create(
+            measurement_id=889099, person=other, measurement_concept=self.concept,
+            measurement_date=date(2024, 1, 1),
+            measurement_type_concept=self.type_concept,
+            measurement_source_value='other-person')
+        resp = self.client.get('/api/v1/measurements/', {
+            'person_id': self.person.person_id,
+            'measurement_id__gt': 889032, 'page_size': 10,
+        })
+        self.assertEqual(resp.data['count'], 0)
 
 
 class OmopClinicalFilterTest(TestCase):
@@ -35959,6 +36082,69 @@ class GarminOAuthEndpointTest(TestCase):
     def _steps(self, person=None, day=None):
         return self._values('steps', person=person, day=day)
 
+    # ── Activities: the Workouts list ───────────────────────────────────────
+
+    def _ride(self, **more):
+        from datetime import datetime, timezone as dt_timezone
+        start = datetime(self.day.year, self.day.month, self.day.day, 10, tzinfo=dt_timezone.utc)
+        return {'userId': self.GARMIN_USER, 'summaryId': '555-detail', 'activityId': 555,
+                'activityType': 'INDOOR_CYCLING', 'activityName': 'Indoor Cycling',
+                'startTimeInSeconds': int(start.timestamp()), 'startTimeOffsetInSeconds': 0,
+                'durationInSeconds': 3666, 'distanceInMeters': 25000.0, 'activeKilocalories': 540,
+                'averageHeartRateInBeatsPerMinute': 132, 'maxHeartRateInBeatsPerMinute': 165, **more}
+
+    def test_a_pushed_activity_is_listed_as_a_workout_and_sent_again_stays_one(self):
+        from omop_core.models import WearableWorkout
+        self._connect()
+        for name in ('Indoor Cycling', 'Morning ride'):
+            response, _ = self._push({'activities': [self._ride(activityName=name)]})
+            self.assertEqual(response.status_code, 200)
+        row = WearableWorkout.objects.get(person=self.person)
+        self.assertEqual((row.source, row.external_id, row.activity_type, row.title),
+                         ('Garmin', '555', 'indoor_cycling', 'Morning ride'))
+        self.assertEqual((float(row.duration_minutes), float(row.distance_km)), (61.1, 25.0))
+        self.assertEqual((float(row.avg_heart_rate), float(row.max_heart_rate)), (132, 165))
+
+    def test_a_multisport_activity_is_listed_once_without_its_legs(self):
+        from omop_core.models import WearableWorkout
+        self._connect()
+        parent = self._ride(activityType='MULTI_SPORT', isParent=True)
+        leg = self._ride(activityId=556, summaryId='556', parentSummaryId=parent['summaryId'])
+        self._push({'activities': [parent, leg]})
+        self.assertEqual([r.external_id for r in WearableWorkout.objects.filter(person=self.person)], ['555'])
+
+    def test_a_push_without_a_figure_keeps_the_one_already_stored(self):
+        from omop_core.models import WearableWorkout
+        self._connect()
+        self._push({'activities': [self._ride()]})
+        bare = self._ride()
+        del bare['activityName'], bare['maxHeartRateInBeatsPerMinute']
+        self._push({'activities': [bare]})
+        row = WearableWorkout.objects.get(person=self.person)
+        self.assertEqual((row.title, float(row.max_heart_rate)), ('Indoor Cycling', 165))
+
+    def test_a_figure_or_title_the_database_would_refuse_does_not_fail_the_push(self):
+        from omop_core.models import WearableWorkout
+        self._connect()
+        response, _ = self._push({'activities': [
+            self._ride(activityName='a\x00b\ud800', distanceInMeters=10 ** 400)]})
+        self.assertEqual(response.status_code, 200)
+        row = WearableWorkout.objects.get(person=self.person)
+        self.assertEqual((row.title, row.distance_km), ('ab', None))
+
+    def test_an_activity_the_key_sync_already_stored_is_not_listed_twice(self):
+        from omop_core.models import WearableWorkout
+        from omop_core.services import workouts
+        ride = self._ride()
+        from datetime import datetime, timezone as dt_timezone
+        started = datetime.fromtimestamp(ride['startTimeInSeconds'], tz=dt_timezone.utc)
+        workouts.store(self.person, workouts.from_garmin([{
+            'activityId': 555, 'activityType': {'typeKey': 'indoor_cycling'},
+            'startTimeGMT': f'{started:%Y-%m-%d %H:%M:%S}', 'duration': 3666}]))
+        self._connect()
+        self._push({'activities': [ride]})
+        self.assertEqual(WearableWorkout.objects.filter(person=self.person).count(), 1)
+
     # ── Backfill: asking Garmin for history ─────────────────────────────────
 
     BACKFILL = '/api/v1/garmin/backfill/'
@@ -36605,7 +36791,7 @@ class GarminOAuthEndpointTest(TestCase):
         self._connect(person=self.other_person, garmin_user='olgas-garmin')
         calls = []
 
-        def flaky(garmin_user_id, samples, readings):
+        def flaky(garmin_user_id, samples, readings, sessions):
             calls.append(garmin_user_id)
             if garmin_user_id == self.GARMIN_USER:
                 raise RuntimeError('database went away')
