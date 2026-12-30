@@ -404,6 +404,7 @@ def _latest_measurement_pair_subquery(concept_codes):
                 test_concept_id='measurement_concept_id',
                 test_code='measurement_concept__concept_code',
                 test_source='measurement_source_value',
+                text='value_as_string',
                 operator_id='operator_concept_id',
                 operator_code='operator_concept__concept_code',
                 operator_name='operator_concept__concept_name',
@@ -424,6 +425,7 @@ def _reading(payload):
             concept_code=payload.get('concept_code'),
         ) if concept_id is not None else None),
         value_source_value=payload.get('source_value'),
+        value_as_string=payload.get('text'),
         measurement_source_value=payload.get('test_source'),
         measurement_concept_id=payload.get('test_concept_id'),
         measurement_concept=SimpleNamespace(concept_code=payload.get('test_code')),
@@ -453,6 +455,7 @@ def _canonical_pair(payload, resolve_unit, from_pair, in_range, reads_bounds=Fal
     sent = value_in_source_unit(reading)
     if sent is None or (_operator_is_bounded(reading) and not reads_bounds):
         return None
+    reading.value_as_number = sent
     _reported, code = resolve_unit(reading)
     if code is None:
         return None

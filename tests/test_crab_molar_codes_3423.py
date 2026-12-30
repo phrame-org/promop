@@ -125,11 +125,15 @@ def test_a_newer_unreadable_result_leaves_the_field_unknown(
     ('serum_calcium_mg_dl', ('17861-6', 12.0, 'mg/dL'), ('2000-8', 3.0, '')),
     ('serum_creatinine_mg_dl', ('2160-0', 3.0, 'mg/dL'), ('14682-9', 265, '')),
 ])
+@pytest.mark.parametrize('as_text', [False, True])
 def test_a_unitless_molar_row_does_not_hide_a_readable_one_of_its_day(
-        routing, field, readable, unitless):
+        routing, field, readable, unitless, as_text):
     person = PersonFactory()
     kept = _measure(person, *readable)
-    assert _measure(person, *unitless).measurement_id > kept.measurement_id
+    code, value, unit = unitless
+    later = (_measure(person, code, None, unit, value_as_string=str(value))
+             if as_text else _measure(person, code, value, unit))
+    assert later.measurement_id > kept.measurement_id
 
     assert float(getattr(_refresh(person), field)) == readable[1]
     # The date witness names the row the reader took.
@@ -285,6 +289,8 @@ def test_a_clearance_with_two_units_needs_the_number_as_sent(
     # The concept may name a unit the field does not convert.
     ('serum_calcium_mg_dl', '2000-8', 92.18, 'mmol/L', 'mg/L', '2.3', None),
     ('serum_calcium_mg_dl', '2000-8', 2.3, 'mmol/L', 'mg/L', '2.3', '9.2'),
+    # A text promop cannot read: the concept is not its unit.
+    ('serum_calcium_mg_dl', '2000-8', 4.6, 'mEq/L', 'mmol/L', '4.6', None),
 ])
 def test_text_and_concept_in_two_units_need_the_number_as_sent(
         routing, field, code, stored, text, concept, sent, expected):
@@ -342,10 +348,11 @@ def test_a_newest_result_with_no_number_stops_the_fields_other_codes(
     assert selected_lab_measurements(person, [field])[field] == newest
 
 
-def test_a_comment_is_not_a_result():
+@pytest.mark.parametrize('comment', ['hemolyzed, see comment', '2nd sample hemolyzed'])
+def test_a_comment_is_not_a_result(comment):
     person = PersonFactory()
     _measure(person, '718-7', 8.0, 'g/dL', day=OLD)
-    _measure(person, '718-7', None, value_as_string='hemolyzed, see comment')
+    _measure(person, '59260-0', None, value_as_string=comment)
     assert _refresh(person).hemoglobin_g_dl == Decimal('8.0')
 
 
@@ -356,6 +363,7 @@ def test_a_comment_is_not_a_result():
     ((60, 'mL/min', '>'), NEW, False),              # rules out a low value
     ((1, 'mL/s', '>='), NEW, False),
     ((0.5, 'mL/s', '>'), NEW, None),                # above 30 may be below 40
+    ((39.98, 'mL/min', '>'), NEW, None),
     ((60, 'mL/min/1.73m2', '>'), NEW, None),
     ((25, 'milliliters per minute', None), NEW, True),
     ((25, 'mL/min/1.73m2', None), OLD, False),      # the eGFR is newer
@@ -369,9 +377,10 @@ def test_an_unreadable_clearance_is_not_answered_by_an_older_egfr(clearance, day
     assert _refresh(person).meets_crab is expected
 
 
-def test_an_edit_and_a_refresh_agree_beside_an_unreadable_clearance():
+def test_an_entered_egfr_answers_from_the_refresh_that_dates_it():
     """An edit does not know the day of the eGFR it carries (it can be entered
-    for an earlier one), so the refresh, which does, decides."""
+    for an earlier one). While it is pending the arm stays unknown; the refresh
+    that reads its projected fact compares the days."""
     from omop_core.services.patient_record_service import recompute_patient_record_fields
 
     person = PersonFactory()
@@ -407,8 +416,8 @@ def test_another_additional_concept_is_still_read(
 
 
 def test_a_text_bound_is_read_through_the_curated_routing(lab_field_mappings):
-    """Also when the person has no numeric LOINC row at all. The checked-in
-    table does not list this code."""
+    """Also when the person has no numeric LOINC row at all: the older result
+    has a local concept. The checked-in table does not list this code."""
     from omop_core.models import FieldConceptMapping, FieldConceptMappingConcept
 
     mapping = FieldConceptMapping.objects.get(field_name='hemoglobin_g_dl')
@@ -417,7 +426,9 @@ def test_a_text_bound_is_read_through_the_curated_routing(lab_field_mappings):
     FieldConceptMappingConcept.objects.create(
         mapping=mapping, concept=concept, status='approved')
     person = PersonFactory()
-    _measure(person, 'Hemoglobin [Mass/volume] in Blood', 8.0, 'g/dL', day=OLD)
+    _measure(person, 'Hemoglobin [Mass/volume] in Blood', 8.0, 'g/dL', day=OLD,
+             measurement_concept=ConceptFactory(
+                 vocabulary=VocabularyFactory(vocabulary_id='LOCAL')))
     newest = _measure(person, '30313-1', None, 'g/dL', value_as_string='>8',
                       measurement_concept=concept)
     assert _refresh(person).hemoglobin_g_dl is None
@@ -510,9 +521,8 @@ def test_the_bulk_importer_keeps_a_comparator(tmp_path, monkeypatch, operator_lo
         ConceptFactory(concept_id=4172704, concept_code='>')
     row = _bulk_import(tmp_path, monkeypatch, _observation(
         '59260-0', 'Hemoglobin', {'value': 5, 'comparator': '>', 'unit': 'mmol/L'}))
-    assert row.value_as_string == '>5'
-    assert (row.value_as_number, row.operator_concept_id) == (
-        (Decimal('5'), 4172704) if operator_loaded else (None, None))
+    assert (row.value_as_string, row.value_as_number, row.operator_concept_id) == (
+        '>5', Decimal('5'), 4172704 if operator_loaded else None)
     assert _refresh(row.person).meets_crab is None
 
 
@@ -558,9 +568,8 @@ def test_a_fhir_upload_keeps_a_comparator(operator_loaded):
 
     row = _upload(_observation('59260-0', 'Hemoglobin', {
         'value': 5, 'comparator': '>', 'unit': 'mmol/L'}))
-    assert row.value_as_string == '>5'
-    assert (row.value_as_number, row.operator_concept_id) == (
-        (Decimal('5'), 4172704) if operator_loaded else (None, None))
+    assert (row.value_as_string, row.value_as_number, row.operator_concept_id) == (
+        '>5', Decimal('5'), 4172704 if operator_loaded else None)
     assert _refresh(row.person).hemoglobin_g_dl is None
 
     # A corrected, exact result clears the bound.
@@ -569,11 +578,51 @@ def test_a_fhir_upload_keeps_a_comparator(operator_loaded):
     assert _refresh(row.person).meets_crab is True
 
 
+@pytest.mark.parametrize('code, quantity', [
+    ({'text': 'Hemoglobin [Moles/volume] in Blood'}, (5, '>', 'mmol/L')),
+    ({'text': 'Creatinine [Moles/volume] in Serum or Plasma'}, (200, '<', 'umol/L')),
+    ({'text': 'creatinine'}, (3, '<', 'mg/dL')),
+])
+def test_an_uploaded_bound_is_one_whatever_names_the_lab(code, quantity):
+    """No operator concept is loaded and no LOINC code is sent; the name finds
+    the concept, or is itself the historical one."""
+    for molar, display, _value, _field in MOLAR_LABS:
+        ConceptFactory(concept_code=molar, concept_name=display,
+                       vocabulary=VocabularyFactory(vocabulary_id='LOINC'))
+    ConceptFactory(concept_code='LOCAL-CREA', concept_name='creatinine',
+                   vocabulary=VocabularyFactory(vocabulary_id='LOCAL'))
+    value, comparator, unit = quantity
+    row = _upload({**_observation('', '', {
+        'value': value, 'comparator': comparator, 'unit': unit}), 'code': code})
+    assert row.value_as_number == value
+    record = _refresh(row.person)
+    assert (record.hemoglobin_g_dl, record.serum_creatinine_mg_dl) == (None, None)
+    assert record.meets_crab is None
+
+
+def test_a_worded_bound_is_not_an_exact_light_chain():
+    """`<100 mg/L` beside a lambda of 1 is not a ratio of 100."""
+    person = PersonFactory()
+    _measure(person, '36916-5', 100, 'mg/L', value_as_string='<100')
+    _measure(person, '33944-0', 1, 'mg/L')
+    assert _refresh(person).meets_slim is not True
+
+
+def test_the_local_code_of_a_mapped_lab_keeps_its_bound(lab_field_mappings):
+    """Whatever code came in, the row's own wording says it is a bound."""
+    from omop_core.models import Concept
+
+    person = PersonFactory()
+    _measure(person, 'HGB', 5, 'g/dL', value_as_string='>5',
+             measurement_concept=Concept.objects.get(concept_code='718-7'))
+    assert _refresh(person).hemoglobin_g_dl is None
+
+
 @pytest.mark.parametrize('importer', ['upload', 'bulk'])
 def test_another_labs_bound_does_not_revive_an_older_result(
         importer, tmp_path, monkeypatch):
     """No operator concept is loaded, and ALT's reader skips a row without a
-    number: dropping it would make the 400 current again."""
+    number: an import that dropped it would make the 400 current again."""
     observation = _observation('1742-6', 'ALT', {
         'value': 5, 'comparator': '<', 'unit': 'U/L'})
     row = (_upload(observation) if importer == 'upload'

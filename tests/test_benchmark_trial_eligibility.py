@@ -366,11 +366,15 @@ def test_the_benchmark_reads_molar_codes_as_the_derivation_does(
     ('2164-2', 40, 'mL/min', 'creatinine_clearance_ml_min'),
     ('1975-2', 3, 'mg/dL', 'bilirubin_total_mg_dl'),
 ])
+@pytest.mark.parametrize('worded', [False, True])
 def test_the_benchmark_reads_a_stated_comparison_as_the_derivation_does(
-        code, value, unit, field):
+        code, value, unit, field, worded):
     person = PersonFactory(year_of_birth=1960)
     row = _measurement(person, code, value, unit)
-    row.operator_concept = ConceptFactory(concept_code='<')
+    if worded:
+        row.value_as_string = f'<{value}'
+    else:
+        row.operator_concept = ConceptFactory(concept_code='<')
     row.save()
 
     derived = _get_laboratory_data(person).get(field)
@@ -378,6 +382,18 @@ def test_the_benchmark_reads_a_stated_comparison_as_the_derivation_does(
     assert _fetch_omop_trial_row(person.person_id)[field] == (
         None if derived is None else Decimal(str(derived)))
     assert (derived is None) is (field != 'bilirubin_total_mg_dl')
+
+
+def test_the_benchmark_reads_a_converted_molar_row_as_the_derivation_does():
+    """Converted within one property on load: 2.3 mmol/L stored as umol/L."""
+    person = PersonFactory(year_of_birth=1960)
+    row = _measurement(person, '2000-8', 2300, 'mmol/L')
+    row.unit_concept = ConceptFactory(
+        concept_code='umol/L', vocabulary=VocabularyFactory(vocabulary_id='UCUM'))
+    row.value_source_value = '2.3'
+    row.save()
+    assert _get_laboratory_data(person)['serum_calcium_mg_dl'] == Decimal('9.2')
+    assert _fetch_omop_trial_row(person.person_id)['serum_calcium_mg_dl'] == Decimal('9.2')
 
 
 def test_a_source_only_row_still_names_its_measurement():

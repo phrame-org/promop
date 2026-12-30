@@ -177,9 +177,11 @@ _CRAB_LAB_FIELDS = frozenset({
     HEMOGLOBIN_CANONICAL, _SERUM_CALCIUM_FIELD, CREATININE_CANONICAL,
     _CLEARANCE_FIELD, _EGFR_FIELD,
 })
-#: A result kept only as text: ``(comparator, number)``. ``>5`` is what an import
-#: stores for a bound when no operator concept is loaded.
-_TEXT_RESULT = re.compile(r'^\s*=?([<>\u2264\u2265]?)=?\s*(\.?[0-9][0-9.]*)')
+#: A comparison as an import words it, ``>5``: ``(comparator, number)``. It is all
+#: that says so when no operator concept is loaded.
+_TEXT_BOUND = re.compile(r'^\s*=?([<>\u2264\u2265])=?\s*(\.?[0-9][0-9.]*)')
+#: A text that is a number and nothing else, not "2nd sample".
+_TEXT_NUMBER = re.compile(r'^\s*\.?[0-9][0-9.]*\s*$')
 #: IMWG's filtration threshold, mL/min.
 _CRAB_FILTRATION_FLOOR = Decimal('40')
 
@@ -267,14 +269,14 @@ def _states_unreadable_result(measurement) -> bool:
         return False
     if getattr(measurement, 'value_unproven', False):
         return True
-    text = _TEXT_RESULT.match(measurement.value_as_string or '')
-    return text is not None and bool(
-        text.group(1) or _names_unit_required_code(measurement))
+    text = measurement.value_as_string or ''
+    return _TEXT_BOUND.match(text) is not None or (
+        _TEXT_NUMBER.match(text) is not None and _names_unit_required_code(measurement))
 
 
 def _excludes_low_clearance(measurement) -> bool:
     """Whether a clearance states a lower bound that rules CRAB's < 40 out."""
-    text = _TEXT_RESULT.match(measurement.value_as_string or '')
+    text = _TEXT_BOUND.match(measurement.value_as_string or '')
     comparator = _measurement_operator(measurement) or (text and text.group(1))
     if comparator not in ('>', '>=', '\u2265'):
         return False
@@ -284,10 +286,12 @@ def _excludes_low_clearance(measurement) -> bool:
     _reported, unit_code = _resolve_reported_unit(
         measurement, clearance_units.normalize_unit, clearance_units.DEFAULT_UNIT,
         needs_proof=clearance_units.UNIT_FACTORS)
-    if unit_code is None:
+    factor = clearance_units.UNIT_FACTORS.get(unit_code)
+    number = _decimal_or_none(value)
+    if factor is None or number is None:
         return False
-    _recognised, bound = clearance_units.canonical_from_source(value, unit_code)
-    return bound is not None and bound >= _CRAB_FILTRATION_FLOOR
+    # Unrounded: >39.98 is not >= 40.
+    return number * factor >= _CRAB_FILTRATION_FLOOR
 
 
 def _filtration_field(measurement, code_fields):
@@ -340,10 +344,10 @@ def _uninformative_last_in_day(measurements, code_fields):
         field = _crab_lab_field(row, code_fields)
         if field is None:
             return False
-        if row.value_as_number is None:
-            return getattr(row, 'value_unproven', False)
         if _operator_is_bounded(row):
             return False
+        if row.value_as_number is None:
+            return True
         if field in _FILTRATION_READERS:
             return _FILTRATION_READERS[field](row) is None
         return _CRAB_UNIT_READERS[field](row)[1] is None
@@ -383,11 +387,13 @@ def _resolve_reported_unit(measurement, normalize, default, needs_proof=()):
         code = normalize(text)
         if code is None:
             code = normalize(unit_code(text))
-        if (code is not None and concept_unit is not None
-                and (code in needs_proof or _names_unit_required_code(measurement))
-                and normalize(concept_unit) != code
+        molar = _names_unit_required_code(measurement)
+        if (concept_unit is not None and (molar or code in needs_proof)
                 and unit_code(concept_unit) != unit_code(text)
-                and not number_is_as_sent(measurement)):
+                and (code is None or normalize(concept_unit) != code)
+                # As sent, the number is in the text's unit: the concept cannot
+                # name it for a text that is unreadable ("mEq/L" calcium).
+                and (code is None or not number_is_as_sent(measurement))):
             return text, None
         if code is not None or concept_unit is None:
             return text, code
@@ -512,8 +518,17 @@ def _crab_bound(field, raw, unit_code):
 
 
 def _operator_is_bounded(measurement):
-    """True when the row states a comparison other than exact equality."""
-    return _measurement_operator(measurement) not in (None, '=')
+    """True when the row states a comparison other than exact equality.
+
+    By its operator concept, else by its wording: an import that finds no
+    operator concept loaded keeps the number and says ``>5`` in the text. Read
+    here rather than decided by each import, which cannot tell what lab a local
+    code or a display name will turn out to be (#3423 review).
+    """
+    operator = _measurement_operator(measurement)
+    if operator is not None:
+        return operator != '='
+    return _TEXT_BOUND.match(getattr(measurement, 'value_as_string', None) or '') is not None
 
 
 def _remember_crab_bounds(ranges_out, field, measurement, value, unit_code,
@@ -1064,20 +1079,6 @@ def resolve_lab_code_fields(
     return code_fields
 
 
-def crab_lab_identifiers() -> frozenset[str]:
-    """The LOINC codes and display names that feed ``_CRAB_LAB_FIELDS``.
-
-    For an import that cannot store a comparison: it drops the number only
-    under these. The readers of every other lab skip a row without a number, so
-    an older result would become current there.
-    """
-    return frozenset(
-        [code for code, (field, _) in resolve_lab_code_fields().items()
-         if field in _CRAB_LAB_FIELDS]
-        + [name for name, field in _SOURCE_VALUE_LAB_FIELDS.items()
-           if field in _CRAB_LAB_FIELDS])
-
-
 def _lab_routing(snapshot: 'OmopSnapshot') -> dict[str, tuple[str, Callable]]:
     """``resolve_lab_code_fields`` for a snapshot, resolved once per refresh.
 
@@ -1400,7 +1401,8 @@ def selected_lab_measurements(
                  .first())
     code_fields = resolve_lab_code_fields(
         [loinc_row] if loinc_row else
-        loinc_rows.filter(value_as_string__regex=_TEXT_RESULT.pattern)
+        loinc_rows.filter(Q(value_as_string__regex=_TEXT_BOUND.pattern)
+                          | Q(value_as_string__regex=_TEXT_NUMBER.pattern))
         .select_related('measurement_concept'))
     rows = list(Measurement.objects
                 .annotate(concept_name_key=Lower(Trim(

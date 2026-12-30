@@ -1,8 +1,11 @@
 """Generated histories of the five labs CRAB reads (#3423).
 
-Whatever the rows of a lab look like, the derived number is one the lab stated
-on the newest day it stated anything, and the lab witness names its row. The
-seeds are fixed, so a failure reproduces.
+The derived number is one the lab stated on the newest day it stated anything;
+a readable result of that day is not lost to an unreadable one; and the lab
+witness names the row. The seeds are fixed, so a failure reproduces.
+
+Not generated: a mass code whose unit text and unit concept are mass and moles.
+It is read by its text without proof, as before #3423.
 """
 import random
 from datetime import date, timedelta
@@ -43,8 +46,11 @@ KINDS = ['plain', 'plain', 'concept', 'converted', 'converted', 'no unit',
 
 
 def _row(rnd, field, code, ucum, operators):
-    """``(columns, true value, readable)``: readable is None for "may be either"
-    and ``'nothing'`` when the row states no result."""
+    """``(columns, true value, readable)``.
+
+    readable is True, False (no readable unit), ``'bound'``, ``'either'`` (a
+    converted row, provable or not) or ``'nothing'`` (no result stated).
+    """
     _codes, (low, high), units, others, _places = LABS[field]
     true = rnd.uniform(low, high)
     unit = rnd.choice(list(units))
@@ -64,7 +70,7 @@ def _row(rnd, field, code, ucum, operators):
         factor = {**units, **others}[stored]
         row.update(value_as_number=round(true * factor, 5), unit_concept=ucum[stored],
                    value_source_value=rnd.choice([str(sent), '']))
-        return row, true, None
+        return row, true, 'either'
     if kind == 'no unit':
         if code not in MOLAR:
             row['value_as_number'] = round(true, 3)
@@ -75,10 +81,14 @@ def _row(rnd, field, code, ucum, operators):
         return row, true, False
     if kind == 'operator':
         row['operator_concept'] = operators[rnd.choice('<>')]
-        return row, true, False
-    if kind == 'text bound' or (kind == 'text number' and code in MOLAR):
-        comparator = rnd.choice(['<', '>', '<= ']) if kind == 'text bound' else ''
-        row.update(value_as_number=None, value_as_string=f'{comparator}{sent}')
+        return row, true, 'bound'
+    if kind == 'text bound':
+        # An import with no operator concept keeps the number or drops it.
+        row.update(value_as_number=rnd.choice([None, sent]),
+                   value_as_string=f"{rnd.choice(['<', '>', '<= '])}{sent}")
+        return row, true, 'bound'
+    if kind == 'text number' and code in MOLAR:
+        row.update(value_as_number=None, value_as_string=str(sent))
         return row, true, False
     if kind == 'comment':
         row.update(value_as_number=None, value_as_string='see note')
@@ -121,11 +131,14 @@ def test_a_derived_crab_lab_is_a_result_of_its_newest_day(seed, lab_field_mappin
         tolerance = 0.06 if LABS[field][4] == 1 else 0.02
 
         def states(row):
-            return row[2] is not False and (
+            return row[2] in (True, 'either') and (
                 abs(float(value) - row[1]) <= tolerance + 0.004 * row[1])
 
         if value is None:
-            assert not newest or not all(row[2] is True for row in newest), detail
+            # An unproven conversion removes its whole test (#2249), so a day
+            # with one may lose a readable row of the same code.
+            assert not any(row[2] is True for row in newest) or any(
+                row[2] in ('bound', 'either') for row in newest), detail
             assert (witness is not None) is (field in data), detail
         else:
             numbers += 1

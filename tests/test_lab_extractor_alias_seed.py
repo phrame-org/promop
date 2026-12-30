@@ -293,6 +293,19 @@ def test_a_vocabulary_load_attaches_them_on_a_fresh_install(crab_mappings):
     assert '14682-9' in resolve_lab_code_fields()
 
 
+@pytest.mark.parametrize('attach', [_seed_molar, resolve_field_concept_mappings])
+@pytest.mark.parametrize('status, served', [('proposed', True), ('rejected', False)])
+def test_a_mapping_awaiting_approval_gets_its_molar_concept(
+        crab_mappings, attach, status, served):
+    """Routing reads it once the mapping is approved, with no later step."""
+    mapping = crab_mappings['hemoglobin_g_dl']
+    FieldConceptMapping.objects.filter(pk=mapping.pk).update(status=status)
+    attach()
+    assert mapping.additional_concepts.exists() is served
+    FieldConceptMapping.objects.filter(pk=mapping.pk).update(status='approved')
+    assert ('59260-0' in resolve_lab_code_fields()) is served
+
+
 def test_a_dry_run_counts_what_unresolved_mappings_would_get(crab_mappings):
     FieldConceptMapping.objects.update(concept=None)
     for mapping in crab_mappings.values():
