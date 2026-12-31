@@ -197,8 +197,8 @@ matching engine; and a patient-portal application, not publicly released, which 
 interface at runtime as a Module Federation remote. Sharing one derivation eliminated a class of bugs in
 which applications disagreed about the same patient.
 
-The project has been developed in the open, in a public GitHub repository, since September 2025: roughly 1,900
-commits, more than 700 pull requests, five tagged versions (v1.0.0–v1.4.0) with a
+The project has been developed in the open, in a public GitHub repository, since September 2025: roughly 3,100
+commits, more than 1,700 pull requests, five tagged versions (v1.0.0–v1.4.0) with a
 changelog, Zenodo-archived releases, and continuous integration running two backend test suites
 and the frontend suite on every pull request. Four developers have contributed code (see
 *Acknowledgements*), and changes land through reviewed pull requests. With the synthetic generators, archived benchmark cohort, and Docker Compose setup, the software can be installed, exercised, and benchmarked without real
