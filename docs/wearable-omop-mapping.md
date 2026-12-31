@@ -1062,7 +1062,9 @@ date it covers, by either rule, the older rows of earlier exports are removed,
 and among rows dated by night the larger day total stands. `.fit` files are
 pieces of a day and still stack: an older row is removed only when it is exactly
 what the same data was stored as, and a day the Garmin Connect sync or push
-holds is left to it unless the file has more. Deleting the newer export does not
+holds is left to it unless the file has more. An export leaves sleep alone on a
+day the phone sync holds and on the day after it: the sync may have filed a
+night under either date. Deleting the newer export does not
 bring the replaced rows back.
 
 ---

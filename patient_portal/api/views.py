@@ -5736,9 +5736,31 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                 drop(row[0], row[1])
                 existing_keys.discard(('sleep_duration', day, row[2]))
 
+        # A phone sync may have filed a night under either date, so its row for
+        # a day can hold part of the next day's night. An export leaves both
+        # days' sleep as it is: replacing or adding there loses a night or
+        # counts one twice.
+        phone_days = set()
+        if whole_nights and slept:
+            for metric_key, day in self._synced_days(
+                    person, device_type, (days[0] - timedelta(days=1), days[1])):
+                if metric_key == 'sleep_duration':
+                    held_day = _date.fromisoformat(day)
+                    phone_days.update((held_day, held_day + timedelta(days=1)))
+        # (date) -> the stored row that already says what this upload does.
+        unchanged = {}
+
         if whole_nights:
-            for day in {s.date for s in (*slept, *superseded)}:
-                outdated(day, old_rows.pop(day, []))
+            new_values = {s.date: round(s.value, 2) for s in slept}
+            for day in {s.date for s in (*slept, *superseded)} - phone_days:
+                rows = old_rows.pop(day, [])
+                # A row that needs no change is kept: rewriting it would leave the
+                # earlier upload's history naming a row that is gone, and deleting
+                # that upload would then take the new one for the same row moved.
+                same = next((r for r in rows if round(r[2], 2) == new_values.get(day)), None)
+                if same is not None:
+                    unchanged[day] = same
+                outdated(day, [r for r in rows if r is not same])
         else:
             current = {(s.date, round(s.value, 2)) for s in slept}
             for old in superseded:
@@ -5768,6 +5790,10 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
             table = code.table
             day_rows = wearable_rows.get((sample.metric_key, sample.date), ())
             summed = sample.metric_key in CUMULATIVE_METRICS
+
+            if sample.metric_key == 'sleep_duration' and sample.date in phone_days:
+                duplicates_skipped += 1
+                continue
 
             synced_row = synced_days.get((sample.metric_key, sample.date.isoformat()))
             if synced_row is not None:
@@ -5903,6 +5929,9 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                 entry['row_table'] = table
             if from_file and s.metric_key == 'sleep_duration':
                 entry['night'] = True       # dated by wake date
+                kept = unchanged.get(s.date)
+                if row is None and kept is not None:
+                    entry['row_table'], entry['row_id'] = kept[0], kept[1]
             sample_summary.append(entry)
         WearableUpload.objects.create(
             person=person,
@@ -6024,7 +6053,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                     key = (entry.get('row_table'), entry['row_id'])
                     if not own:
                         others.add(key)
-                    else:
+                    elif named.get(key) != 'night':     # once dated by night, it stays so
                         named[key] = ('night' if entry.get('night') else 'old') if a_file else 'sync'
                 elif own and a_file and isinstance(entry.get('value'), (int, float)):
                     values.add((str(entry.get('date')), round(entry['value'], 2)))

@@ -19153,6 +19153,37 @@ class WearableUploadEndpointTest(TestCase):
                             ('2024-07-02 21:00:00', '2024-07-02 23:00:00'))
         self.assertEqual(self._sleep_rows(), [('2024-07-02', 6.0), ('2024-07-03', 2.0)])
 
+    def test_an_export_leaves_the_sleep_the_phone_sync_holds(self):
+        from omop_core.services.wearable_parsers import WearableSample
+        from patient_portal.api.views import PatientRecordViewSet
+
+        # The sync filed two nights under the dates they began.
+        PatientRecordViewSet()._write_wearable_samples(
+            self.identity, self.person, 'apple',
+            [WearableSample('sleep_duration', date(2024, 7, 1), 8.0),
+             WearableSample('sleep_duration', date(2024, 7, 2), 6.0)],
+            'Open Wearables sync (iPhone) 2024-07', True, keep_larger=True)
+        held = [('2024-07-01', 8.0), ('2024-07-02', 6.0)]
+        self._upload_export(('2024-07-01 23:00:00', '2024-07-02 07:30:00'),
+                            ('2024-07-02 23:00:00', '2024-07-03 05:00:00'))
+        self.assertEqual(self._sleep_rows(), held)
+        # A night the sync holds nothing near is still the file's.
+        self._upload_export(('2024-07-09 23:00:00', '2024-07-10 05:00:00'))
+        self.assertEqual(self._sleep_rows(), held + [('2024-07-10', 6.0)])
+
+    def test_deleting_the_older_upload_after_uploading_again_keeps_a_changed_night_only(self):
+        from omop_core.models import WearableUpload
+
+        night = ('2024-07-02 01:00:00', '2024-07-02 07:00:00')       # the same date by either rule
+        self._upload_export(night, old_dating=True)
+        row = Observation.objects.get(person=self.person,
+                                      observation_concept=self.wearable_concepts['sleep_duration'])
+        self._upload_export(night)
+        self.assertEqual(self._sleep_rows(), [('2024-07-02', 6.0)])
+        newest = WearableUpload.objects.filter(person=self.person).order_by('-id').first()
+        entry = next(e for e in newest.sample_summary if e['metric'] == 'sleep_duration')
+        self.assertEqual((entry['row_id'], entry['night']), (row.pk, True))
+
     def test_a_fit_file_leaves_a_day_the_garmin_sync_holds_unless_it_has_more(self):
         from unittest import mock
         from django.core.files.uploadedfile import SimpleUploadedFile
