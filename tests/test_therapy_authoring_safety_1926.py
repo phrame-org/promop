@@ -265,13 +265,13 @@ def test_wrong_table_or_patient_events_never_become_composition(setup, wrong_per
 
 
 def test_same_drug_and_date_in_two_cancers_have_distinct_owned_facts():
-    from tests.test_lines_per_cancer import _concepts, _patient, _drug, PROSTATE
+    from tests.test_lines_per_cancer import _concepts, _patient, _drug, SECONDARY
 
     drugs = _concepts()
     person = _patient()
     kwargs = dict(line_number=1, drugs=[_drug(drugs, 'dexamethasone')], start_date=START)
     primary = author_therapy_line(person, **kwargs)
-    secondary = author_therapy_line(person, disease=PROSTATE, **kwargs)
+    secondary = author_therapy_line(person, disease=SECONDARY, **kwargs)
     assert primary.episode.pk != secondary.episode.pk
     assert set(primary.drug_exposure_ids).isdisjoint(secondary.drug_exposure_ids)
 
