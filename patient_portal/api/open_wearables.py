@@ -795,6 +795,42 @@ def wearable_section_summaries(request, user_id):
     return _json(wearable_section_summary.summaries(person, record, anchor))
 
 
+@csrf_exempt
+@require_http_methods(['GET', 'POST'])
+def ai_consent_state(request, user_id):
+    """The patient's permission for the AI-written notes, read or set from the phone.
+
+    ``GET`` and ``POST {"granted": bool}`` both answer ``{"available", "granted"}``
+    (``patient_portal.ai_consent``). A record that is switched off can still take
+    the permission away.
+    """
+    from django.core.exceptions import ValidationError
+
+    from patient_portal import ai_consent
+
+    if not open_wearables.enabled():
+        return _off()
+    device, refused = _device(request, user_id)
+    if refused is not None:
+        return refused
+    person = Person.objects.filter(open_wearables_connection=device.connection_id).first()
+    if person is None:
+        return _json({'detail': NOT_SIGNED_IN}, 401)
+    grant = None
+    if request.method == 'POST':
+        grant = (_small_body(request) or {}).get('granted')
+        if not isinstance(grant, bool):
+            return _json({'detail': 'granted must be true or false.'}, 400)
+    if grant is not False and not record_permitted(person):
+        return _json({'detail': 'This record is switched off.'}, 403)
+    if grant is not None:
+        try:
+            ai_consent.set_granted(person, grant)
+        except ValidationError as e:
+            return _json({'detail': e.messages[0]}, 400)
+    return _json(ai_consent.state(person))
+
+
 @require_http_methods(['GET'])
 def workout_list(request, user_id):
     """The phone's Workouts tab: each recorded activity of the last 90 days, newest first.

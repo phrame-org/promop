@@ -39,7 +39,9 @@ function usable(data: unknown): Insights | null {
  * to do more of or ease off. Writing them can take some seconds: an answer still being written is
  * asked for again, a few times. A deployment that cannot write them, no workouts, or a failure shows nothing.
  */
-export default function WorkoutInsights({ personId, refreshKey }: { personId?: number; refreshKey?: string }) {
+export default function WorkoutInsights({ personId, refreshKey, consentKey = '', off = false }: {
+  personId?: number; refreshKey?: string; consentKey?: string; off?: boolean;
+}) {
   // The tips, and whose they are: another person's are never shown.
   const [state, setState] = useState<{ personId?: number; insights: Insights | null }>({ insights: null });
 
@@ -73,10 +75,10 @@ export default function WorkoutInsights({ personId, refreshKey }: { personId?: n
       await read(PENDING_RETRIES);
     })();
     return () => { current = false; if (timer) clearTimeout(timer); };
-  }, [personId, refreshKey]);
+  }, [personId, refreshKey, consentKey]);
 
   const insights = personId != null && state.personId === personId ? state.insights : null;
-  if (!insights) return null;
+  if (off || !insights) return null;
   return (
     <section
       data-testid="workout-insights"

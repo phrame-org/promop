@@ -4,6 +4,8 @@ The Wearables tab shows a text bubble beside each section's name. Its words
 are written by Claude from the section's 30-day values and how the last week
 compares with the weeks before it.
 
+Only for a patient who has turned it on (``patient_portal.ai_consent``).
+
 What leaves this deployment is numbers under their field labels: no name, no
 identifier, no date, no diagnosis. Only approved values are sent, never a
 provisional one. The text is cached under a digest of exactly what was sent,
@@ -322,7 +324,10 @@ def summaries(person, record, anchor) -> dict:
     is not back by the deadline is left out; a failure is not tried again for
     two minutes.
     """
-    if not configured():
+    from patient_portal import ai_consent
+
+    # Without the patient's permission nothing is read, sent or served from the cache.
+    if not configured() or not ai_consent.granted(person):
         return {'available': False, 'sections': {}}
     values = stored_values(record)
     now = time.time()

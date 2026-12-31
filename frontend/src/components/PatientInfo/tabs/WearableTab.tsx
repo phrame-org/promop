@@ -11,6 +11,7 @@ import WearableSubTabs from './WearableSubTabs';
 import { SUB_TAB_KEYS, subTabId, subTabPanelId, type SubTabKey } from './subTabKeys';
 import WearableWorkouts from './WearableWorkouts';
 import SectionSummary, { SectionSummaryProvider } from './SectionSummary';
+import AiConsentCard from './AiConsentCard';
 import SortableMetricGrid from './SortableMetricGrid';
 import GarminAccountLink from './GarminAccountLink';
 import GarminConnectSync from './GarminConnectSync';
@@ -190,6 +191,14 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
     .map((name) => `${name}=${String((formData as Record<string, unknown>)[name])}`)
     .join('|');
   const chartKey = `${lastSync ?? ''}|${syncs}|${valuesKey}`;
+  // The patient's answer about AI-written notes, once they change it here: the notes and tips
+  // are read again, or taken down. The server holds the permission and enforces it.
+  const [aiChoice, setAiChoice] = useState<{ changes: number; granted?: boolean }>({ changes: 0 });
+  const onAiChoice = useCallback(
+    (granted: boolean) => setAiChoice((held) => ({ changes: held.changes + 1, granted })), [],
+  );
+  const aiOff = ownRecord && aiChoice.granted === false;
+  const aiKey = String(aiChoice.changes);
   // The device setup panels (phone app, Garmin, Oura, WHOOP) stay out of sight
   // until the gear is pressed, so the page opens on the patient's data. They
   // open by themselves when the browser comes back from a Garmin, Oura or WHOOP
@@ -454,7 +463,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
 
   return (
     <WearableMetricProvider value={{ personId, onOpenOmopRows, canOpenMappings, inlineCharts: true, refreshKey: chartKey }}>
-    <SectionSummaryProvider personId={personId} refreshKey={lastSync}>
+    <SectionSummaryProvider personId={personId} refreshKey={lastSync} consentKey={aiKey} off={aiOff}>
     <KeyMetricsProvider>
     <div className="relative">
       {/* A refusal to delete an upload is told here; the Oura section tells its own. */}
@@ -592,6 +601,8 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
         </p>
       </div>
 
+      {ownRecord && <AiConsentCard onChange={onAiChoice} />}
+
       <KeyMetricsStrip values={formData as Record<string, unknown> | undefined} />
 
       {/* What a person can act on first: movement and sleep, then body, then
@@ -599,7 +610,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
       <WearableSubTabs tabs={subTabs} selected={shown} onSelect={selectTab} />
       <div role="tabpanel" id={subTabPanelId(shown)} aria-labelledby={subTabId(shown)} tabIndex={0}>
 
-      {shown === 'workouts' && <WearableWorkouts key={personId} personId={personId} refreshKey={chartKey} />}
+      {shown === 'workouts' && <WearableWorkouts key={personId} personId={personId} refreshKey={chartKey} consentKey={aiKey} insightsOff={aiOff} />}
 
       {shown === 'activity' && (
       <Section title="Activity & Energy (30-Day)" aside={<SectionSummary section="activity" />}>
