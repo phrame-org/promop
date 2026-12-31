@@ -865,8 +865,7 @@ def project_single_value(person, field_name, value, projection, *, acknowledge_e
                 replaces_bound = _operator_is_bounded(instance)
                 # Read before the unit below changes what the bounds are in.
                 moved_range = reference_range_in_unit(
-                    instance, field_name, unit_source,
-                    assumed=None if projection.get('unit_from') else unit_source)
+                    instance, field_name, unit_source)
             if replaces_bound:
                 answer_fields += ('operator_concept_id',)
             previous = {f: getattr(instance, f) for f in answer_fields} if val_num else {}

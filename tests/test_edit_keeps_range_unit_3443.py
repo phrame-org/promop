@@ -20,8 +20,9 @@ from tests.factories import (
 pytestmark = pytest.mark.django_db
 
 HEMOGLOBIN, CALCIUM = 'hemoglobin_g_dl', 'serum_calcium_mg_dl'
+PLATELETS = 'platelet_count_thousand_per_ul'
 CODES = {HEMOGLOBIN: ('718-7', 'g/dL'), CALCIUM: ('17861-6', 'mg/dL'),
-         'platelet_count_thousand_per_ul': ('777-3', '10*3/uL'),
+         PLATELETS: ('777-3', '10*3/uL'),
          'ldh_u_l': ('2532-0', 'U/L')}
 #: The rest of a negative CRAB work-up.
 NORMAL = {
@@ -136,22 +137,28 @@ def test_a_range_whose_unit_cannot_be_shown_is_dropped(extra):
 def test_a_row_with_no_unit_is_in_the_unit_its_reader_assumes():
     row = _import(HEMOGLOBIN, 13, '', low=12, high=16)
     assert _edit(row, HEMOGLOBIN, 12.5) == (12, 16)
-    platelets = _import('platelet_count_thousand_per_ul', 200, '', low=150, high=400)
-    assert _edit(platelets, 'platelet_count_thousand_per_ul', 210) == (150, 400)
 
 
-def test_other_labs_convert_or_drop_their_range():
-    field = 'platelet_count_thousand_per_ul'
-    row = _import(field, 200000, '/uL', low=150000, high=400000)
-    assert _edit(row, field, 210) == (150, 400)
-    row = _import(field, 200, 'furlongs', low=150, high=400)
-    assert _edit(row, field, 210) == (None, None)
-
-
-def test_a_pair_edit_moves_the_range_into_the_units_of_the_pair():
-    """The pair's value column edits the same row, in the unit the pair states."""
-    from omop_core.services.patient_record_service import reference_range_in_unit
+def test_the_range_moves_into_whatever_unit_the_mapping_writes():
     row = _import(HEMOGLOBIN, 13, 'g/dL', low=12, high=16)
-    assert reference_range_in_unit(row, 'hemoglobin_level', 'g/L') == (120, 160)
-    row = _import(HEMOGLOBIN, 13, '', low=12, high=16)
-    assert reference_range_in_unit(row, 'hemoglobin_level', 'g/L') == (120, 160)
+    assert _edit(row, HEMOGLOBIN, 125, unit='g/L') == (120, 160)
+
+
+def test_another_lab_converts_its_range_between_related_units():
+    row = _import(PLATELETS, 200000, '/uL', low=150000, high=400000)
+    assert _edit(row, PLATELETS, 210) == (150, 400)
+
+
+@pytest.mark.parametrize('field, unit', [
+    (PLATELETS, 'x10E3/uL'), (PLATELETS, 'K/cu mm'), (PLATELETS, ''), ('ldh_u_l', 'IU/L'),
+])
+def test_another_lab_keeps_a_range_whose_unit_is_only_spelled_differently(field, unit):
+    """Nothing shows these units differ, and dropping a right range loses data."""
+    row = _import(field, 200, unit, low=150, high=400)
+    assert _edit(row, field, 210) == (150, 400)
+
+
+def test_a_placeholder_limit_that_does_not_fit_does_not_stop_the_edit():
+    row = _import(PLATELETS, 200, '10*3/uL', low=150, high=Decimal('99999999'))
+    assert _edit(row, PLATELETS, 210000, unit='/uL') == (150000, None)
+    assert row.value_as_number == 210000

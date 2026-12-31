@@ -519,48 +519,47 @@ def _crab_bound(field, raw, unit_code):
     return bound if recognised else None
 
 
-def reference_range_in_unit(measurement, field, unit, assumed=None):
+def reference_range_in_unit(measurement, field, unit):
     """The row's ``(range_low, range_high)`` for a number about to be in *unit*.
 
     For a writer that replaces a result's number and unit in place: a range left
     in the old unit is compared with the new number (12.5 g/dL against an LLN of
-    120 g/L is anemia, #3443). Call it before changing the row. A bound means
-    after the edit what it meant to the reader before it; one whose unit cannot
-    be shown or converted is None, so the fixed threshold decides alone.
-    ``field`` is the column edited, a canonical one or the value of its pair;
-    ``assumed`` is the unit its reader takes for a row that states none.
+    120 g/L is anemia, #3443). Call it before changing the row.
+
+    Hemoglobin and calcium decide CRAB by their range, so a bound means after
+    the edit what it meant to that reader before it; one whose unit it cannot
+    read is None, and the fixed threshold decides alone. For any other lab the
+    range moves when ``UNIT_GROUPS`` relates the two units and is otherwise left
+    as it is: units it does not relate are often one unit spelled two ways
+    ("IU/L" and "U/L", "x10E3/uL" and "10*3/uL"), and the range is then right.
     """
     from omop_core.services.canonical_units import (
-        convert_bound, is_unproven, measurement_range_in_source_unit,
-        measurement_stored_unit, unit_code, value_in_source_unit,
+        convert_bound, measurement_range_in_source_unit, measurement_stored_unit,
+        unit_code, units_are_related, value_in_source_unit,
     )
     bounds = measurement.range_low, measurement.range_high
+    stored = measurement_stored_unit(measurement)
+    same_unit = bool(stored and unit) and unit_code(stored) == unit_code(unit)
     if bounds == (None, None):
         return bounds
-    if is_unproven(measurement):
-        return None, None
-    stored = measurement_stored_unit(measurement)
-    if stored and unit and unit_code(stored) == unit_code(unit):
-        return bounds
-    canonical = next((name for name, pair in _CRAB_PAIR_FIELDS.items()
-                      if field in (name, pair[0])), field)
-    if canonical not in _CRAB_RELATIVE_LOW and canonical not in _CRAB_RELATIVE_HIGH:
-        stored = stored or assumed
-        if not stored and not unit:
+    if field not in _CRAB_RELATIVE_LOW and field not in _CRAB_RELATIVE_HIGH:
+        if same_unit or not units_are_related(stored, unit):
             return bounds
         return tuple(convert_bound(bound, stored, unit) for bound in bounds)
     # Read them as the CRAB reader does: same unit rules, same factors.
     read = copy.copy(measurement)
     read.range_low, read.range_high = measurement_range_in_source_unit(measurement)
     read.value_as_number = value_in_source_unit(measurement)
-    old_code = _CRAB_UNIT_READERS[canonical](read)[1]
-    new_code = _CRAB_UNIT_READERS[canonical](Measurement(unit_source_value=unit))[1]
-    one = _crab_bound(canonical, 1, new_code) if new_code else None
+    old_code = _CRAB_UNIT_READERS[field](read)[1]
+    new_code = _CRAB_UNIT_READERS[field](Measurement(unit_source_value=unit))[1]
+    one = _crab_bound(field, 1, new_code) if new_code else None
     if not old_code or not one:
         return None, None
+    if same_unit:
+        return bounds
 
     def moved(bound):
-        bound = _crab_bound(canonical, bound, old_code)
+        bound = _crab_bound(field, bound, old_code)
         return None if bound is None else convert_bound(bound / one, unit, unit)
 
     return moved(read.range_low), moved(read.range_high)

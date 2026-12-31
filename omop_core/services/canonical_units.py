@@ -545,17 +545,25 @@ def measurement_range_in_source_unit(measurement):
     return restore(measurement.range_low), restore(measurement.range_high)
 
 
+def units_are_related(source, target):
+    """Whether ``UNIT_GROUPS`` holds both units in one property."""
+    return bool(source and target
+                and _find_property(unit_code(source), unit_code(target)))
+
+
 def convert_bound(bound, source, target):
-    """A reference bound in *target* at the column's scale, None when unprovable."""
-    if bound is None or not source or not target:
+    """A reference bound in *target* at the column's scale, for related units.
+
+    None when there is no bound or its conversion does not fit the column: a
+    placeholder upper limit must not stop the result itself from being saved.
+    """
+    if bound is None:
         return None
-    source, target = unit_code(source), unit_code(target)
-    if source != target:
-        try:
-            bound = convert(bound, source, target, _find_property(source, target))
-        except ValueError:
-            return None
-    return _as_stored(bound)
+    if unit_code(source) != unit_code(target):
+        bound = convert(bound, source, target,
+                        _find_property(unit_code(source), unit_code(target)))
+    bound = _as_stored(bound)
+    return bound if bound is not None and abs(bound) < _STORED_LIMIT else None
 
 
 # ---------------------------------------------------------------------------
