@@ -23,7 +23,9 @@ HEMOGLOBIN, CALCIUM = 'hemoglobin_g_dl', 'serum_calcium_mg_dl'
 PLATELETS = 'platelet_count_thousand_per_ul'
 CODES = {HEMOGLOBIN: ('718-7', 'g/dL'), CALCIUM: ('17861-6', 'mg/dL'),
          PLATELETS: ('777-3', '10*3/uL'),
-         'ldh_u_l': ('2532-0', 'U/L')}
+         'ldh_u_l': ('2532-0', 'U/L'),
+         'serum_creatinine_mg_dl': ('2160-0', 'mg/dL'),
+         'bilirubin_total_mg_dl': ('1975-2', 'mg/dL')}
 #: The rest of a negative CRAB work-up.
 NORMAL = {
     HEMOGLOBIN: ('718-7', 13.0, 'g/dL'), CALCIUM: ('17861-6', 9.4, 'mg/dL'),
@@ -156,6 +158,29 @@ def test_another_lab_keeps_a_range_whose_unit_is_only_spelled_differently(field,
     """Nothing shows these units differ, and dropping a right range loses data."""
     row = _import(field, 200, unit, low=150, high=400)
     assert _edit(row, field, 210) == (150, 400)
+
+
+@pytest.mark.parametrize('field, value, low, high, edited', [
+    ('serum_creatinine_mg_dl', 80, 60, 110, 1.0),
+    ('bilirubin_total_mg_dl', 10, 3, 21, 3.0),
+])
+def test_another_lab_drops_a_range_in_a_unit_known_to_differ(field, value, low, high, edited):
+    """3.0 mg/dL bilirubin is not within 3-21 umol/L."""
+    row = _import(field, value, 'umol/L', low, high)
+    assert _edit(row, field, edited) == (None, None)
+
+
+def test_another_lab_drops_a_range_whose_unit_was_never_shown():
+    row = _import(PLATELETS, 200, '/uL', low=150000, high=400000, unit_concept=_ucum('10*3/uL'))
+    assert _edit(row, PLATELETS, 210) == (None, None)
+
+
+def test_a_calcium_converted_on_write_keeps_its_proven_range():
+    """95 mg/L stored as 9.5 mg/dL: the CRAB reader does not read mg/L."""
+    row = _import(CALCIUM, 9.5, 'mg/L', low=8.4, high=9.6,
+                  unit_concept=_ucum('mg/dL'), value_source_value='95')
+    assert _edit(row, CALCIUM, 10.8) == (Decimal('8.4'), Decimal('9.6'))
+    assert _crab(row) is True
 
 
 def test_a_placeholder_limit_that_does_not_fit_does_not_stop_the_edit():

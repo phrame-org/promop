@@ -529,23 +529,28 @@ def reference_range_in_unit(measurement, field, unit):
     Hemoglobin and calcium decide CRAB by their range, so a bound means after
     the edit what it meant to that reader before it; one whose unit it cannot
     read is None, and the fixed threshold decides alone. For any other lab the
-    range moves when ``UNIT_GROUPS`` relates the two units and is otherwise left
-    as it is: units it does not relate are often one unit spelled two ways
-    ("IU/L" and "U/L", "x10E3/uL" and "10*3/uL"), and the range is then right.
+    range moves between two units ``UNIT_GROUPS`` relates and is dropped between
+    two it knows and does not (umol/L and mg/dL). It stays when promop does not
+    know one of them: that is often one unit spelled two ways ("IU/L" and "U/L",
+    "x10E3/uL" and "10*3/uL"), and the range is then right.
     """
     from omop_core.services.canonical_units import (
-        convert_bound, measurement_range_in_source_unit, measurement_stored_unit,
-        unit_code, units_are_related, value_in_source_unit,
+        convert_bound, is_known_unit, is_unproven, measurement_range_in_source_unit,
+        measurement_stored_unit, unit_code, units_are_related, value_in_source_unit,
     )
     bounds = measurement.range_low, measurement.range_high
-    stored = measurement_stored_unit(measurement)
-    same_unit = bool(stored and unit) and unit_code(stored) == unit_code(unit)
     if bounds == (None, None):
         return bounds
+    if is_unproven(measurement):
+        return None, None
+    stored = measurement_stored_unit(measurement)
+    if stored and unit and unit_code(stored) == unit_code(unit):
+        return bounds
     if field not in _CRAB_RELATIVE_LOW and field not in _CRAB_RELATIVE_HIGH:
-        if same_unit or not units_are_related(stored, unit):
-            return bounds
-        return tuple(convert_bound(bound, stored, unit) for bound in bounds)
+        if units_are_related(stored, unit):
+            return tuple(convert_bound(bound, stored, unit) for bound in bounds)
+        differ = is_known_unit(stored) and is_known_unit(unit)
+        return (None, None) if differ else bounds
     # Read them as the CRAB reader does: same unit rules, same factors.
     read = copy.copy(measurement)
     read.range_low, read.range_high = measurement_range_in_source_unit(measurement)
@@ -555,8 +560,6 @@ def reference_range_in_unit(measurement, field, unit):
     one = _crab_bound(field, 1, new_code) if new_code else None
     if not old_code or not one:
         return None, None
-    if same_unit:
-        return bounds
 
     def moved(bound):
         bound = _crab_bound(field, bound, old_code)
