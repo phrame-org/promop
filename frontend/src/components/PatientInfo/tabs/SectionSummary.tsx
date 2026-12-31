@@ -12,8 +12,10 @@ const SummaryContext = createContext<Notes>({});
  * appears when its note arrives. A deployment that cannot write them, or a
  * failure, shows nothing.
  */
-export function SectionSummaryProvider({ personId, refreshKey, children }: {
-  personId?: number; refreshKey?: string; children: ReactNode;
+export function SectionSummaryProvider({ personId, refreshKey, consentKey = '', off = false, children }: {
+  personId?: number; refreshKey?: string;
+  /** Changes when the patient changes their permission; `off` takes the notes down at once. */
+  consentKey?: string; off?: boolean; children: ReactNode;
 }) {
   // The notes, and whose they are: another person's are never shown.
   const [state, setState] = useState<{ personId?: number; notes: Notes }>({ notes: {} });
@@ -32,9 +34,9 @@ export function SectionSummaryProvider({ personId, refreshKey, children }: {
       if (current) setState({ personId, notes });
     })();
     return () => { current = false; };
-  }, [personId, refreshKey]);
+  }, [personId, refreshKey, consentKey]);
 
-  const notes = personId != null && state.personId === personId ? state.notes : {};
+  const notes = !off && personId != null && state.personId === personId ? state.notes : {};
   return <SummaryContext.Provider value={notes}>{children}</SummaryContext.Provider>;
 }
 

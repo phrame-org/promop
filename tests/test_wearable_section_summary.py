@@ -72,6 +72,13 @@ def claude(monkeypatch, settings):
     return SimpleNamespace(calls=calls, box=box)
 
 
+@pytest.fixture(autouse=True)
+def permitted(monkeypatch):
+    """These are about what is written once the patient has turned it on; tests/test_ai_consent.py
+    is about the permission itself."""
+    monkeypatch.setattr('patient_portal.ai_consent.granted', lambda person: True)
+
+
 def set_values(w, **values):
     PatientRecord.objects.filter(person=w['person']).update(**values)
 

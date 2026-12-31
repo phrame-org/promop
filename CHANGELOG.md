@@ -6,6 +6,13 @@ All notable changes to PRomop are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- **AI-written wearable notes and workout tips are now opt-in, off by default** — nothing about
+  a patient goes to Anthropic through them, and no cached note is shown, until the patient turns
+  them on (the Wearables tab, or the phone app through `sdk/users/<user_id>/ai-consent/`). Every
+  existing patient starts off. The answer is kept as the consent purpose `ai_insights`.
+
 ### Fixed
 
 - **A workout saved to a health store twice is listed once** (#3433) — an app that saves a

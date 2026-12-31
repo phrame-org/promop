@@ -1585,6 +1585,31 @@ spelling), `PatientSourceCodesTab.wearables.test.tsx`,
 
 ---
 
+## Wearables — AI Permission (Section Notes and Workout Tips)
+
+Both features below send a patient's figures to Anthropic, so both are **off until the
+patient turns them on** (`patient_portal/ai_consent.py`). The answer is the consent v2
+purpose `ai_insights` ([consent-v2.md](docs/consent-v2.md)): history, ledger, export and
+staff withdrawal as any permission. The purpose and its text 1.0 are created at the first
+grant, so there is no migration or data load; a deployment switches both features off by
+making the purpose inactive.
+
+- **The gate is in the services** (`summaries()`, `insights()`), so every route has it.
+  Without a grant nothing is read, sent or served from the cache, and the answer is the
+  existing `available: false` shape. A new path that sends patient data to an AI service
+  must ask `ai_consent.granted(person)` first.
+- **Routes**, both answering `{available, granted}` to `GET` and `POST {"granted": bool}`:
+  `/api/v1/ai-consent/` (the patient signed in, own record only; never staff or a token
+  delegated to an application) and `/api/v1/sdk/users/<user_id>/ai-consent/` (phone
+  token). `available` is false where no key is configured or the purpose is inactive.
+  A record that is off may still withdraw.
+- **The Wearables tab** shows the switch and its disclosure on the patient's own record
+  (`AiConsentCard.tsx`). **Change what is sent and you change the disclosure**, there and
+  in `ai_consent.TEXT` (a deployment that already created 1.0 needs a new version).
+
+Tests: `tests/test_ai_consent.py`, `patient_portal.tests.OpenWearablesEndpointTest`,
+`AiConsentCard.test.tsx`.
+
 ## Wearables — Section Summaries Written by Claude
 
 Beside each 30-day section's name on the Wearables tab is a text bubble: one or two

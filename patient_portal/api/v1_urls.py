@@ -7,6 +7,7 @@ from .loinc_axes import (
 )
 from .relevance import disease_relevance_view, relevance_signal_review, relevance_signals
 from .version import version_view
+from .ai_consent import own_ai_consent
 from . import garmin_oauth, open_wearables, oura_oauth, whoop_oauth
 from . import mapping_votes
 from .concept_to_code import (
@@ -262,6 +263,8 @@ urlpatterns = [
     re_path(r'^garmin/webhooks/(?P<secret>[^/]+)/?$', garmin_oauth.webhook, name='v1-garmin-webhook'),
     # An Oura account linked by OAuth, read on demand (#2900). The callback
     # answers with or without the final slash, as Oura is registered with one.
+    # The patient's permission for the AI-written Wearables notes and workout tips.
+    path('ai-consent/', own_ai_consent, name='v1-ai-consent'),
     path('oura/connection/', oura_oauth.connection, name='v1-oura-connection'),
     path('oura/oauth/start/', oura_oauth.oauth_start, name='v1-oura-oauth-start'),
     re_path(r'^oura/oauth/callback/?$', oura_oauth.oauth_callback, name='v1-oura-oauth-callback'),
@@ -294,6 +297,8 @@ urlpatterns = [
             name='v1-open-wearables-workouts'),
     re_path(r'^sdk/users/(?P<user_id>[0-9a-fA-F-]{36})/workout-insights/?$',
             open_wearables.workout_insight_notes, name='v1-open-wearables-workout-insights'),
+    re_path(r'^sdk/users/(?P<user_id>[0-9a-fA-F-]{36})/ai-consent/?$',
+            open_wearables.ai_consent_state, name='v1-open-wearables-ai-consent'),
     re_path(r'^sdk/users/(?P<user_id>[0-9a-fA-F-]{36})/logs/?$', open_wearables.logs,
             name='v1-open-wearables-logs'),
     re_path(r'^users/(?P<user_id>[0-9a-fA-F-]{36})/connections/(?P<provider>[A-Za-z_]{1,32})/?$',
