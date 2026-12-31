@@ -2233,7 +2233,9 @@ Reader: `omop_core/services/garmin_connect.py`. Writer, shared with
     saved key except a sync its patient starts; do not add a scheduled read
     as a side effect.
 - **Garmin's error text is not relayed** to the patient or the log; failures
-  are fixed wording by status (`GarminSyncError`): 400 a refused key, 429 a
+  are fixed wording by status (`GarminSyncError`): 400 a refused key (the key
+  exchange answering 401, 403 or 404; a 404 has its own wording and keeps a
+  saved key), 429 a
   rate limit, 424 Garmin unreachable or slow (not a 5xx, which is reported as
   this deployment's error), 502 an answer the reader cannot parse.
 - **The person, signed in, on their own record.** The action's
@@ -5587,7 +5589,8 @@ Run generator:
   or backend test results; code changes must pass the applicable application
   suites. `Security gates` remains a separate required check.
 - Root Markdown/reStructuredText/AsciiDoc, documentation under `docs/`, and
-  Markdown documentation under `.github/` qualify. Code, tests, configuration,
+  Markdown documentation under `.github/` qualify, as do `LICENSE`, `NOTICE` and
+  `CITATION.cff` (citation metadata). Code, tests, configuration,
   dependency files, and runtime data do not qualify, even when changed alongside
   docs. The three generated crossmap Markdown artifacts under `docs/` are runtime
   data and continue to require CI.

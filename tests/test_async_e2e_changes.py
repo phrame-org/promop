@@ -184,6 +184,8 @@ def test_shared_files_only_run_for_async_changes(monkeypatch, path, before, afte
     ["docs/utah-rhtp-technical-architecture-brief.md", "docs/utah-rhtp-brief.pdf"],
     ["docs/diagram.svg", "docs/screenshot.png", "docs/adr/evidence.txt"],
     [".github/PULL_REQUEST_TEMPLATE.md", "LICENSE"],
+    ["CITATION.cff"],
+    ["CITATION.cff", "paper.md"],
 ])
 def test_prose_and_documentation_assets_skip_application_ci(paths):
     assert filter_module.is_docs_only(paths)

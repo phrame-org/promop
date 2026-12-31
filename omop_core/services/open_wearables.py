@@ -40,11 +40,16 @@ overlap in time the one that arrived later stands (``apply_readings``). The
 times sit beside the values, under one key of their own, so that the release
 before this one still reads the day.
 
-**Nights are the exception** (#3309): time awake, time in bed and sleep
-efficiency are not sums of records but the union of the night's sleep spans, so
-those rows keep each span's start, end and source while the night is open
-(``apply_nights``). A night is attributed to its wake date, not to the day each
-span started as ``sleep_duration`` and the stages still are.
+**A night of sleep is attributed to its wake date** (``NIGHT_START_SHIFT``):
+time asleep, the stages, time awake, time in bed and efficiency all of one
+night are on one day, whichever side of midnight each record started. Records of
+nights a connection had already counted by the day they started keep that day
+(``date_as_counted``).
+
+**Nights are also counted differently** (#3309): time awake, time in bed and
+sleep efficiency are not sums of records but the union of the night's sleep
+spans, so those rows keep each span's start, end and source while the night is
+open (``apply_nights``).
 
 **Nothing here guesses.** A record type or unit this module does not know is
 counted and reported, never stored under a nearby meaning.
@@ -166,8 +171,7 @@ SLEEP_STAGE_METRICS = {'light': 'sleep_light_duration', 'deep': 'sleep_deep_dura
                        'rem': 'sleep_rem_duration'}
 #: Metrics the night's intervals give (#3309), each stored with its spans on the
 #: day the night is attributed to (``NIGHT_START_SHIFT``). ``sleep_night_asleep`` is
-#: internal (never written): the night's time asleep, on the night's day, which the
-#: existing ``sleep_duration`` (by the day each stage started) is not.
+#: internal (never written): the night's time asleep as the union of its spans.
 NIGHT_ASLEEP, NIGHT_AWAKE, NIGHT_IN_BED = 'sleep_night_asleep', 'sleep_awake', 'sleep_time_in_bed'
 NIGHT_SPAN_KINDS = {'asleep': NIGHT_ASLEEP, 'awake': NIGHT_AWAKE, 'in_bed': NIGHT_IN_BED}
 #: Spans kept from one body, separately from ``MAX_ITEMS``.
@@ -315,6 +319,9 @@ class Reading(NamedTuple):
     #: record with no length (a point) has ``end == start``. Passed by keyword.
     start: int = 0
     end: int = 0
+    #: A sleep reading's local start date, where ``day`` is its night's wake date
+    #: (``date_as_counted``); None for everything else.
+    started: date | None = None
 
 
 class Batch(NamedTuple):
@@ -678,21 +685,23 @@ class _Reader:
             self._span(name, record, start, end)
             self._seen_time(end)
             return
-        day = self._day(start, record)
-        if day is None:
+        started = self._day(start, record)
+        if started is None:
             self.rejected += 1
             return
+        # A nap on the last day taken has a wake date past it: it keeps its own day.
+        night = self._night(start, record) or started
         hours = (end - start).total_seconds() / 3600.0
         self._seen_time(end)
         self._span('asleep', record, start, end)
         covers = self._covers(start, end)
-        self._keep(Reading('sleep_duration', day, self._key(record, 'sleep', start, end, hours), hours,
-                           *_who(record), **covers))
+        self._keep(Reading('sleep_duration', night, self._key(record, 'sleep', start, end, hours), hours,
+                           *_who(record), **covers, started=started))
         stage_metric = SLEEP_STAGE_METRICS.get(stage.strip().lower())
         if stage_metric is not None:
-            self._keep(Reading(stage_metric, day,
+            self._keep(Reading(stage_metric, night,
                                self._key(record, 'sleep:' + stage_metric, start, end, hours), hours,
-                               *_who(record), **covers))
+                               *_who(record), **covers, started=started))
 
 
 def read_sync(body, device_type, *, time_zone='', today=None):
@@ -795,6 +804,48 @@ def watch_days_to_count(connection, readings, spans):
         return readings, spans
     return ([reading for reading in readings if (reading.metric_key, reading.day) not in left],
             tuple(span for span in spans if (NIGHT_SPAN_KINDS[span.kind], span.night) not in left))
+
+
+# ── Sleep counted before it was dated by night ──────────────────────────────
+
+def last_start_dated_night(connection):
+    """The last night ``connection`` may hold records of under the day they started.
+
+    Sleep and its stages were once filed under the day each record started, which
+    split a night across midnight. Those days cannot be re-dated: a closed day
+    has dropped its record keys, and the writer never lowers a summed day. So
+    the nights already begun keep the old rule, and a record of one that is sent
+    again meets the key it was counted under instead of being counted a second
+    time under the wake date.
+
+    Read once per connection (``sleep_dated_by_night_after``), before anything
+    is counted by night.
+    """
+    from django.db.models import Max, Q
+
+    from omop_core.models import OpenWearablesDay
+
+    last = OpenWearablesDay.objects.filter(connection=connection).aggregate(
+        started=Max('day', filter=Q(metric_key__in=('sleep_duration', *SLEEP_STAGE_METRICS.values()))),
+        night=Max('day', filter=Q(metric_key=NIGHT_ASLEEP)),
+    )
+    started, night = last['started'], last['night']
+    if started is None:
+        return EARLIEST_DAY - timedelta(days=1)
+    # Night rows have been dated by wake date all along: none later than this
+    # means no record of a later night has arrived.
+    if night is not None and night >= started:
+        return night
+    # No night rows to go by: what started on the last day may be the next night's.
+    return started + timedelta(days=1)
+
+
+def date_as_counted(readings, last_start_dated):
+    """*readings* with the sleep of nights up to ``last_start_dated`` on the day it
+    started (``last_start_dated_night``)."""
+    return [reading._replace(day=reading.started)
+            if reading.started is not None and reading.day <= last_start_dated else reading
+            for reading in readings]
 
 
 #: Record types kept per connection in ``unrecognized_types``.

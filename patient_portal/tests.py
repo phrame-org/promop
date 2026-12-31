@@ -37122,6 +37122,49 @@ class OpenWearablesEndpointTest(TestCase):
                                   token=tokens['access_token'])
         return response, used
 
+    def _sleep_days(self):
+        from omop_core.models import OpenWearablesDay
+        return dict(OpenWearablesDay.objects.filter(metric_key='sleep_duration').values_list('day', 'total'))
+
+    def _night_records(self, evening):
+        """23:00 to 07:00 in Denver, two stages either side of midnight."""
+        morning = evening + timedelta(days=1)
+        return [
+            {'id': f'light-{evening}', 'stage': 'light', 'zoneOffset': '-07:00',
+             'startDate': f'{evening}T23:00:00-07:00', 'endDate': f'{morning}T01:00:00-07:00'},
+            {'id': f'deep-{evening}', 'stage': 'deep', 'zoneOffset': '-07:00',
+             'startDate': f'{morning}T01:00:00-07:00', 'endDate': f'{morning}T07:00:00-07:00'},
+        ]
+
+    def test_a_night_across_midnight_is_stored_on_its_wake_date(self):
+        tokens = self._connect()
+        evening = self.day - timedelta(days=1)
+        response, _ = self._sync(tokens, sleep=self._night_records(evening))
+        self.assertEqual(response.status_code, 202, response.content)
+        self.assertEqual(self._sleep_days(), {self.day: 8.0})
+
+    def test_sleep_counted_by_start_date_is_not_counted_again_when_resent(self):
+        from omop_core.models import OpenWearablesConnection
+
+        from unittest import mock
+
+        tokens = self._connect()
+        evening = self.day - timedelta(days=1)
+        by_start = lambda readings, _last: [r._replace(day=r.started) if r.started else r for r in readings]
+        with mock.patch('omop_core.services.open_wearables.date_as_counted', by_start):
+            self._sync(tokens, sleep=self._night_records(evening))
+        before = {evening: 2.0, self.day: 6.0}
+        self.assertEqual(self._sleep_days(), before)
+        OpenWearablesConnection.objects.update(sleep_dated_by_night_after=None)   # as before the field
+
+        response, _ = self._sync(tokens, sleep=self._night_records(evening))
+        self.assertEqual(response.status_code, 202, response.content)
+        self.assertEqual(self._sleep_days(), before)
+        self.assertEqual(OpenWearablesConnection.objects.get().sleep_dated_by_night_after, self.day)
+
+        self._sync(tokens, sleep=self._night_records(self.day))
+        self.assertEqual(self._sleep_days(), {**before, self.day + timedelta(days=1): 8.0})
+
     def _values(self, metric_key, person=None, day=None):
         from omop_core.models import Measurement, Observation
         concept = self.wearable_concepts[metric_key]
@@ -37937,7 +37980,7 @@ class OpenWearablesEndpointTest(TestCase):
         # 01:00 to 07:15 in Denver, less a quarter of an hour awake.
         self.assertEqual(self._values('sleep_duration'), [6.0])
 
-    def test_a_stage_belongs_to_the_day_it_started_on_as_in_an_export(self):
+    def test_a_stage_belongs_to_the_night_it_is_part_of_as_in_an_export(self):
         tokens = self._connect()
         night = self.day.isoformat()
         self._sync(tokens, sleep=[
@@ -37945,8 +37988,8 @@ class OpenWearablesEndpointTest(TestCase):
             {'id': 'a', 'stage': 'light', 'startDate': f'{night}T06:00:00Z', 'endDate': f'{night}T07:30:00Z'},
             {'id': 'b', 'stage': 'deep', 'startDate': f'{night}T07:30:00Z', 'endDate': f'{night}T09:30:00Z'},
         ])
-        self.assertEqual(self._values('sleep_duration', day=self.day - timedelta(days=1)), [1.5])
-        self.assertEqual(self._values('sleep_duration'), [2.0])
+        self.assertEqual(self._values('sleep_duration', day=self.day - timedelta(days=1)), [])
+        self.assertEqual(self._values('sleep_duration'), [3.5])
 
     def test_a_late_evening_record_belongs_to_that_evening(self):
         tokens = self._connect(time_zone='America/Denver')
