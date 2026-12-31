@@ -20,6 +20,12 @@ first, so the preview runs the real refresh and throws the result away:
    need nothing extra: Django discards those registered in a block that rolls
    back.
 
+4. The provisional pass is skipped. It rewrites ``patient_record_provisional``
+   and ``patient_record_confidence`` from the saved record and changes nothing
+   in ``patient_record``, which is all the preview reports, so a person with
+   provisional data previews like anyone else. What a backfill would change in
+   those two tables is not previewed.
+
 The preview locks the record (``select_for_update``) before reading the stored
 values, and the refresh re-takes that lock in the same transaction; it is held
 only until the rollback, one person at a time, as the backfill holds it.
@@ -356,6 +362,18 @@ def _reported_name(field: str, defined: frozenset[str]) -> str:
     return field
 
 
+def _without_provisional_pass():
+    """Leave the provisional pair out of the previewed refresh (point 4 above).
+
+    The refresh imports the function when it calls it, so patching the module
+    attribute is enough. Patched process-wide, like the Celery guard.
+    """
+    return mock.patch(
+        'omop_core.services.provisional_record.write_provisional_pair',
+        lambda *args, **kwargs: None,
+    )
+
+
 @contextlib.contextmanager
 def _refresh_logging_silenced():
     """Drop every log record while the refresh runs.
@@ -405,7 +423,7 @@ def preview_record(record: PatientRecord,
                     stored_record = PatientRecord.objects.select_for_update().get(pk=record.pk)
                     stored = _values(stored_record)
                     pending = set(stored_record.user_edited_fields or [])
-                    with _refresh_logging_silenced():
+                    with _refresh_logging_silenced(), _without_provisional_pass():
                         refresh_patient_record(stored_record.person)
                     rederived = _values(PatientRecord.objects.get(pk=record.pk))
                 finally:

@@ -12,7 +12,9 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import connection
 
-from omop_core.models import Location, Measurement, PatientRecord, Person, RecordRevision
+from omop_core.models import (
+    Location, Measurement, PatientRecord, PatientRecordProvisional, Person, RecordRevision,
+)
 from omop_core.services import patient_record_service
 from omop_core.services.patient_record_service import (
     DERIVATION_VERSION, refresh_patient_record,
@@ -696,3 +698,29 @@ def test_the_preview_and_the_backfill_select_the_same_cohort(args, expected):
 def test_a_refusal_says_why(sql, reason):
     from omop_core.services.rederivation_preview import _refusal_reason
     assert _refusal_reason(sql) == reason
+
+
+def test_a_record_with_provisional_data_is_previewed_and_its_pair_left_alone(settings):
+    """The refresh rewrites a stored provisional pair; the preview skips that pass."""
+    settings.PROVISIONAL_DATA_ENABLED = True
+    record = _settled()
+    PatientRecordProvisional.objects.update_or_create(
+        person=record.person, defaults={'race': 'stored proposal'})
+    _stale(record, race='Black or African American')
+
+    document = _json()
+
+    assert document['errors'] == []
+    assert [row['field'] for row in document['changes']] == ['race']
+    assert PatientRecordProvisional.objects.get(person=record.person).race == 'stored proposal'
+
+
+def test_a_first_provisional_row_is_not_created_by_a_preview(settings):
+    settings.PROVISIONAL_DATA_ENABLED = True
+    record = _settled()
+    MeasurementFactory(person=record.person, confidence=55)
+    # Saving the row refreshes for real; start from a record with no pair yet.
+    PatientRecordProvisional.objects.filter(person=record.person).delete()
+
+    assert preview_record(record) is not None
+    assert not PatientRecordProvisional.objects.filter(person=record.person).exists()
