@@ -28,12 +28,21 @@ DATABASE_URL="postgresql://postgres@localhost:5432/promop_dev" DEBUG=True \
   .venv/bin/python manage.py migrate --noinput
 ```
 
-## 2. Start the backend
+## 2. Create an admin user and start the backend
+
+`import_fhir_bundle` (step 5) and the API both need a staff user. `setup_admin` creates one from
+`ADMIN_EMAIL` and `ADMIN_PASSWORD`; the examples below use these values.
 
 ```bash
-DATABASE_URL="postgresql://postgres@localhost:5432/promop_dev" \
-  ADMIN_PASSWORD=secret \
-  DEBUG=True \
+DATABASE_URL="postgresql://postgres@localhost:5432/promop_dev" DEBUG=True \
+  ADMIN_EMAIL=admin@example.com ADMIN_PASSWORD=secret \
+  .venv/bin/python manage.py setup_admin
+```
+
+Then start the server, and leave it running while you work in a second terminal:
+
+```bash
+DATABASE_URL="postgresql://postgres@localhost:5432/promop_dev" DEBUG=True \
   .venv/bin/python manage.py runserver
 ```
 
@@ -134,7 +143,7 @@ After each batch, PRomop automatically:
 
 ## 6. Verify in the admin UI
 
-Open `http://localhost:8000/admin/` and log in with your superuser credentials.
+Open `http://localhost:8000/admin/` and log in with the admin user from step 2.
 
 Navigate to **Omop Core → Patient records** to see the imported records. Each row is a
 `PatientRecord` — click any patient to see the full projection: demographics,
@@ -149,35 +158,35 @@ staging, lab values, therapy lines, and biomarkers all in one place.
 Open `http://localhost:8000/api/v1/docs/` — the Swagger UI lets you explore and call every
 endpoint without writing any code.
 
-### Fetch the patient list with curl
+### Sign in
+
+The API does not accept a username and password on each request unless the server runs with
+`ENABLE_BASIC_AUTH=true`. Sign in once and reuse the session cookie:
 
 ```bash
-curl -s -u admin@example.com:secret \
+curl -s -c cookies.txt -H 'Content-Type: application/json' \
+  -d '{"username": "admin@example.com", "password": "secret"}' \
+  http://localhost:8000/api/v1/auth/login/
+```
+
+### Fetch the patient list
+
+```bash
+curl -s -b cookies.txt \
   http://localhost:8000/api/v1/patient-records/ | python3 -m json.tool | head -60
 ```
 
-A single record looks like:
+The response is a JSON array. A row looks like this (abridged; values vary):
 
 ```json
 {
-  "id": 1,
-  "person": 9001,
+  "person_id": 2,
+  "organization_slug": "demo-org",
   "disease": "Multiple Myeloma",
-  "stage": "III",
-  "patient_age": 67,
-  "gender": "M",
+  "stage": "R-ISS III",
+  "age": 67,
   "ecog_performance_status": 1,
-  "hemoglobin_level": 9.4,
-  "hemoglobin_level_units": "G/DL",
-  "platelet_count": 142000,
-  "serum_creatinine_level": 1.8,
-  "beta2_microglobulin": 4.2,
-  "iss_stage": "III",
-  "first_line_therapy": "VRd",
-  "first_line_start_date": "2023-03-15",
-  "first_line_outcome": "PR",
-  "stem_cell_transplant_history": ["autologous SCT"],
-  "organization": "demo-org",
+  "therapy_lines_count": 2,
   ...
 }
 ```
@@ -186,27 +195,29 @@ A single record looks like:
 
 ```bash
 # All multiple myeloma patients
-curl -s -u admin@example.com:secret \
+curl -s -b cookies.txt \
   "http://localhost:8000/api/v1/patient-records/?disease=Multiple+Myeloma"
 
 # Patients in a specific org
-curl -s -u admin@example.com:secret \
-  "http://localhost:8000/api/v1/patient-records/?organization__slug=demo-org"
+curl -s -b cookies.txt \
+  "http://localhost:8000/api/v1/patient-records/?org=demo-org"
 ```
 
 ### Retrieve a single patient record
 
+The full record, with labs, staging and therapy lines, is addressed by the `person_id` from the
+list:
+
 ```bash
-curl -s -u admin@example.com:secret \
-  http://localhost:8000/api/v1/patient-records/1/
+curl -s -b cookies.txt \
+  http://localhost:8000/api/v1/patient-records/2/
 ```
 
 ---
 
-## 7. Try another disease
+## 8. Try another disease
 
-Repeat steps 2–4 with a different disease type and a different org slug to see multiple
-cohorts side by side:
+Repeat steps 3–5 with a different disease type to see multiple cohorts side by side:
 
 ```bash
 DATABASE_URL="postgresql://postgres@localhost:5432/promop_dev" DEBUG=True \
@@ -218,12 +229,11 @@ DATABASE_URL="postgresql://postgres@localhost:5432/promop_dev" DEBUG=True \
     --org demo-org --batch-size 5
 
 # Now query across both disease types
-curl -s -u admin@example.com:secret \
+curl -s -b cookies.txt \
   "http://localhost:8000/api/v1/patient-records/" | python3 -c "
 import json, sys
-patients = json.load(sys.stdin)['results']
-for p in patients:
-    print(p['disease'], '-', p.get('stage', 'N/A'), '-', p.get('first_line_therapy', 'none'))
+for p in json.load(sys.stdin):
+    print(p['person_id'], p['disease'], '-', p['stage'])
 "
 ```
 
