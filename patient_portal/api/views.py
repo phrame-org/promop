@@ -8754,6 +8754,25 @@ class _OmopFilterMixin(_ListQueryParamsMixin):
             raise ValueError(raw)
         return value
 
+    def _id_order(self, model):
+        """The order for a read by id, keyset or numbered pages.
+
+        For one patient's rows it is ``<pk> + 0``, which no index serves.
+        Ordering by the bare pk lets PostgreSQL walk the primary key past every
+        other patient's rows for a small page, over 30s on a large table (#3401);
+        with the expression it reads the patient's rows and sorts them. A read
+        of no one patient keeps the bare pk: sorting the whole table is worse.
+        """
+        pk = model._meta.pk.name
+        if self.request.query_params.get('person_id'):
+            return (F(pk) + 0).asc()
+        return pk
+
+    def _ordered_for_pagination(self, queryset):
+        if queryset.ordered or not self.clinical_filter_fields:
+            return super()._ordered_for_pagination(queryset)
+        return queryset.order_by(self._id_order(queryset.model))
+
     def paginate_queryset(self, queryset):
         if self._keyset_after() is not None:
             self.paginator.django_paginator_class = _UncappedPaginator
@@ -8867,7 +8886,7 @@ class _OmopFilterMixin(_ListQueryParamsMixin):
         after = self._keyset_after() if self.action == 'list' else None
         if after is not None:
             pk = qs.model._meta.pk.name
-            qs = qs.filter(**{f'{pk}__gt': after}).order_by(pk)
+            qs = qs.filter(**{f'{pk}__gt': after}).order_by(self._id_order(qs.model))
         return qs
 
 
