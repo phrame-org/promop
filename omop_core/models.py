@@ -3941,6 +3941,11 @@ class OpenWearablesConnection(models.Model):
     # Counts and dates only, never a value. An administrator reads it to see
     # which types are worth mapping.
     unrecognized_types = models.JSONField(default=dict, blank=True)
+    # Sleep of a night (by wake date) up to this one is filed under the day each
+    # record started, as it was first counted; later nights under the wake date
+    # (``open_wearables.last_start_dated_night``). Null until the first sync with
+    # sleep that needs it.
+    sleep_dated_by_night_after = models.DateField(null=True, blank=True)
 
     class Meta:
         db_table = 'open_wearables_connection'

@@ -151,7 +151,7 @@ over one row (\autoref{tab:benchmark}).
 | 20-criterion eligibility search, PatientRecord | 0 | 0.65 ms |
 | **Speedup (search)** | | **69–133×** |
 
-: Eligibility cost on a 1,000-patient synthetic multiple myeloma cohort. The per-patient read is timed over 5,000 samples (1,000 patients, 5 passes); the search is one query over the whole cohort, and its ratio depends on how the raw query is written (44 ms to 86 ms). Both paths return the same 16 of 20 fields for every patient; the three receptor statuses do not apply to myeloma. []{label="tab:benchmark"}
+: Eligibility cost on a 1,000-patient synthetic multiple myeloma cohort. The per-patient read is timed over 5,000 samples (1,000 patients, 5 passes); the search is one query over the whole cohort, and its ratio depends on how the raw query is written (44 ms to 86 ms). Both paths return the same 16 of 20 fields for every patient; the three receptor statuses do not apply to myeloma. \label{tab:benchmark}
 
 The cohort was generated with Synthea [@Walonoski2018] and enriched with synthetic rows where the
 generator left decision-ready fields empty. It contains no real patient data and is archived

@@ -873,7 +873,7 @@ Health Connect sample), `data.sleep` (one per sleep stage) and
 | a record whose `type` is a HealthKit identifier in `_APPLE_TYPE_MAP`, or one of the Health Connect names below | one reading for that metric on the record's local day |
 | `STEP_COUNT`, `RESTING_HEART_RATE`, `HEART_RATE_VARIABILITY` (RMSSD), `OXYGEN_SATURATION`, `RESPIRATORY_RATE`, `VO2_MAX`, `FLOORS_CLIMBED`, `ACTIVE_CALORIES_BURNED`, `WEIGHT` | steps, resting heart rate, HRV RMSSD, SpO2, respiratory rate, VO2 max, flights climbed, active energy, body mass |
 | `DISTANCE` (Android) | not stored: it is walking, running and cycling together |
-| a sleep stage `sleeping`, `light`, `deep` or `rem` | hours of sleep on the day the stage started; `in_bed` and `awake` are not sleep |
+| a sleep stage `sleeping`, `light`, `deep` or `rem` | hours of sleep on the night's wake date (below); `in_bed` and `awake` are not sleep |
 | any other record type, and every workout | not stored; record types are listed back in `unrecognized` |
 
 Readings are added up per device, metric and day, each record once, and the
@@ -1025,8 +1025,14 @@ separately:
   records.
 - The general heart rate series is not read, so resting heart rate comes only
   from the watch's own resting value.
-- A sleep stage is filed under the day it started on, as in the export
-  parser, so a night that begins before midnight is split.
+- A sleep stage is filed under its night's wake date: the local date of its
+  start plus 12 hours, as for time awake, time in bed and efficiency. A night is
+  noon to noon, so an afternoon nap goes with the night after it. Days synced before this keep the date each stage
+  started on, so their nights stay split: a closed day has no record keys to
+  move, and the writer never lowers a summed day. Each connection records the
+  last night it may have counted that way (`sleep_dated_by_night_after`), and a
+  record of such a night sent again keeps its old date rather than being counted
+  twice. Disconnecting the phone forgets that night with the day totals.
 - The day a record belongs to is taken from the patient's browser time zone
   when the record gives no offset; the zone is the one they first connected
   in and does not follow them when they travel.
@@ -1050,7 +1056,22 @@ missing days. Apple additionally requires ≥ 5 heart-rate readings on a day bef
 **Sleep duration — span reconstruction.** Apple sums `HKCategoryTypeIdentifierSleepAnalysis`
 records whose value contains `asleep`, discarding `InBed`. Garmin sorts `sleep_level` entries by
 timestamp and sums the gaps following any entry with level > 0 (1=light, 2=deep, 3=REM), capping
-each span at 4h to filter recording gaps. Both attribute the night to the **start** date.
+each span at 4h to filter recording gaps. Both attribute the night to the date it **ends** on: Apple by each record's start
+plus 12 hours (noon to noon is one night), Garmin by the last `sleep_level` entry
+before a gap of 4h or more (its timestamps are UTC, so that date can differ from
+the local one).
+
+Uploads made before this filed sleep under the start date; a sleep entry in the
+upload history now says `night`, and a file row without it is one of those.
+Uploading again replaces them. An Apple export holds whole nights, so on every
+date it covers, by either rule, the older rows of earlier exports are removed,
+and among rows dated by night the larger day total stands. `.fit` files are
+pieces of a day and still stack: an older row is removed only when it is exactly
+what the same data was stored as, and a day the Garmin Connect sync or push
+holds is left to it unless the file has more. An export leaves sleep alone on a
+day the phone sync holds and on the day after it: the sync may have filed a
+night under either date. Deleting the newer export does not
+bring the replaced rows back.
 
 ---
 

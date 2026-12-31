@@ -53,9 +53,22 @@ class WearableSample(NamedTuple):
     value: float
 
 
+#: A span of sleep belongs to the night whose wake date is the local date of its
+#: start plus this: a span from noon to noon the next day is one night, so 23:00
+#: and 01:00 are the same night and an afternoon nap goes with the night after it.
+NIGHT_START_SHIFT = timedelta(hours=12)
+
+
+def _sleep_by_start(by_day) -> list[WearableSample]:
+    """The sleep rows the file parsers wrote when they filed sleep under the date
+    it started: what an earlier upload of the same data left stored."""
+    return [WearableSample(metric_key='sleep_duration', date=d, value=round(sum(v), 2))
+            for d, v in by_day.items()]
+
+
 # ── Garmin FIT ──────────────────────────────────────────────────────────────
 
-def parse_garmin_fit(file_bytes: bytes) -> list[WearableSample]:
+def parse_garmin_fit(file_bytes: bytes, by_start: list | None = None) -> list[WearableSample]:
     """Parse a Garmin .fit file and return daily wearable samples.
 
     Uses the ``fitparse`` library to iterate over FIT messages.  Extracts:
@@ -68,6 +81,8 @@ def parse_garmin_fit(file_bytes: bytes) -> list[WearableSample]:
     - active minutes (from ``monitoring`` active_time or ``session`` duration)
     - sleep duration (from ``sleep_level`` timestamp spans)
     - VO2 Max (from ``session`` enhanced_max_oxygen_consumption)
+
+    A list passed as ``by_start`` is filled with ``_sleep_by_start``.
     """
     try:
         from fitparse import FitFile
@@ -336,16 +351,23 @@ def parse_garmin_fit(file_bytes: bytes) -> list[WearableSample]:
 
     # Compute sleep duration from sleep_level timestamp spans.
     # Consecutive entries with level > 0 (not awake) contribute to sleep duration.
+    # A night is filed under the date it ends on: that of the last entry before a
+    # gap of 4h. The timestamps are UTC, so a noon cut (``NIGHT_START_SHIFT``)
+    # would split nights in zones behind it.
+    started = defaultdict(list, {d: list(v) for d, v in daily.get('sleep_duration', {}).items()})
     if sleep_entries:
         sleep_entries.sort(key=lambda x: x[0])
-        for i in range(len(sleep_entries) - 1):
+        wake = sleep_entries[-1][0]
+        for i in range(len(sleep_entries) - 2, -1, -1):
             ts_curr, level_curr = sleep_entries[i]
-            ts_next = sleep_entries[i + 1][0]
-            if level_curr > 0:  # 1=light, 2=deep, 3=REM
-                span_hours = (ts_next - ts_curr).total_seconds() / 3600.0
-                if 0 < span_hours < 4:  # cap individual span at 4h to filter gaps
-                    d = ts_curr.date()
-                    daily['sleep_duration'][d].append(span_hours)
+            span_hours = (sleep_entries[i + 1][0] - ts_curr).total_seconds() / 3600.0
+            if span_hours >= 4:     # a gap: the night before this one
+                wake = ts_curr
+            elif level_curr > 0 and span_hours > 0:  # 1=light, 2=deep, 3=REM
+                daily['sleep_duration'][wake.date()].append(span_hours)
+                started[ts_curr.date()].append(span_hours)
+    if by_start is not None:
+        by_start.extend(_sleep_by_start(started))
 
     # Merge step sources: prefer monitoring (full-day) over session (activity subset).
     # monitoring.cycles is a cumulative counter, so take the max (= total) not the sum.
@@ -484,13 +506,15 @@ _APPLE_GENERAL_HR_TYPE = 'HKQuantityTypeIdentifierHeartRate'
 _MAX_XML_UNCOMPRESSED_BYTES = 2 * 1024 * 1024 * 1024  # 2 GB zip bomb limit
 
 
-def parse_apple_health_export(zip_bytes: bytes) -> list[WearableSample]:
+def parse_apple_health_export(zip_bytes: bytes, by_start: list | None = None) -> list[WearableSample]:
     """Parse an Apple Health export.zip and return daily wearable samples.
 
     Streams ``apple_health_export/export.xml`` using ``defusedxml``'s
     ``iterparse`` to keep memory usage low on large exports while rejecting
     DTDs and entity expansion. The root element is cleared after each record
     to prevent memory accumulation.
+
+    A list passed as ``by_start`` is filled with ``_sleep_by_start``.
     """
     try:
         zf = zipfile.ZipFile(io.BytesIO(zip_bytes))
@@ -515,6 +539,7 @@ def parse_apple_health_export(zip_bytes: bytes) -> list[WearableSample]:
     daily: dict[str, dict[date, list[float]]] = defaultdict(lambda: defaultdict(list))
     # Collect general HeartRate readings separately; used to derive resting HR
     # when the device doesn't export RestingHeartRate directly.
+    started: dict = defaultdict(list)     # sleep hours by the date they began
     general_hr: dict[date, list[float]] = defaultdict(list)
 
     with zf.open(xml_name) as xml_file:
@@ -578,8 +603,8 @@ def parse_apple_health_export(zip_bytes: bytes) -> list[WearableSample]:
                             end_dt = _parse_apple_datetime(end_str)
                             if start_dt and end_dt and end_dt > start_dt:
                                 hours = (end_dt - start_dt).total_seconds() / 3600.0
-                                d = start_dt.date()
-                                daily['sleep_duration'][d].append(hours)
+                                daily['sleep_duration'][(start_dt + NIGHT_START_SHIFT).date()].append(hours)
+                                started[start_dt.date()].append(hours)
                         except (TypeError, ValueError):
                             pass
 
@@ -608,6 +633,9 @@ def parse_apple_health_export(zip_bytes: bytes) -> list[WearableSample]:
             else:
                 agg = sum(values) / len(values)
             samples.append(WearableSample(metric_key=metric_key, date=d, value=round(agg, 2)))
+
+    if by_start is not None:
+        by_start.extend(_sleep_by_start(started))
 
     logger.info('apple_health_parsed samples=%d metrics=%s', len(samples), sorted(daily.keys()))
     return samples
