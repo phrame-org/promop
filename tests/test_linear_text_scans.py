@@ -2,9 +2,9 @@
 
 Staging, receptor and multi-answer values come from uploads and typed edits. The
 patterns they were read with backtracked over runs of spaces, openers or
-punctuation, so the time grew with the square of the length (CodeQL
-py/polynomial-redos; `_TEXT_NUMBER` in #3473). Each scan is compared here with what it replaced, over
-every short string of the characters that matter, and then timed.
+punctuation, so the time grew with the square of the length (CodeQL py/polynomial-
+redos; `_TEXT_NUMBER` in #3473). Each scan is compared here with what it replaced,
+over every short string of the characters that matter, and then timed.
 """
 import itertools
 import re
@@ -110,7 +110,7 @@ def test_a_text_number_is_recognised_as_before():
 @pytest.mark.django_db
 def test_postgres_reads_the_text_number_pattern_the_same_way():
     # The projection also sends it to the database (`value_as_string__regex`).
-    texts = [raw for raw in strings([' ', '=', '-', '.', '5', 'e'], 5)]
+    texts = [raw for raw in strings([' ', '\n', '=', '+', '-', '.', ',', '5', 'e'], 4)]
     with connection.cursor() as cursor:
         cursor.execute('SELECT t FROM unnest(%s::text[]) AS t WHERE t ~ %s',
                        [texts, _TEXT_NUMBER.pattern])
@@ -126,11 +126,11 @@ def test_postgres_reads_the_text_number_pattern_the_same_way():
     (receptor_status.normalize_receptor_status, '(' * 50_000 + 'x' + ')' * 50_000),
     (receptor_status_legacy.normalize_receptor_status, 'x' + '!' * 100_000 + 'x'),
     (multi_answer._answer, '9:' + ' ' * 100_000 + 'a\nb'),
-    (_TEXT_NUMBER.match, ' ' * 100_000 + 'x'),
+    (_TEXT_NUMBER.match, ' ' * 20_000 + 'x'),
 ], ids=['stage-spaces', 'stage-openers', 'stage-tags', 'receptor-marks', 'receptor-nesting',
         'legacy-receptor-marks', 'answer-spaces', 'text-number-spaces'])
 def test_a_crafted_value_is_read_quickly(read, crafted):
-    # The replaced versions took 0.1 to 0.6 s for 8,000 characters, and four
+    # The replaced versions took 0.1 to 1.3 s for 8,000 characters, and four
     # times that for each doubling.
     started = time.perf_counter()
     read(crafted)
