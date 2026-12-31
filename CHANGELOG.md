@@ -6,8 +6,23 @@ All notable changes to PRomop are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- **AI-written wearable notes and workout tips are now opt-in, off by default** — nothing about
+  a patient goes to Anthropic through them, and no cached note is shown, until the patient turns
+  them on (the Wearables tab, or the phone app through `sdk/users/<user_id>/ai-consent/`). Every
+  existing patient starts off. The answer is kept as the consent purpose `ai_insights`.
+
 ### Fixed
 
+- **A workout saved to a health store twice is listed once** (#3433) — an app that saves a
+  workout to Apple Health or Health Connect again gives it a new id, and the Workouts list showed
+  the second copy as another session. Rows with the same source, activity, start and end now count
+  once when the list is read. Stored rows are unchanged.
+- **The Sleep note is written again when a new night arrives** — the note beside Sleep was
+  checked against the 30-day figures only, so one written before last night had synced could keep
+  naming an older night for twelve hours, or all day. It is now also checked against the newest
+  nights.
 - **The phone summary says when data last arrived** (#3366) — `wearable-summary/` sent only
   `last_sync_at`, which is the last day of the 30-day window at midnight, and the phone apps
   showed it as "Last sync 00:00" in the afternoon. It now also sends `last_received_at`: the

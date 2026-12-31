@@ -28,7 +28,7 @@ def is_docs_only(paths):
         path = PurePosixPath(name)
         if name in RUNTIME_DOCUMENTS:
             return False
-        if name in {"LICENSE", "NOTICE"}:
+        if name in {"LICENSE", "NOTICE", "CITATION.cff"}:
             continue
         if path.suffix in DOC_EXTENSIONS and (
             path.parent == PurePosixPath(".") or name.startswith(("docs/", ".github/"))

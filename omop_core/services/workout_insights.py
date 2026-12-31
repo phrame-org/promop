@@ -6,6 +6,8 @@ did to earn those figures, so their note is about the doing: the pattern of the
 last 30 days, what happened in the last three, and typed tips (do more of
 this, ease off that, keep this up, and what else is worth knowing).
 
+Only for a patient who has turned it on (``patient_portal.ai_consent``).
+
 What leaves this deployment is counts, minutes, distances, active energy,
 heart rates, the part of the day of each recent session and the names of
 activity kinds: no name, no identifier, no date (a session is "2 days ago"),
@@ -372,9 +374,13 @@ def insights(person, record=None, anchor=None, zone=None, now=None) -> dict:
     there is nothing to show: no workout in the window, a failure (not asked
     again for two minutes), the day's limit of notes reached, or an answer still
     being written, which ``pending`` says so the page can ask again. ``available`` is false only where this
-    deployment cannot write them at all.
+    deployment cannot write them, or the person
+    has not turned them on (``patient_portal.ai_consent``).
     """
-    if not section_summary.configured():
+    from patient_portal import ai_consent
+
+    # Without the patient's permission nothing is read, sent or served from the cache.
+    if not section_summary.configured() or not ai_consent.granted(person):
         return {'available': False, 'pending': False, 'insights': None}
     now = now or timezone.now()
     zone = zone or timezone.get_current_timezone()

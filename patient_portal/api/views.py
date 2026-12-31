@@ -28,6 +28,7 @@ from django.utils.dateparse import parse_date
 from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.core.paginator import Paginator
 from django.core.validators import validate_email
 from omop_core.services import omop_row_pages
 from omop_core.services.source_descriptions import source_metadata_description
@@ -1080,6 +1081,21 @@ class ClinicalOmopPagination(PageNumberPagination):
                 return self.page_size
             return min(size, self.max_page_size)
         return super().get_page_size(request)
+
+
+class _UncappedPaginator(Paginator):
+    """A page is ``per_page`` rows, however many the count saw.
+
+    Django ends the last page at the count, read by an earlier statement. A row
+    with a lower id that appears in between would push the highest row off a
+    keyset page, which the reader then takes for the last one (#3401).
+    """
+
+    def page(self, number):
+        number = self.validate_number(number)
+        bottom = (number - 1) * self.per_page
+        rows = self.object_list[bottom:bottom + self.per_page]
+        return self._get_page(rows, number, self)
 
 
 def _serialize_omop_row(obj, include=None):
@@ -9827,7 +9843,64 @@ class _OmopFilterMixin(_ListQueryParamsMixin):
             })
             if config.get('visit_filter', True):
                 allowed.add('visit_occurrence_id')
+            allowed.add(self._keyset_param())
         return allowed
+
+    def _keyset_param(self):
+        """``<pk>__gt``, e.g. ``measurement_id__gt``: rows after an id (#3401).
+
+        Page-number paging skips a row when an earlier one is deleted between
+        two page requests, and a reader that diffs its read against the source
+        deletes what it missed. Paging by id returns every row that exists for
+        the whole read, whatever is inserted or deleted meanwhile.
+        """
+        return f'{self.queryset.model._meta.pk.name}__gt'
+
+    def _keyset_after(self):
+        """The ``<pk>__gt`` value as an int, None when absent; ValueError if bad."""
+        if not self.clinical_filter_fields:
+            return None
+        raw = self.request.query_params.get(self._keyset_param())
+        if raw is None:
+            return None
+        value = int(raw.strip())
+        if not 0 <= value < 2 ** 63:
+            raise ValueError(raw)
+        return value
+
+    def _id_order(self, model):
+        """The order for a read by id, keyset or numbered pages.
+
+        For one patient's rows it is ``<pk> + 0``, which no index serves.
+        Ordering by the bare pk lets PostgreSQL walk the primary key past every
+        other patient's rows for a small page, over 30s on a large table (#3401);
+        with the expression it reads the patient's rows and sorts them. A read
+        of no one patient keeps the bare pk: sorting the whole table is worse.
+        """
+        pk = model._meta.pk.name
+        if self.request.query_params.get('person_id'):
+            return (F(pk) + 0).asc()
+        return pk
+
+    def _ordered_for_pagination(self, queryset):
+        if queryset.ordered or not self.clinical_filter_fields:
+            return super()._ordered_for_pagination(queryset)
+        return queryset.order_by(self._id_order(queryset.model))
+
+    def paginate_queryset(self, queryset):
+        if self._keyset_after() is not None:
+            self.paginator.django_paginator_class = _UncappedPaginator
+        return super().paginate_queryset(queryset)
+
+    def list(self, request, *args, **kwargs):
+        try:
+            self._keyset_after()
+        except ValueError:
+            return Response(
+                {'detail': f'{self._keyset_param()} must be a non-negative integer.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return super().list(request, *args, **kwargs)
 
     def get_queryset(self):
         qs = super().get_queryset()
@@ -9920,6 +9993,14 @@ class _OmopFilterMixin(_ListQueryParamsMixin):
         ordering = config.get('ordering')
         if filter_requested and ordering:
             qs = qs.order_by(*ordering)
+
+        # Last, so it overrides the date ordering above: a keyset read needs
+        # ascending ids, whatever else narrows it.
+        # Lists only: a bulk delete or update reads through get_queryset too.
+        after = self._keyset_after() if self.action == 'list' else None
+        if after is not None:
+            pk = qs.model._meta.pk.name
+            qs = qs.filter(**{f'{pk}__gt': after}).order_by(self._id_order(qs.model))
         return qs
 
 

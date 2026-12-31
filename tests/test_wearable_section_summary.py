@@ -72,6 +72,13 @@ def claude(monkeypatch, settings):
     return SimpleNamespace(calls=calls, box=box)
 
 
+@pytest.fixture(autouse=True)
+def permitted(monkeypatch):
+    """These are about what is written once the patient has turned it on; tests/test_ai_consent.py
+    is about the permission itself."""
+    monkeypatch.setattr('patient_portal.ai_consent.granted', lambda person: True)
+
+
 def set_values(w, **values):
     PatientRecord.objects.filter(person=w['person']).update(**values)
 
@@ -309,3 +316,37 @@ def test_the_payload_carries_so_far_and_days_ago_only(world, claude, monkeypatch
     body = json.loads(claude.calls[0]['messages'][0]['content'])
     metric = body['metrics'][0]
     assert metric['newest_days'] == [{'days_ago': 0, 'value': 800.0, 'so_far': True}]
+
+
+def test_a_newly_synced_night_rewrites_the_sleep_note_at_once(world, claude, monkeypatch):  # noqa: F811
+    """Written before last night arrived, the note names an older night: the 30-day figures and
+    the twelve hours do not keep it once the night is in."""
+    from datetime import date, timedelta
+    set_values(world, sleep_duration_hours_avg_30d=7.2, resting_heart_rate_avg_30d=58)
+    today = date.today()
+    nights = [(today - timedelta(days=1), 4.5)]
+    _series_with(monkeypatch, today, nights)
+    client_as(world['org_admin']).get(url(world))
+    client_as(world['org_admin']).get(url(world))
+    assert len(claude.calls) == 2
+
+    _series_with(monkeypatch, today, nights + [(today, 8.0)])
+    client_as(world['org_admin']).get(url(world))
+    # Only the sleep note: another section's newest days wait as before.
+    assert len(claude.calls) == 3
+    body = json.loads(claude.calls[2]['messages'][0]['content'])
+    assert body['section'] == 'Sleep'
+    assert body['metrics'][0]['newest_days'][0] == {'days_ago': 0, 'value': 8.0}
+    client_as(world['org_admin']).get(url(world))
+    assert len(claude.calls) == 3
+
+
+def test_a_corrected_night_rewrites_the_sleep_note(world, claude, monkeypatch):  # noqa: F811
+    """Half a night synced, then the whole of it: the same date with another figure."""
+    from datetime import date
+    set_values(world, sleep_duration_hours_avg_30d=7.2)
+    today = date.today()
+    for hours, asked in ((4.5, 1), (8.0, 2)):
+        _series_with(monkeypatch, today, [(today, hours)])
+        client_as(world['org_admin']).get(url(world))
+        assert len(claude.calls) == asked
