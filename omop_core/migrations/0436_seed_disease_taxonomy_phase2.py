@@ -194,7 +194,7 @@ def unseed(apps, schema_editor):
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('omop_core', '0430_disease_taxonomy_phase2'),
+        ('omop_core', '0435_disease_taxonomy_phase2'),
     ]
 
     operations = [

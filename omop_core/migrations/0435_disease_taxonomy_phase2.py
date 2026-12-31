@@ -7,7 +7,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ("omop_core", "0429_chemistry_pair_precision_2430"),
+        ("omop_core", "0434_merge_cb_v2_and_dev_20261231"),
     ]
 
     operations = [

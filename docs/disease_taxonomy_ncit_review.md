@@ -66,7 +66,7 @@ the existing row is compatible.
 
 The clinical owner approved the 25 names and codes with these corrections;
 the reviewed tables are encoded in `docs/disease_taxonomy_crosswalk.csv`,
-`docs/disease_taxonomy_codes.csv` and migration `0431_seed_disease_taxonomy_phase2`:
+`docs/disease_taxonomy_codes.csv` and migration `0436_seed_disease_taxonomy_phase2`:
 
 - `Plasma Cell Neoplasm, Unspecified` uses `C4665` (Plasma Cell Neoplasm),
   not `LOCAL-PCN-NOS`.

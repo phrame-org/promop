@@ -1,7 +1,7 @@
 # Disease taxonomy Phase 2 — approved seed and aliases (#3097 / #2968)
 
 Implemented the reviewed Phase 1 decisions in the additive Phase 2 schema and
-seed. Migration `0430_disease_taxonomy_phase2` adds:
+seed. Migration `0435_disease_taxonomy_phase2` adds:
 
 - `Disease.taxonomy_code` (nullable unique, max 10 chars), `category`,
   `acronym`, `active`;
@@ -9,7 +9,7 @@ seed. Migration `0430_disease_taxonomy_phase2` adds:
 - `DiseaseAlias` with unique `(namespace, normalized_name)` and the accepted
   display spelling on `name`.
 
-Migration `0431_seed_disease_taxonomy_phase2` writes the reviewed state from
+Migration `0436_seed_disease_taxonomy_phase2` writes the reviewed state from
 `docs/disease_taxonomy_crosswalk.csv` and `docs/disease_taxonomy_codes.csv`
 (frozen copy in `omop_core/migrations/_disease_taxonomy_phase2.py`):
 

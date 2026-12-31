@@ -334,7 +334,7 @@ class _DummySchemaEditor:
 
 
 def _migration_module():
-    return importlib.import_module('omop_core.migrations.0431_seed_disease_taxonomy_phase2')
+    return importlib.import_module('omop_core.migrations.0436_seed_disease_taxonomy_phase2')
 
 
 def test_migration_seed_preserves_legacy_rows_and_reverse_keeps_them(taxonomy):
@@ -391,7 +391,7 @@ def test_migration_full_rollback_and_reapply(taxonomy):
         for code in ('C9335', 'C3242', 'C3209', 'C2987', 'MCL', 'DLBCL', 'C4872', 'C5105', 'other')
     }
 
-    # 0431 reverse, then 0430 reverse drops taxonomy columns; a reapply
+    # 0436 reverse, then 0435 reverse drops taxonomy columns; a reapply
     # re-adds them with defaults. Simulation on the no-migrations test DB.
     migration.unseed(django_apps, _DummySchemaEditor())
     Disease.objects.filter(taxonomy_code__isnull=False).update(taxonomy_code=None)

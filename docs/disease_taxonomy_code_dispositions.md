@@ -2,7 +2,7 @@
 
 Status: Phase 1 decision record (2026-12-07), updated after clinical sign-off
 in #3097 (2026-12-21). Phase 2 schema, seed, aliases and tests are implemented
-on `cb-v2` (migrations `0430`/`0431`); merging remains gated by the #3100
+on `cb-v2` (migrations `0435`/`0436`); merging remains gated by the #3100
 migration-graph synchronization (`#3102`) and the remaining engineering slice
 of #3098 (`#3113`). The reviewed decisions are applied in
 `docs/disease_taxonomy_crosswalk.csv` and `docs/disease_taxonomy_codes.csv`.
