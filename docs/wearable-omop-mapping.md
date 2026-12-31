@@ -799,7 +799,8 @@ developer portal, so check the reader against the portal's sample pushes before 
   patient disconnects, or when their record is erased.
 - A pushed activity is also listed in Workouts, under its `activityId`; a multisport activity's
   legs are not listed apart. Edits and hand-entered activities (`manuallyUpdatedActivities`) and
-  deletions are not read.
+  deletions are not read. Activities pushed before this was added are asked for again once, at
+  deploy, for every account then connected (migration 0433).
 - No stress. A `.fit` upload after a push for the same
   day stacks beside it, as it does after a sync (#442).
 
