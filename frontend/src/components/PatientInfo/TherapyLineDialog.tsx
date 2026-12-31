@@ -440,7 +440,10 @@ export default function TherapyLineDialog({
           <label className="text-sm">
             <span className="mb-1 block font-medium">Outcome</span>
             <select
-              disabled={loadingOutcomes || !!outcomeError || !!diseaseUnsupported}
+              disabled={
+                loadingOutcomes || !!outcomeError
+                || (!!diseaseUnsupported && !(editing && outcome))
+              }
               value={outcome} onChange={(e) => setOutcome(e.target.value)}
               className="w-full rounded-md border border-input px-2 py-1.5 text-sm"
             >

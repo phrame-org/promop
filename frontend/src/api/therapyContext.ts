@@ -60,6 +60,27 @@ export function diseaseToDiseaseCode(
   return CATEGORY_CODES.get(diseaseType);
 }
 
+export interface ReturnedDiseaseCatalog {
+  disease?: string | null;
+  disease_catalog_code?: string | null;
+  disease_catalog_for?: string | null;
+}
+
+/** Adopt the server's disease catalog pair after a disease PATCH when it
+ *  still describes the disease currently in the editor. */
+export function adoptReturnedDiseaseCatalog(
+  currentDisease: unknown,
+  returned: ReturnedDiseaseCatalog | undefined,
+): { disease_catalog_code: string | null; disease_catalog_for: string | null } | null {
+  if (!returned || !('disease_catalog_code' in returned)) return null;
+  const returnedFor = returned.disease_catalog_for ?? null;
+  const returnedCode = returned.disease_catalog_code ?? null;
+  const acknowledged = returnedFor ?? returned.disease ?? null;
+  const matches = typeof currentDisease === 'string' && typeof acknowledged === 'string'
+    && currentDisease.trim().toLowerCase() === acknowledged.trim().toLowerCase();
+  return matches ? { disease_catalog_code: returnedCode, disease_catalog_for: returnedFor } : null;
+}
+
 /** Whether the value is the `Other` sentinel rather than a named diagnosis. */
 export function isOtherDisease(disease: unknown): boolean {
   return typeof disease === 'string'

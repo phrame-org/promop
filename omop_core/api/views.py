@@ -219,7 +219,9 @@ class TherapyLineViewSet(viewsets.ViewSet):
             primary_disease_ids, primary_disease_slug, slug_of,
         )
         from omop_core.services.disease_taxonomy import installation_category
-        from omop_core.services.patient_record_service import _canonicalize_disease
+        from omop_core.services.patient_record_service import (
+            _canonicalize_disease, canonical_disease_names,
+        )
         from omop_core.services.treatment_catalog import (
             catalog_supported, disease_row, outcomes_for_disease,
         )
@@ -240,9 +242,10 @@ class TherapyLineViewSet(viewsets.ViewSet):
                     raw_candidates.append(concept_name)
             parent_key = disease_key(parent_slug)
             if parent_key:
-                for name in sorted(names):
-                    if disease_key(disease_slug(name)) == parent_key:
-                        raw_candidates.append(name)
+                with canonical_disease_names(names):
+                    for name in sorted(names):
+                        if disease_key(disease_slug(name)) == parent_key:
+                            raw_candidates.append(name)
             ordered = []
             seen = set()
             for name in raw_candidates:
@@ -327,11 +330,14 @@ class TherapyLineViewSet(viewsets.ViewSet):
             line_disease = self._line_disease_for_validation(episode)
         if has_requested:
             from omop_core.services.disease_episodes import disease_key, disease_slug
+            from omop_core.services.disease_taxonomy import installation_category
             from omop_core.services.patient_record_service import _disease_name_to_slug
             line_keys = {
                 disease_key(self._line_ownership_slug(episode)),
-                disease_key(disease_slug(line_disease)),
+                disease_key(_disease_name_to_slug(str(line_disease or '').strip())),
             }
+            if installation_category(line_disease):
+                line_keys.add(disease_key(disease_slug(line_disease)))
             requested_keys = {
                 disease_key(disease_slug(requested)),
                 disease_key(_disease_name_to_slug(str(requested).strip())),

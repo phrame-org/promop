@@ -36,6 +36,9 @@ import PatientOmopTab from "./PatientOmopTab";
 import type { OmopFocus } from "./omopRows";
 import PatientSourceCodesTab from "./PatientSourceCodesTab";
 import { confirmRecord } from "@/api/clinicalFacts";
+import {
+  adoptReturnedDiseaseCatalog, type ReturnedDiseaseCatalog,
+} from "@/api/therapyContext";
 import { mayBeUnitedStates } from "@/lib/usZip";
 import { FieldMappingLinksProvider, returnedTab } from "@/components/PatientInfo/fieldMappingLinks";
 import { PatientFormStore } from "@/federation/patientFormStore";
@@ -700,25 +703,14 @@ export default function PatientDetail({
         if (returned) Object.assign(confirmedFactIdsRef.current, returned);
         // A disease edit changes the server-resolved catalog code; the tab
         // must adopt the acknowledged pair without waiting for a reload (#3098).
-        const returnedDisease = response.data as {
-          disease?: string | null;
-          disease_catalog_code?: string | null;
-          disease_catalog_for?: string | null;
-        } | undefined;
-        if ('disease' in patchFields && returnedDisease
-            && 'disease_catalog_code' in returnedDisease) {
-          const returnedFor = returnedDisease.disease_catalog_for ?? null;
-          const returnedCode = returnedDisease.disease_catalog_code ?? null;
-          const acknowledged = returnedFor ?? returnedDisease.disease ?? null;
-          const current = editedInfoRef.current.disease;
-          const matches = typeof current === 'string' && typeof acknowledged === 'string'
-            && current.trim().toLowerCase() === acknowledged.trim().toLowerCase();
-          if (matches) {
-            const adopt = (value: Record<string, unknown>) => ({
-              ...value,
-              disease_catalog_code: returnedCode,
-              disease_catalog_for: returnedFor,
-            });
+        if ('disease' in patchFields) {
+          const catalog = adoptReturnedDiseaseCatalog(
+            editedInfoRef.current.disease, response.data as ReturnedDiseaseCatalog | undefined,
+          );
+          if (catalog) {
+            const adopt = (value: Record<string, unknown>) => ({ ...value, ...catalog });
+            confirmedWritesRef.current.disease_catalog_code = catalog.disease_catalog_code;
+            confirmedWritesRef.current.disease_catalog_for = catalog.disease_catalog_for;
             if (patientInfoRef.current) {
               patientInfoRef.current = adopt(patientInfoRef.current) as typeof patientInfoRef.current;
             }

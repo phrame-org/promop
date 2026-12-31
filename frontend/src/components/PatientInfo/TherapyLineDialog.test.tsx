@@ -575,6 +575,30 @@ describe('TherapyLineDialog', () => {
     expect(screen.getByText('Rd')).toBeInTheDocument();
   });
 
+  it('lets an unsupported diagnosis clear an existing legacy outcome', async () => {
+    render(
+      <TherapyLineDialog
+        personId={262}
+        defaultLineNumber={1}
+        diseaseUnsupported
+        line={{
+          episode_id: 98,
+          line: 1,
+          outcome: 'Legacy Orphan',
+          drugs: [LENALIDOMIDE],
+        }}
+        onClose={onClose}
+        onAuthored={onAuthored}
+      />,
+    );
+
+    const outcomeSelect = screen.getByLabelText(/outcome/i) as HTMLSelectElement;
+    expect(outcomeSelect).toBeEnabled();
+    expect(outcomeSelect.value).toBe('Legacy Orphan');
+    fireEvent.change(outcomeSelect, { target: { value: '' } });
+    expect(outcomeSelect.value).toBe('');
+  });
+
   it('keeps a searched regimen for an unsupported diagnosis on round change', async () => {
     mockGet.mockResolvedValue({ data: [{ code: 'rd', title: 'Rd', concept_id: 35806112 }] });
     render(

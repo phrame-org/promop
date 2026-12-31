@@ -1,6 +1,31 @@
 import { describe, expect, it } from 'vitest';
 
-import { diseaseToDiseaseCode, isNamedDisease, isOtherDisease } from './therapyContext';
+import {
+  adoptReturnedDiseaseCatalog, diseaseToDiseaseCode, isNamedDisease, isOtherDisease,
+} from './therapyContext';
+
+describe('adoptReturnedDiseaseCatalog', () => {
+  it('adopts the returned pair when the acknowledged disease matches', () => {
+    expect(adoptReturnedDiseaseCatalog('Carcinoma of breast', {
+      disease: 'Carcinoma of breast',
+      disease_catalog_code: 'C9335',
+      disease_catalog_for: 'Carcinoma of breast',
+    })).toEqual({
+      disease_catalog_code: 'C9335', disease_catalog_for: 'Carcinoma of breast',
+    });
+  });
+
+  it('ignores a stale pair for a different disease or missing catalog', () => {
+    expect(adoptReturnedDiseaseCatalog('Multiple Myeloma', {
+      disease: 'Carcinoma of breast',
+      disease_catalog_code: 'C9335',
+      disease_catalog_for: 'Carcinoma of breast',
+    })).toBeNull();
+    expect(adoptReturnedDiseaseCatalog('Carcinoma of breast', {
+      disease: 'Carcinoma of breast',
+    })).toBeNull();
+  });
+});
 
 describe('diseaseToDiseaseCode', () => {
   it('resolves the catalog-backed diagnoses exactly', () => {
