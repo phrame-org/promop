@@ -377,7 +377,7 @@ def test_samples_come_back_in_date_then_metric_order():
 
 # -- failures -------------------------------------------------------------------
 
-@pytest.mark.parametrize('status,expected', [(401, 400), (403, 400), (429, 429), (500, 424), (404, 424)])
+@pytest.mark.parametrize('status,expected', [(401, 400), (403, 400), (429, 429), (500, 424), (404, 400)])
 def test_a_refused_key_exchange_ends_the_sync(status, expected):
     session = FakeSession(token=FakeResponse(status=status, text='{"error":"secret detail"}'))
     with pytest.raises(gc.GarminSyncError) as refused:
@@ -385,6 +385,13 @@ def test_a_refused_key_exchange_ends_the_sync(status, expected):
     assert refused.value.status == expected
     assert 'secret detail' not in refused.value.message
     assert session.gets == []
+
+
+def test_a_404_from_the_key_exchange_says_the_key_was_not_recognised():
+    with pytest.raises(gc.GarminSyncError) as refused:
+        fetch(FakeSession(token=FakeResponse(status=404)))
+    assert refused.value.message == gc.KEY_NOT_RECOGNISED
+    assert refused.value.upstream == 404
 
 
 @pytest.mark.parametrize('text', ['', '   ', 'two words', 'x' * 20000])
@@ -405,6 +412,7 @@ def test_a_token_request_that_fails_ends_the_sync(error, expected):
 @pytest.mark.parametrize('answer,expected,message', [
     (FakeResponse(status=401), 400, gc.KEY_REJECTED), (FakeResponse(status=403), 400, gc.KEY_REJECTED),
     (FakeResponse(status=429), 429, gc.RATE_LIMITED), (FakeResponse(status=500), 424, gc.UNREACHABLE),
+    (FakeResponse(status=404), 424, gc.UNREACHABLE),
     # A 200 that is not JSON reached Garmin: it is not "could not reach", and
     # it is the one failure that is this deployment's to hear about (a 5xx).
     (FakeResponse(text='<html>not json</html>'), 502, gc.UNEXPECTED),

@@ -2233,7 +2233,9 @@ Reader: `omop_core/services/garmin_connect.py`. Writer, shared with
     saved key except a sync its patient starts; do not add a scheduled read
     as a side effect.
 - **Garmin's error text is not relayed** to the patient or the log; failures
-  are fixed wording by status (`GarminSyncError`): 400 a refused key, 429 a
+  are fixed wording by status (`GarminSyncError`): 400 a refused key (the key
+  exchange answering 401, 403 or 404; a 404 has its own wording and keeps a
+  saved key), 429 a
   rate limit, 424 Garmin unreachable or slow (not a 5xx, which is reported as
   this deployment's error), 502 an answer the reader cannot parse.
 - **The person, signed in, on their own record.** The action's
