@@ -1033,8 +1033,6 @@ separately:
   last night it may have counted that way (`sleep_dated_by_night_after`), and a
   record of such a night sent again keeps its old date rather than being counted
   twice. Disconnecting the phone forgets that night with the day totals.
-- The `export.zip` and FIT file parsers still file sleep under the day it
-  started, so a file splits a night that begins before midnight.
 - The day a record belongs to is taken from the patient's browser time zone
   when the record gives no offset; the zone is the one they first connected
   in and does not follow them when they travel.
