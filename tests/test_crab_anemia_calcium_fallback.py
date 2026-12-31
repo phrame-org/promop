@@ -85,21 +85,17 @@ def test_a_unitless_molar_hemoglobin_is_not_anemia():
     assert _crab(person) is None
 
 
-def test_the_molar_hemoglobin_code_is_not_read_until_it_is_routed():
-    """59260-0 is not routed to ``hemoglobin_g_dl``, so CRAB no longer reads
-    it either, even with a g/dL unit: the verdict follows the canonical field
-    (#2480). Routing the molar codes is a separate change (#2467)."""
+def test_the_molar_hemoglobin_code_is_read_in_the_unit_it_states():
+    """59260-0 is routed to ``hemoglobin_g_dl`` (#2538)."""
     person = PersonFactory()
     _measure(person, '59260-0', 8.5, 'g/dL')
-    assert _crab(person) is None
+    assert _crab(person) is True
 
 
-def test_a_molar_hemoglobin_in_mmol_per_litre_is_no_evidence_yet():
-    """hemoglobin_units has no reviewed mmol/L factor: 5 mmol/L (about 8 g/dL)
-    is not read, rather than read as 5 g/dL."""
+def test_a_low_molar_hemoglobin_is_anemia():
     person = PersonFactory()
-    _measure(person, '59260-0', 5.0, 'mmol/L')
-    assert _crab(person) is None
+    _measure(person, '59260-0', 5.0, 'mmol/L')  # ~8.1 g/dL
+    assert _crab(person) is True
 
 
 def test_a_unitless_row_under_the_second_calcium_code_is_not_evidence():

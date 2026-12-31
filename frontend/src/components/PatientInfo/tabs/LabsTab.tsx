@@ -56,6 +56,8 @@ const CHEMISTRY: Array<[string, string]> = [
   ['Sodium (mEq/L)', 'sodium_meq_l'],
   ['Potassium (mEq/L)', 'potassium_meq_l'],
   ['Serum Calcium (mg/dL)', 'serum_calcium_mg_dl'],
+  ['Ionized Calcium (mg/dL)', 'ionized_calcium_mg_dl'],
+  ['Albumin-Corrected Serum Calcium (mg/dL)', 'albumin_corrected_serum_calcium_mg_dl'],
   ['Magnesium (mg/dL)', 'magnesium_mg_dl'],
   ['Phosphorus (mg/dL)', 'phosphorus'],
   ['Albumin (g/dL)', 'albumin_g_dl'],

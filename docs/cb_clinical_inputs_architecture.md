@@ -1,7 +1,7 @@
 # Versioned clinical source-input contract
 
 `omop_core.services.clinical_input_contract` implements the narrow source-input
-contract published in [PROMOP #1845](https://github.com/healthkey-ai/promop/pull/1845),
+contract published in [PROMOP #1845](https://github.com/phrame-org/promop/pull/1845),
 forward-ported onto the `dev` schema. `RECIPES` is the authoritative field/source/unit
 reference. Ratios are laboratory-ULN inputs, not INR or seconds; the SDK neither
 calculates nor substitutes them. Nullable projections supply no default swallowing

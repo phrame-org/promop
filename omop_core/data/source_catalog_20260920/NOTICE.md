@@ -8,7 +8,7 @@ upstream SHA-256 digests, normalized payload digests, and record counts.
 Institute, and distributed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 Source: [NCI Thesaurus 26.08e flat release](https://evs.nci.nih.gov/ftp1/NCI_Thesaurus/Thesaurus_26.08e.FLAT.zip).
 [Publisher terms](https://evs.nci.nih.gov/ftp1/NCI_Thesaurus/ThesaurusTermsofUse.htm).
-The JSON representation is a HealthKey transformation of publisher content,
+The JSON representation is a PHRAME transformation of publisher content,
 not an NCI publication. It separates preferred names from synonyms and derives
 a retired flag from the supplied concept status; it does not alter definitions.
 

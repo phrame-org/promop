@@ -36,6 +36,9 @@ from omop_core.services.blood_count_source_pairs import PAIRS as COUNT_PAIRS
 
 #: Serializer/patient-record field that stores the dates. Server-managed.
 FIELD = 'pending_source_pair_dates'
+#: Reserved key in ``pending_source_pair_dates`` marking sources whose stored
+#: day was only the day of entry, not a stated collection date.
+ENTRY_DEFAULT_KEY = '__entry_default__'
 
 #: Pair source field -> the canonical result derivation reads for it. Direct
 #: bilirubin has no canonical of its own: the pair is the field.
@@ -130,6 +133,32 @@ UNIT_FIELD_DEFAULTS = {
 }
 
 
+#: Canonical read-model -> the pair it is normalised from.
+_PAIR_OF_CANONICAL = {
+    **{canonical: pair[0] for pairs in (
+        hemoglobin_units.SOURCE_PAIRS, creatinine_units.SOURCE_PAIRS)
+       for canonical, pair in pairs.items()},
+    **{canonical: spec['value'] for canonical, spec in chemistry_units.PAIRS.items()},
+    **{spec['canonical']: source for source, spec in COUNT_PAIRS.items()},
+}
+
+
+def with_paired_fields(fields) -> set[str]:
+    """``fields`` plus every column that states the same result as one of them.
+
+    A lab result is one fact in several columns: the reported value, its unit
+    and the canonical value normalised from them. An edit to any of them changes
+    the others, so a rule about one (a curator's read-only lock) is about all.
+    """
+    fields = set(fields)
+    sources = pair_sources_in(fields) | {
+        _PAIR_OF_CANONICAL[field] for field in fields if field in _PAIR_OF_CANONICAL}
+    return (fields
+            | {field for source in sources for field in fields_for(source)}
+            | {canonical for canonical, source in _PAIR_OF_CANONICAL.items()
+               if source in sources})
+
+
 def fields_for(source: str) -> frozenset[str]:
     """Every record field pending with ``source`` (the pair and its unit)."""
     return SOURCE_PAIR_FIELDS[source]
@@ -145,6 +174,14 @@ def pair_sources_in(fields) -> set[str]:
     return {source for source in map(pair_of, fields) if source is not None}
 
 
+def pair_canonicals_in(fields) -> set[str]:
+    """The canonical fields whose source pair is named by any of ``fields``."""
+    return {
+        SOURCE_PAIR_CANONICALS[source]
+        for source in pair_sources_in(fields)
+    }
+
+
 def _unit_code(field, value):
     """The recognized storage code, or the pair's default for a missing value."""
     normalizer = UNIT_FIELD_NORMALIZERS.get(field)
@@ -156,29 +193,39 @@ def _unit_code(field, value):
     return code
 
 
+def field_matches(field, value, current) -> bool:
+    """Whether *value* names the same stored fact as *current* for *field*.
+
+    A value compares exactly; a unit compares as its recognized storage code,
+    so a stored `g/dl` and a submitted `G/DL` are the same unit (#2508). Two
+    *different* spellings are equal only when both normalize to the same
+    recognized code, so an unknown stored spelling is not evidence that a
+    different submitted spelling names the same unit.
+    """
+    if value == current:
+        return True
+    if field not in UNIT_FIELD_NORMALIZERS:
+        return False
+    submitted_code = _unit_code(field, value)
+    stored_code = _unit_code(field, current)
+    return (
+        submitted_code is not None
+        and stored_code is not None
+        and submitted_code == stored_code
+    )
+
+
 def pair_fields_match(fields, submitted, record) -> bool:
     """Whether every submitted half of these pairs matches what is stored.
 
-    Used to tell an autosave echo from an authored edit. A value compares
-    exactly; a unit compares as its recognized storage code, so a stored
-    `g/dl` and a submitted `G/DL` are the same unit (#2508). An identical
-    stored value is unchanged by definition; two *different* spellings are
-    equal only when both normalize to the same recognized code, so an unknown
-    stored spelling is not evidence that a different submitted spelling names
-    the same unit. A field absent from ``submitted`` keeps the stored value:
-    the shared form lists a companion unit there without writing it.
+    Used to tell an autosave echo from an authored edit. A field absent from
+    ``submitted`` keeps the stored value: the shared form lists a companion
+    unit there without writing it.
     """
     for field in fields:
         current = getattr(record, field, None)
         value = submitted[field] if field in submitted else current
-        if value == current:
-            continue
-        if field not in UNIT_FIELD_NORMALIZERS:
-            return False
-        submitted_code = _unit_code(field, value)
-        stored_code = _unit_code(field, current)
-        if (submitted_code is None or stored_code is None
-                or submitted_code != stored_code):
+        if not field_matches(field, value, current):
             return False
     return True
 
@@ -211,11 +258,13 @@ def stored_dates(record) -> dict[str, date]:
     return dates
 
 
-def remember_dates(record, dates: dict[str, date]) -> bool:
+def remember_dates(record, dates: dict[str, date], entry_default=()) -> bool:
     """Record the entered day of each pending pair; true when it changed."""
     if not dates:
         return False
     raw = dict(getattr(record, FIELD, None) or {})
+    entered_default = set(raw.get(ENTRY_DEFAULT_KEY) or [])
+    defaults = set(entry_default or ())
     changed = False
     for source, day in dates.items():
         if source not in SOURCE_PAIR_CANONICALS or day is None:
@@ -224,9 +273,34 @@ def remember_dates(record, dates: dict[str, date]) -> bool:
         if raw.get(source) != iso:
             raw[source] = iso
             changed = True
+        if source in defaults:
+            if source not in entered_default:
+                entered_default.add(source)
+                changed = True
+        elif source in entered_default:
+            entered_default.discard(source)
+            changed = True
+    if entered_default:
+        if raw.get(ENTRY_DEFAULT_KEY) != sorted(entered_default):
+            changed = True
+        raw[ENTRY_DEFAULT_KEY] = sorted(entered_default)
+    elif ENTRY_DEFAULT_KEY in raw:
+        raw.pop(ENTRY_DEFAULT_KEY, None)
+        changed = True
     if changed:
         record.pending_source_pair_dates = raw
     return changed
+
+
+def entry_default_sources(record) -> set[str]:
+    """Pending pair sources whose stored day was just the entry default."""
+    raw = getattr(record, FIELD, None)
+    if not isinstance(raw, dict):
+        return set()
+    return {
+        source for source in raw.get(ENTRY_DEFAULT_KEY, ())
+        if source in SOURCE_PAIR_CANONICALS
+    }
 
 
 def forget_dates(record, sources) -> bool:
@@ -238,6 +312,14 @@ def forget_dates(record, sources) -> bool:
     for source in sources:
         if raw.pop(source, None) is not None:
             changed = True
+    entered_default = set(raw.get(ENTRY_DEFAULT_KEY) or [])
+    if entered_default & set(sources):
+        entered_default -= set(sources)
+        if entered_default:
+            raw[ENTRY_DEFAULT_KEY] = sorted(entered_default)
+        else:
+            raw.pop(ENTRY_DEFAULT_KEY, None)
+        changed = True
     if changed:
         record.pending_source_pair_dates = raw
     return changed
@@ -251,10 +333,11 @@ def forget_unedited_dates(record, pending_fields) -> bool:
     of them having to remember the date store.
     """
     pending = set(pending_fields or ())
-    return forget_dates(
-        record,
-        [source for source in stored_dates(record) if source not in pending],
+    stale = (
+        [source for source in stored_dates(record) if source not in pending]
+        + [source for source in entry_default_sources(record) if source not in pending]
     )
+    return forget_dates(record, stale)
 
 
 def superseded_sources(pending_fields, record_dates, derived_dates,

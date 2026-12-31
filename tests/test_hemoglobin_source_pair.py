@@ -443,6 +443,33 @@ def test_an_unchanged_pair_echo_is_not_authored(api):
     assert set(record.user_edited_fields or []) == {'weight'}
 
 
+def test_a_native_dated_correction_keeps_exact_crab_evidence(api):
+    from tests.factories import MeasurementFactory
+    client, _unit = api
+    record = _record()
+    MeasurementFactory(
+        person=record.person, measurement_source_value='718-7',
+        measurement_date='2026-01-01', value_as_number=Decimal('99.999'),
+        unit_source_value='g/L',
+    )
+    record = refresh_patient_record(record.person)
+    record.refresh_from_db()
+    assert record.hemoglobin_level == Decimal('99.999')
+    assert record.meets_crab is True
+
+    _edit(api, record, {
+        'hemoglobin_level': {
+            'value': record.hemoglobin_level, 'date': '2026-07-04',
+        },
+        'hemoglobin_level_units': record.hemoglobin_level_units,
+    })
+
+    assert record.hemoglobin_level == Decimal('99.999')
+    assert record.hemoglobin_g_dl == Decimal('10.0')
+    assert record.meets_crab is True
+    assert refresh_patient_record(record.person).meets_crab is True
+
+
 def test_a_dated_correction_of_a_matching_pair_stays_authored(api):
     """Same number and unit, but an explicit date: the pair is a write.
 
@@ -703,9 +730,8 @@ def test_the_canonical_helpers_match_the_stored_column():
 def test_the_derived_canonical_already_has_the_stored_precision():
     from omop_core.services.hemoglobin_units import canonical_from_pair
 
-    # 99.99 g/L is 9.999 g/dL. The column stores one decimal, so the value the
-    # caller projects must be that same 10.0, not a more precise number that
-    # the database would round separately.
+    # 99.99 g/L is 9.999 g/dL. The canonical column stores one decimal (10.0);
+    # the source pair and its OMOP projection keep the exact conversion (#2430).
     recognised, canonical = canonical_from_pair(Decimal('99.99'), 'G/L')
     assert recognised is True
     assert canonical == Decimal('10.0')
@@ -722,14 +748,14 @@ def test_the_derived_canonical_already_has_the_stored_precision():
     assert record.hemoglobin_g_dl == Decimal('10.0')
 
 
-def test_the_projected_fact_carries_the_same_precision(api):
+def test_the_projected_fact_carries_the_unrounded_pair_conversion(api):
     record = _record()
     _edit(api, record, {
         'hemoglobin_level': 99.99, 'hemoglobin_level_units': 'g/L',
     })
 
     assert record.hemoglobin_g_dl == Decimal('10.0')
-    assert _projected(record).value_as_number == Decimal('10.0')
+    assert _projected(record).value_as_number == Decimal('9.999')
 
 
 def test_a_pair_outside_the_canonical_range_is_refused():
@@ -826,3 +852,19 @@ def test_a_negative_hemoglobin_is_out_of_range(value, in_range):
     recognised, canonical = canonical_from_pair(value, 'g/dL')
     assert recognised
     assert canonical_in_range(canonical) is in_range
+
+
+@pytest.mark.parametrize('locked', ['hemoglobin_g_dl', 'hemoglobin_level'])
+def test_a_questionnaire_answer_to_a_locked_result_still_becomes_a_fact(api, locked):
+    """The lock closes the editor; an answer saved another way keeps its fact."""
+    from omop_core.models import FieldConceptMapping
+    from patient_portal.api.views import apply_patient_record_patch
+    FieldConceptMapping.objects.update_or_create(
+        field_name=locked, defaults={'read_only': True, 'status': 'approved'})
+    record = _record()
+
+    apply_patient_record_patch(
+        record.person, record, {'hemoglobin_level': 9.1, 'hemoglobin_level_units': 'G/DL'},
+        actor=Identity.objects.get(email='hemoglobin-pair@example.test'))
+
+    assert _projected(record).value_as_number == Decimal('9.1')

@@ -137,7 +137,7 @@ _UNIT_SUFFIX = '_units'
 # Specific explanations for computed therapy fields.
 _COMPUTED_THERAPY_EXPLANATIONS = {
     'therapy_lines_count': 'Count of therapy line Episode records',
-    'last_treatment': 'Latest therapy end date across all lines',
+    'last_treatment': 'End date of the latest completed therapy line; Unknown when ongoing or missing',
     'prior_therapy': 'Derived from therapy_lines_count',
     'treatment_refractory_status': 'Computed from therapy line outcomes',
     'relapse_count': 'Computed from therapy line outcomes',
@@ -310,12 +310,14 @@ _TAB_TREATMENT = frozenset({
     'therapy_lines_count', 'relapse_count', 'refractory_status',
     'first_line_therapy', 'first_line_start_date', 'first_line_end_date',
     'first_line_intent', 'first_line_discontinuation_reason', 'first_line_outcome',
+    'first_line_mrd_status',
     'first_line_component_ids', 'first_line_therapy_type_ids',
     'second_line_therapy', 'second_line_start_date', 'second_line_end_date',
     'second_line_intent', 'second_line_discontinuation_reason', 'second_line_outcome',
+    'second_line_mrd_status',
     'second_line_component_ids', 'second_line_therapy_type_ids',
     'later_therapy', 'later_start_date', 'later_end_date',
-    'later_intent', 'later_discontinuation_reason', 'later_outcome',
+    'later_intent', 'later_discontinuation_reason', 'later_outcome', 'later_mrd_status',
     'later_therapies', 'later_component_ids', 'later_therapy_type_ids',
     'supportive_therapy_start_date', 'supportive_therapy_end_date',
     'supportive_therapies', 'supportive_therapy_intent',
@@ -362,6 +364,7 @@ _TAB_LABS = frozenset({
     'magnesium', 'phosphorus', 'albumin_level', 'total_protein',
     'liver_enzyme_levels_ast', 'liver_enzyme_levels_alt', 'liver_enzyme_levels_alp',
     'serum_bilirubin_level_total', 'serum_bilirubin_level_direct', 'albumin_g_dl',
+    'ionized_calcium_level', 'albumin_corrected_serum_calcium_level',
     'ldh', 'alkaline_phosphatase', 'c_reactive_protein', 'esr',
     'pulmonary_function_test_result', 'bone_imaging_result',
     # Additional laboratory and organ-function measurements.
@@ -369,7 +372,9 @@ _TAB_LABS = frozenset({
     'bun_mg_dl', 'creatinine_clearance_ml_min', 'creatinine_mg_dl',
     'egfr_ml_min_173m2', 'estimated_glomerular_filtration_rate',
     'lactate_dehydrogenase_level', 'renal_adequacy_status',
-    'serum_calcium_mg_dl', 'serum_creatinine_mg_dl',
+    'serum_calcium_mg_dl', 'ionized_calcium_mg_dl',
+    'albumin_corrected_serum_calcium_mg_dl',
+    'serum_creatinine_mg_dl',
     'liver_enzyme_levels',
 })
 
@@ -399,6 +404,9 @@ _TAB_BEHAVIOR = frozenset({
     'walking_double_support_pct_avg_30d', 'walking_hr_avg_30d',
     'flights_climbed_per_day_30d', 'active_energy_per_day_30d',
     'basal_energy_per_day_30d', 'body_mass_avg_30d',
+    'deep_sleep_hours_avg_30d', 'light_sleep_hours_avg_30d', 'rem_sleep_hours_avg_30d', 'awake_hours_avg_30d', 'heart_rate_mean_avg_30d', 'heart_rate_max_avg_30d', 'heart_rate_min_avg_30d', 'sedentary_hours_per_day_30d', 'body_bmi_avg_30d', 'body_fat_pct_avg_30d', 'systolic_bp_avg_30d', 'diastolic_bp_avg_30d',
+    'time_in_bed_hours_avg_30d', 'body_water_pct_avg_30d', 'muscle_mass_kg_avg_30d', 'bone_mass_kg_avg_30d', 'workout_minutes_per_day_30d',
+    'sleep_efficiency_pct_avg_30d', 'total_energy_per_day_30d', 'skin_temp_deviation_avg_30d',
 })
 
 
@@ -719,6 +727,7 @@ def get_all_field_descriptors() -> list[dict]:
                 'reviewer': mapping.reviewer.username if mapping.reviewer else None,
                 'reviewed_at': mapping.reviewed_at.isoformat() if mapping.reviewed_at else None,
                 'notes': mapping.notes,
+                'read_only': mapping.read_only,
                 'tab': mapping.tab,
             }
 
@@ -798,6 +807,7 @@ def get_all_field_descriptors() -> list[dict]:
                 'reviewer': mapping.reviewer.username if mapping.reviewer else None,
                 'reviewed_at': mapping.reviewed_at.isoformat() if mapping.reviewed_at else None,
                 'notes': mapping.notes,
+                'read_only': mapping.read_only,
                 'tab': mapping.tab,
             },
             'suggestion': None,
@@ -832,6 +842,7 @@ def get_all_field_descriptors() -> list[dict]:
                 'reviewer': mapping.reviewer.username if mapping.reviewer else None,
                 'reviewed_at': mapping.reviewed_at.isoformat() if mapping.reviewed_at else None,
                 'notes': mapping.notes,
+                'read_only': mapping.read_only,
             } if mapping else None,
             'suggestion': None, 'suggest_query': _suggest_query(name),
             'unit_options': STANDARD_UNIT_CHOICES,

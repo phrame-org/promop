@@ -37,8 +37,8 @@ class MintInput(serializers.Serializer):
     parent_concept_id = serializers.IntegerField(required=False, allow_null=True, default=None)
 
     def validate_vocabulary_id(self, value):
-        if not value.startswith('HK-') or not Vocabulary.objects.filter(pk=value).exists():
-            raise serializers.ValidationError('Choose an existing HK-* vocabulary.')
+        if not value.startswith('phrame-') or not Vocabulary.objects.filter(pk=value).exists():
+            raise serializers.ValidationError('Choose an existing phrame-* vocabulary.')
         return value
 
     def validate_domain_id(self, value):
@@ -117,7 +117,7 @@ def mint_destination(request):
             return Response({
                 'detail': (f'A standard concept already exists for this: {duplicate.vocabulary_id} '
                            f'{duplicate.concept_code} "{duplicate.concept_name}". '
-                           'Choose it instead of minting a local HK-Labs concept.'),
+                           'Choose it instead of minting a local phrame-labs concept.'),
                 'code': 'standard_concept_exists',
                 'concept': _serialize_concept(duplicate),
             }, status=409)

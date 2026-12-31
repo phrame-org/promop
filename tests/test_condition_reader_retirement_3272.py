@@ -8,6 +8,7 @@ from django.test import RequestFactory
 
 from omop_core.models import PatientRecord
 from omop_core.services.patient_list_context import annotate_context
+from omop_core.services.patient_record_service import refresh_patient_record
 from omop_core.services.provenance_service import get_field_provenance
 from omop_core.services.sample_patient_disease_status import (
     SAMPLE_DISEASE_STATUSES, ensure_sample_patient_disease_status,
@@ -62,6 +63,8 @@ def test_provenance_condition_lookup_excludes_erroneous_rows():
         _condition(
             record.person, 'Retired breast cancer', on='2025-01-01',
             erroneous=True)
+    # A row is marked selected only when the stored value came from it.
+    refresh_patient_record(record.person)
 
     provenance = get_field_provenance(record.person, 'disease')
 

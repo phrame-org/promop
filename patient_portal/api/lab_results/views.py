@@ -10,6 +10,7 @@ from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from omop_core.services.patient_record_service import replaced_result_columns
 from omop_core.models import (
     CareSite, Concept, LoincClass, LoincCodeClass,
     Measurement, MeasurementOwnership, PatientRecord,
@@ -430,7 +431,7 @@ class ValuesView(APIView):
 
         concept = Concept.objects.filter(
             concept_code=concept_code,
-            vocabulary_id__in=['LOINC', 'HK-Labs'],
+            vocabulary_id__in=['LOINC', 'phrame-labs'],
         ).first()
         if not concept:
             return Response(
@@ -441,7 +442,7 @@ class ValuesView(APIView):
         category_cache = _build_category_cache()
         if concept.vocabulary_id == 'LOINC':
             category = category_cache.get(concept.concept_code, 'Other')
-        elif concept.vocabulary_id == 'HK-Labs':
+        elif concept.vocabulary_id == 'phrame-labs':
             category = 'Other'
         else:
             category = 'Other'
@@ -661,13 +662,10 @@ class MeasurementDetailView(APIView):
             'range_low': 'range_low',
             'range_high': 'range_high',
         }
-        updated = False
-        for api_field, model_field in field_map.items():
-            if api_field in data:
-                setattr(m, model_field, data[api_field] if data[api_field] is not None else None)
-                updated = True
-
-        if updated:
+        columns = {field_map[name]: data[name] for name in field_map if name in data}
+        if columns:
+            for column, stated in replaced_result_columns(m, columns).items():
+                setattr(m, column, stated)
             with transaction.atomic():
                 m.save()
                 source = self._provenance_source(request, m.person_id)

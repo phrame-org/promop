@@ -30,6 +30,9 @@ user edit. A custom_fields key with no CustomPatientField definition prints as
 custom_fields.<undefined> (and --field takes that name). The refresh's own log lines are dropped while it
 runs. No names either: rows carry person_id only.
 
+Only patient_record is previewed: the provisional pass is skipped, so changes
+to patient_record_provisional and patient_record_confidence are not reported.
+
 It keeps nothing but is not read-only: the refresh's UPDATE runs and is rolled
 back, under row locks. Run it on staging or a restored copy of production,
 never against PROD_DATABASE_URL; it needs the writable primary. See "Before a

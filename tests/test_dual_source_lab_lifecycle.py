@@ -100,8 +100,8 @@ def test_an_imported_result_reads_back_with_its_source_and_unit(lab):
     record = lab['record']
     record.refresh_from_db()
     assert record.hemoglobin_g_dl == Decimal('12.0')
-    assert record.hemoglobin_level == Decimal('12.00')
-    assert record.hemoglobin_level_units == 'G/DL'
+    assert record.hemoglobin_level == Decimal('120')
+    assert record.hemoglobin_level_units == 'G/L'
     imported.refresh_from_db()
     assert (imported.value_as_number, imported.unit_source_value) == (120, 'g/L')
     assert imported.measurement_type_concept_id == EHR_TYPE
@@ -221,8 +221,8 @@ def test_computed_only_verdicts_stay_refused_while_lab_inputs_are_writable(lab):
     'representation,value,unit,expected_canonical,expected_pair,expected_unit',
     [
         ('loinc', 12.0, 'g/dL', Decimal('12.0'), Decimal('12.00'), 'G/DL'),
-        ('loinc', 120, 'g/L', Decimal('12.0'), Decimal('12.00'), 'G/DL'),
-        ('display', 120, 'g/L', Decimal('12.0'), Decimal('12.00'), 'G/DL'),
+        ('loinc', 120, 'g/L', Decimal('12.0'), Decimal('120.00'), 'G/L'),
+        ('display', 120, 'g/L', Decimal('12.0'), Decimal('120.00'), 'G/L'),
         ('legacy', 120, 'g/L', Decimal('12.0'), Decimal('120.00'), 'G/L'),
         ('loinc', 12.0, None, Decimal('12.0'), Decimal('12.00'), 'G/DL'),
     ],
@@ -345,7 +345,7 @@ def test_a_newer_dated_import_retires_the_patient_pair(lab):
         RecordRevision.objects.filter(
             patient_record=record, changed_by='system').order_by('field')
     ] == [
-        ('hemoglobin_level', '120.00', '8.00'),
+        ('hemoglobin_level', '120.00000', '8.00000'),
         ('hemoglobin_level_units', 'G/L', 'G/DL'),
     ]
     # A second derivation sees no pending pair and must not duplicate the rows.
@@ -376,7 +376,7 @@ def test_a_legacy_canonical_marker_is_recorded_at_retirement(lab):
         RecordRevision.objects.filter(patient_record=record, changed_by='system')
     ) == [
         ('hemoglobin_g_dl', '12.0', '8.0'),
-        ('hemoglobin_level', '120.00', '8.00'),
+        ('hemoglobin_level', '120.00000', '8.00000'),
         ('hemoglobin_level_units', 'G/L', 'G/DL'),
     ]
 

@@ -604,7 +604,7 @@ def test_lymphoma_newer_empty_flipi_does_not_erase_older():
 @pytest.mark.parametrize(
     ('source_value', 'field', 'expected'),
     [
-        ('89599-5', 'meets_crab', False),
+        ('hko:meets-crab-criteria', 'meets_crab', False),
     ],
 )
 def test_mm_latest_within_each_table(source_value, field, expected):
@@ -628,7 +628,7 @@ def test_mm_latest_within_each_table(source_value, field, expected):
 @pytest.mark.parametrize(
     ('source_value', 'field', 'expected'),
     [
-        ('89599-5', 'meets_crab', False),
+        ('hko:meets-crab-criteria', 'meets_crab', False),
     ],
 )
 @pytest.mark.parametrize('older_table', ['measurement', 'observation'])

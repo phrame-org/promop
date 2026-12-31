@@ -1,8 +1,10 @@
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const get = vi.fn();
-const client = { get };
+const post = vi.fn();
+const patch = vi.fn();
+const client = { get, post, patch };
 vi.mock('@/api/clinicalTransport', () => ({
   clinicalClient: () => client,
   clinicalUrl: (path: string) => `/api/v1/federation${path}`,
@@ -18,6 +20,8 @@ import {
 
 beforeEach(() => {
   get.mockReset();
+  post.mockReset();
+  patch.mockReset();
   __resetDiseaseCategoryCaches();
 });
 
@@ -124,5 +128,47 @@ describe('disease category hooks use the clinical transport', () => {
 
     expect(get).toHaveBeenCalledTimes(2);
     expect(second.result.current.diseasesByCategory).toEqual({ BC: ['Breast Cancer'] });
+  });
+
+  it('refetches on a later mount so a category added meanwhile is listed (#3034)', async () => {
+    get.mockResolvedValueOnce({ data: [{ value: 'MM', label: 'Multiple Myeloma' }] });
+    const first = renderHook(() => useCategoryObjects());
+    await waitFor(() => expect(first.result.current.categories).toHaveLength(1));
+    first.unmount();
+
+    get.mockResolvedValueOnce({
+      data: [{ value: 'MM', label: 'Multiple Myeloma' }, { value: 'LEU', label: 'Leukemia' }],
+    });
+    const second = renderHook(() => useCategoryObjects());
+    await waitFor(() => expect(second.result.current.categories).toHaveLength(2));
+    expect(second.result.current.categories.map((c) => c.value)).toContain('LEU');
+  });
+});
+
+describe('useAllDiseaseMappings.saveDiseaseMapping', () => {
+  it('creates a mapping for an unmapped disease', async () => {
+    get.mockResolvedValue({ data: [] });
+    post.mockResolvedValue({ data: { id: 5, disease_name: 'AML', category: 'LEU' } });
+    const { result } = renderHook(() => useAllDiseaseMappings());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    await act(async () => { await result.current.saveDiseaseMapping(' AML ', 'LEU'); });
+    expect(post).toHaveBeenCalledWith(
+      '/api/v1/federation/v1/disease-category-mappings/',
+      { disease_name: 'AML', category: 'LEU' },
+    );
+    expect(result.current.categoryForDisease('aml')).toBe('LEU');
+  });
+
+  it('re-points an existing mapping with PATCH', async () => {
+    get.mockResolvedValue({ data: [{ id: 9, disease_name: 'AML', category: 'Other' }] });
+    patch.mockResolvedValue({ data: { id: 9, disease_name: 'AML', category: 'LEU' } });
+    const { result } = renderHook(() => useAllDiseaseMappings());
+    await waitFor(() => expect(result.current.categoryForDisease('AML')).toBe('Other'));
+    await act(async () => { await result.current.saveDiseaseMapping('AML', 'LEU'); });
+    expect(patch).toHaveBeenCalledWith(
+      '/api/v1/federation/v1/disease-category-mappings/9/',
+      { category: 'LEU' },
+    );
+    expect(result.current.categoryForDisease('AML')).toBe('LEU');
   });
 });

@@ -12,6 +12,10 @@ promotes only when the crosswalk gives it a diagnosis target. ``Smoldering
 Multiple Myeloma``, ``Follicular Large B-Cell Lymphoma``, ``Plasma Cell
 Leukemia`` and the other split diagnoses resolve only to their own code, never
 to the parent's catalog, outcomes or trial key.
+
+Minimal Response (MR) is an IMWG category for multiple myeloma only (CancerBot
+#6150, PROMOP #6284): MM gets it, while FL/CLL/MCL/BC/DLBCL and unknown
+diseases fall back to the pre-#6150 seven-outcome catalog without MR.
 """
 from django.db import DatabaseError
 from django.db.models import Q
@@ -23,11 +27,59 @@ OUTCOMES = [
     ('sCR', 'Stringent Complete Response', 'Stringent Complete Response (sCR)'),
     ('VGPR', 'Very Good Partial Response', 'Very Good Partial Response (VGPR)'),
     ('PR', 'Partial Response', 'Partial Response (PR)'),
-    ('MRD', 'Minimal Residual Disease Negativity', 'Minimal Residual Disease (MRD) Negativity'),
+    ('MR', 'Minimal Response', 'Minimal Response (MR)'),
     ('SD', 'Stable Disease', 'Stable Disease (SD)'),
     ('PD', 'Progressive Disease', 'Progressive Disease (PD)'),
 ]
-REFRACTORY_STATUSES = ['Unknown', 'Not Refractory', 'Primary Refractory', 'Secondary Refractory', 'Multi-Refractory']
+# Retired by cancerbot-org/cancerbot#6151: MRD is a separate per-line status,
+# not a treatment response. Old catalog rows stay readable only as legacy
+# outcome data; neither the catalog API nor new writes offer them.
+RETIRED_OUTCOME_CODES = frozenset({'MRD'})
+MM_ONLY_OUTCOMES = frozenset({'MR'})
+BC_OUTCOMES = frozenset({'CR', 'PR', 'SD', 'PD'})
+REFRACTORY_STATUSES = ['Unknown', 'Not Refractory', 'Primary Refractory', 'Secondary Refractory']
+# Retired by cancerbot-org/cancerbot#6152: Multi-Refractory describes a
+# different aspect of the disease, not an exclusive overall status. Stored
+# legacy values stay readable and match as refractory downstream, but new
+# writes must not introduce them. An unchanged stored legacy value may
+# round-trip in a whole-record save (cancerbot-org/cancerbot#6278).
+RETIRED_REFRACTORY_STATUSES = frozenset({'Multi-Refractory', 'multiRefractory'})
+#: Record inputs the refractory-status formula reads; a change to one of these
+#: makes an echoed legacy display recalculate instead of staying preserved.
+REFRACTORY_STATUS_INPUT_FIELDS = frozenset({
+    'first_line_therapy', 'first_line_outcome', 'first_line_mrd_status',
+    'second_line_therapy', 'second_line_outcome', 'second_line_mrd_status',
+    'later_therapy', 'later_outcome', 'later_mrd_status', 'therapy_lines_count',
+})
+REFRACTORY_STATUS_RETIRED_ERROR = (
+    'Multi-Refractory is no longer a supported treatment refractory status. '
+    'Use Not Refractory, Primary Refractory, or Secondary Refractory.'
+)
+REFRACTORY_STATUS_INVALID_ERROR = 'Select a recognized refractory status.'
+
+
+def is_retired_refractory_status(value):
+    """Whether ``value`` is the retired legacy Multi-Refractory spelling."""
+    return isinstance(value, str) and value in RETIRED_REFRACTORY_STATUSES
+
+
+def refractory_status_error(value, stored_value=None):
+    """Return an error message for a refractory-status write, or ``None``.
+
+    ``stored_value`` is the value already on the record. The exact retired legacy
+    value may round-trip unchanged so existing overrides stay readable; any new
+    or changed value must be one of :data:`REFRACTORY_STATUSES`.
+    """
+    if value in (None, ''):
+        return None
+    if value in REFRACTORY_STATUSES:
+        return None
+    if is_retired_refractory_status(value):
+        if stored_value == value:
+            return None
+        return REFRACTORY_STATUS_RETIRED_ERROR
+    return REFRACTORY_STATUS_INVALID_ERROR
+
 
 
 
@@ -204,14 +256,20 @@ def outcomes_for_disease(value):
     if code is None and normalised not in ('', 'other'):
         return []
     from omop_core.models import TherapyOutcome
-    rows = TherapyOutcome.objects.filter(
-        _filter_for_code(code or disease_code(value), 'diseases')
-        | Q(diseases__isnull=True),
-    ).distinct()
+    rows = (
+        TherapyOutcome.objects
+        .filter(
+            _filter_for_code(code or disease_code(value), 'diseases')
+            | Q(diseases__isnull=True)
+        )
+        .exclude(code__in=RETIRED_OUTCOME_CODES)
+        .distinct()
+    )
     if rows.exists():
         return [{'code': row.code, 'value': row.value, 'label': row.title} for row in rows]
     return [
         {'code': key, 'value': value, 'label': label}
         for key, value, label in OUTCOMES
-        if code != 'C9335' or key in {'CR', 'PR', 'SD', 'PD'}
+        if (code != 'C9335' or key in BC_OUTCOMES)
+        and (code == 'C3242' or key not in MM_ONLY_OUTCOMES)
     ]

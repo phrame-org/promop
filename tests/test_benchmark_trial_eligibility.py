@@ -5,19 +5,24 @@ Covers:
   - Runs end-to-end against a small fixture cohort.
   - Uses the organization-slug cohort selection path.
   - Writes an output JSON file when requested.
+  - Both paths return the same fields, in an interleaved order, with a
+    per-field agreement report and the environment of the run.
 """
+import json
+from datetime import date
 from decimal import Decimal
 
 import pytest
 from django.core.management import call_command
 from django.core.management.base import CommandError
 
+from omop_core.management.commands import benchmark_trial_eligibility as bench
 from omop_core.management.commands.benchmark_trial_eligibility import (
     PYTHON_WHITESPACE, _fetch_omop_trial_row, _fetch_patient_record_trial_row,
 )
-from omop_core.models import Organization, PatientRecord
+from omop_core.models import ConditionOccurrence, Organization, PatientRecord
 from omop_core.services.patient_record_service import (
-    _get_biomarker_data, _get_laboratory_data, _get_staging_data,
+    R_ISS_STAGE_CODE, _get_biomarker_data, _get_laboratory_data, _get_staging_data,
 )
 from tests.factories import (
     ConditionOccurrenceFactory,
@@ -205,7 +210,7 @@ class TestBenchmarkTrialEligibility:
 
 
 def _measurement(person, code, value, unit):
-    MeasurementFactory(
+    return MeasurementFactory(
         person=person,
         measurement_source_value=code,
         value_as_number=value,
@@ -332,6 +337,65 @@ def test_a_loinc_concept_wins_over_a_loinc_shaped_source_value():
     assert _get_laboratory_data(person).get('hemoglobin_g_dl') is None
 
 
+@pytest.mark.parametrize('code,value,unit,field', [
+    ('59260-0', 8.5, 'mmol/L', 'hemoglobin_g_dl'),
+    ('59260-0', 8.5, None, 'hemoglobin_g_dl'),
+    ('2000-8', 2.3, 'mmol/L', 'serum_calcium_mg_dl'),
+    ('2000-8', 2.3, None, 'serum_calcium_mg_dl'),
+    ('14682-9', 80, 'umol/L', 'serum_creatinine_mg_dl'),
+    ('14682-9', 80, None, 'serum_creatinine_mg_dl'),
+    ('2164-2', 1.5, 'mL/s', 'creatinine_clearance_ml_min'),
+    ('2164-2', 90, 'mL/min/1.73m2', 'creatinine_clearance_ml_min'),
+])
+def test_the_benchmark_reads_molar_codes_as_the_derivation_does(
+        code, value, unit, field):
+    """#3423: converted when the row states its unit, no evidence without."""
+    person = PersonFactory(year_of_birth=1960)
+    _measurement(person, code, value, unit)
+
+    derived = _get_laboratory_data(person).get(field)
+    raw = _fetch_omop_trial_row(person.person_id)[field]
+
+    assert raw == (None if derived is None else Decimal(str(derived)))
+    assert (raw is not None) is (unit in ('mmol/L', 'umol/L', 'mL/s'))
+
+
+@pytest.mark.parametrize('code,value,unit,field', [
+    ('59260-0', 5, 'mmol/L', 'hemoglobin_g_dl'),
+    ('2160-0', 3, 'mg/dL', 'serum_creatinine_mg_dl'),
+    ('2164-2', 40, 'mL/min', 'creatinine_clearance_ml_min'),
+    ('1975-2', 3, 'mg/dL', 'bilirubin_total_mg_dl'),
+])
+@pytest.mark.parametrize('worded', [False, True])
+def test_the_benchmark_reads_a_stated_comparison_as_the_derivation_does(
+        code, value, unit, field, worded):
+    person = PersonFactory(year_of_birth=1960)
+    row = _measurement(person, code, value, unit)
+    if worded:
+        row.value_as_string = f'<{value}'
+    else:
+        row.operator_concept = ConceptFactory(concept_code='<')
+    row.save()
+
+    derived = _get_laboratory_data(person).get(field)
+
+    assert _fetch_omop_trial_row(person.person_id)[field] == (
+        None if derived is None else Decimal(str(derived)))
+    assert (derived is None) is (field != 'bilirubin_total_mg_dl')
+
+
+def test_the_benchmark_reads_a_converted_molar_row_as_the_derivation_does():
+    """Converted within one property on load: 2.3 mmol/L stored as umol/L."""
+    person = PersonFactory(year_of_birth=1960)
+    row = _measurement(person, '2000-8', 2300, 'mmol/L')
+    row.unit_concept = ConceptFactory(
+        concept_code='umol/L', vocabulary=VocabularyFactory(vocabulary_id='UCUM'))
+    row.value_source_value = '2.3'
+    row.save()
+    assert _get_laboratory_data(person)['serum_calcium_mg_dl'] == Decimal('9.2')
+    assert _fetch_omop_trial_row(person.person_id)['serum_calcium_mg_dl'] == Decimal('9.2')
+
+
 def test_a_source_only_row_still_names_its_measurement():
     """The positive control for the precedence rule: a non-LOINC concept defers
     to a LOINC-shaped source value, as before."""
@@ -356,12 +420,12 @@ def test_a_row_converted_on_write_is_read_from_the_number_as_sent():
 
 
 def test_a_known_but_unsupported_source_unit_is_no_evidence():
-    """mmol/L haemoglobin is known and is not g/dL; the UCUM concept must not
-    silently replace the number's own unit."""
+    """umol/L is known and haemoglobin is not read in it; the UCUM concept must
+    not silently replace the number's own unit."""
     person = PersonFactory(year_of_birth=1960)
     MeasurementFactory(
         person=person, measurement_source_value='718-7',
-        value_as_number=8.1, unit_source_value='mmol/L',
+        value_as_number=8.1, unit_source_value='umol/L',
         unit_concept=_ucum('g/dL'),
     )
 
@@ -489,8 +553,8 @@ def test_a_number_field_reads_its_own_concept_not_another_code_source():
 
 def test_the_stage_field_keeps_the_staging_extractors_source_fallback():
     """`_get_staging_data` reads concept or source value, so the benchmark must
-    agree for stage (the receptors read the concept code only; see the
-    'source-only row' HER2 case below)."""
+    agree for stage (the receptors do the same; see the 'source-only row' HER2
+    case below)."""
     person = PersonFactory(year_of_birth=1960)
     MeasurementFactory(
         person=person,
@@ -576,7 +640,7 @@ def test_stage_reads_the_r_iss_code_the_derivation_prefers():
     person = PersonFactory(year_of_birth=1960)
     MeasurementFactory(
         person=person, measurement_concept=ConceptFactory(concept_code='21905-5'),
-        measurement_source_value='21908-9-riss', value_as_string='Stage III')
+        measurement_source_value='hko:r-iss-stage', value_as_string='Stage III')
 
     assert _fetch_omop_trial_row(person.person_id)['stage'] == 'Stage III'
     assert _get_staging_data(person)['stage'] == 'Stage III'
@@ -588,7 +652,7 @@ def test_stage_reads_the_r_iss_code_the_derivation_prefers():
 # extractor agree on the value given. A row is (table, concept code, source
 # value, date, answer columns).
 
-_ISS, _RISS, _T = '21908-9', '21908-9-riss', '21905-5'
+_ISS, _RISS, _T = '21908-9', 'hko:r-iss-stage', '21905-5'
 
 
 def _seed_rows(person, rows):
@@ -686,10 +750,10 @@ def test_stage_agrees_with_the_staging_extractor(rows, expected):
 _HER2 = '48676-1'
 
 _RECEPTOR_CASES = {
-    # Reported as finding 2: `_first_by_code` reads the concept code only.
+    # `_latest_coded` reads the concept code and the source value.
     'source-only row': ([
         ('m', 'LOCAL-HER2', _HER2, '2020-01-01', {'value_as_string': 'Positive'}),
-    ], None),
+    ], 'Positive'),
     'answer concept before string': ([
         ('m', _HER2, _HER2, '2020-01-01',
          {'answer_concept': 'Negative', 'value_as_string': 'Positive'}),
@@ -697,7 +761,7 @@ _RECEPTOR_CASES = {
     'empty string falls through to the source value': ([
         ('m', _HER2, _HER2, '2020-01-01',
          {'value_as_string': '', 'value_source_value': 'Equivocal (IHC 2+)'}),
-    ], 'Equivocal'),
+    ], 'Equivocal (Ihc 2+)'),
     # Unlike stage, the newest row wins even without an answer.
     'empty newest row over an older positive': ([
         ('m', _HER2, _HER2, '2020-01-01', {'value_as_string': 'Positive'}),
@@ -725,3 +789,107 @@ def test_the_strip_class_is_every_character_python_strips():
 
     assert PYTHON_WHITESPACE == ''.join(
         c for c in map(chr, range(sys.maxunicode + 1)) if c.isspace())
+
+    def test_output_reports_fields_passes_and_environment(self, tmp_path):
+        org = Organization.objects.create(name='SYNTHEA-MM', slug='synthea-mm')
+        _seed_trial_eligibility_patient(org)
+        output_path = tmp_path / 'results.json'
+
+        call_command('benchmark_trial_eligibility', org_slugs='synthea-mm', repeat=3, seed=7,
+                     output=str(output_path))
+
+        result = json.loads(output_path.read_text())
+        assert result['order'] == 'interleaved' and result['seed'] == 7 and result['repeat'] == 3
+        assert len(result['passes']) == 3
+        assert set(result['fields']) == set(bench.TRIAL_ELIGIBILITY_FIELDS)
+        for key in ('commit', 'postgresql', 'python', 'django', 'cpu', 'memory_gb', 'debug', 'run_at'):
+            assert key in result['environment']
+        for key in ('mean_ms', 'median_ms', 'p95_ms'):
+            assert key in result['patient_record'] and key in result['omop']
+        hemoglobin = result['fields']['hemoglobin_g_dl']
+        assert hemoglobin['projection_returned'] == 1 and hemoglobin['raw_returned'] == 1
+        assert hemoglobin['equal'] == 1
+        # Values only: an output file can be shared, a person id in it could not.
+        assert 'person_id' not in json.dumps(result['fields'])
+
+    def test_sequential_order_is_still_available(self, capsys):
+        org = Organization.objects.create(name='SYNTHEA-MM', slug='synthea-mm')
+        _seed_trial_eligibility_patient(org)
+        call_command('benchmark_trial_eligibility', org_slugs='synthea-mm', order='sequential')
+        assert 'sequential' in capsys.readouterr().out
+
+    def test_both_paths_read_a_disease_filed_at_concept_zero(self):
+        """An import without a vocabulary leaves the name in the source value."""
+        org = Organization.objects.create(name='SYNTHEA-BC', slug='synthea-bc')
+        person, _record = _seed_trial_eligibility_patient(org)
+        ConditionOccurrence.objects.filter(person=person).delete()
+        ConditionOccurrenceFactory(
+            person=person,
+            condition_concept=ConceptFactory(concept_id=0, concept_name='No matching concept', concept_code='0'),
+            condition_source_value='Malignant neoplasm of breast',
+        )
+        row = bench._fetch_omop_trial_row(person.pk)
+        assert row['disease'] and 'breast' in row['disease'].lower()
+
+    def test_raw_stage_is_the_overall_stage_group_without_an_r_iss(self):
+        org = Organization.objects.create(name='SYNTHEA-BC', slug='synthea-bc')
+        person, _record = _seed_trial_eligibility_patient(org)
+        assert bench._fetch_omop_trial_row(person.pk)['stage'] == 'Stage II'
+
+    def test_raw_stage_prefers_r_iss_as_the_derivation_does(self):
+        """A myeloma patient has both an ISS and an R-ISS stage; the projection holds the R-ISS."""
+        org = Organization.objects.create(name='SYNTHEA-MM', slug='synthea-mm')
+        person, _record = _seed_trial_eligibility_patient(org)
+        ObservationFactory(
+            person=person,
+            observation_concept=ConceptFactory(concept_name='R-ISS stage', concept_code=R_ISS_STAGE_CODE),
+            observation_source_value=R_ISS_STAGE_CODE,
+            value_as_string='R-ISS III',
+        )
+        assert bench._fetch_omop_trial_row(person.pk)['stage'] == 'R-ISS III'
+        assert _get_staging_data(person)['stage'] == 'R-ISS III'
+
+    def test_raw_r_iss_is_read_from_measurement_before_observation(self):
+        org = Organization.objects.create(name='SYNTHEA-MM', slug='synthea-mm')
+        person, _record = _seed_trial_eligibility_patient(org)
+        ObservationFactory(
+            person=person,
+            observation_concept=ConceptFactory(concept_name='R-ISS stage', concept_code='obs-r-iss'),
+            observation_source_value=R_ISS_STAGE_CODE,
+            value_as_string='R-ISS III',
+        )
+        MeasurementFactory(
+            person=person,
+            measurement_concept=ConceptFactory(concept_name='R-ISS stage', concept_code='meas-r-iss'),
+            measurement_source_value=R_ISS_STAGE_CODE,
+            value_as_string='R-ISS I',
+        )
+        assert bench._fetch_omop_trial_row(person.pk)['stage'] == 'R-ISS I'
+        assert _get_staging_data(person)['stage'] == 'R-ISS I'
+
+    def test_r_iss_code_is_the_derivations(self):
+        assert bench._R_ISS_STAGE == R_ISS_STAGE_CODE
+
+
+class TestAgreement:
+
+    @pytest.mark.parametrize('field, stored, raw, outcome', [
+        ('hemoglobin_g_dl', Decimal('12.4'), Decimal('12.40000'), 'equal'),
+        ('bilirubin_total_mg_dl', Decimal('0.6'), Decimal('0.55'), 'equal_at_stored_precision'),
+        ('albumin_g_dl', Decimal('3.5'), Decimal('3.46'), 'equal_at_stored_precision'),
+        ('ast_u_l', 59, Decimal('59.9'), 'equal_truncated'),
+        ('ast_u_l', 59, Decimal('61.2'), 'different'),
+        ('stage', 'Stage II', 'Stage II', 'equal'),
+        ('stage', 'Stage II', 'Stage III', 'different'),
+        ('disease', 'breast cancer', None, 'projection_only'),
+        ('wbc_count_thousand_per_ul', None, Decimal('6.3'), 'raw_only'),
+        ('ecog_performance_status', None, None, 'both_empty'),
+    ])
+    def test_compare_values(self, field, stored, raw, outcome):
+        assert bench.compare_values(field, stored, raw) == outcome
+
+    def test_age_is_completed_years_not_a_year_difference(self):
+        today = date(2026, 12, 8)
+        assert bench._age(1960, 12, 9, today) == 65
+        assert bench._age(1960, 12, 8, today) == 66
+        assert bench._age(1960, None, None, today) == 66

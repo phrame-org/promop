@@ -227,8 +227,8 @@ def import_upload(*, upload, vocabulary, provenance, actor, can_approve=True):
     provenance = (provenance or '').strip()
     if not vocabulary:
         raise CodeMappingUploadError('Source vocabulary is required.')
-    if vocabulary.startswith('HK-'):
-        raise CodeMappingUploadError('HK-* vocabularies are destinations, not source code systems.')
+    if vocabulary.startswith('phrame-'):
+        raise CodeMappingUploadError('phrame-* vocabularies are destinations, not source code systems.')
     if len(vocabulary) > 255:
         raise CodeMappingUploadError('Source vocabulary exceeds 255 characters.')
     if not provenance:

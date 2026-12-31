@@ -7,7 +7,7 @@
       "expression": "choices",
       "kind": "descriptor_or_prop",
       "sources": {
-        "frontend/src/components/PatientInfo/ClinicalField.tsx": "b82c651c2fa3201b2315ebbfb2c565191ad054c735d37495534a75d510240e86"
+        "frontend/src/components/PatientInfo/ClinicalField.tsx": "70c7b4af819d077036e857c3b4a95fd77f4f986041767fb0261eca86bbcbf6d4"
       },
       "reason": "descriptor.options (including an empty array) overrides caller options; all caller constants and referenced catalogs remain separate source evidence."
     },
@@ -16,7 +16,7 @@
       "expression": "optionObjects",
       "kind": "forwarded_options",
       "sources": {
-        "frontend/src/components/PatientInfo/Field.tsx": "eb1d8197b2942d39743fce7a23d29886925e04f62ee79464dd300c334baa21e3",
+        "frontend/src/components/PatientInfo/Field.tsx": "2f6f75530b870889b1b4d976274e43717e2340c976710bff9d668fc789f7f006",
         "frontend/src/components/PatientInfo/utils.ts": "385612c2a3243542f8b5ed4af47c5daf797b316d961808307b9a74259ef58ec9"
       },
       "reason": "optionsToObjects preserves string values and labels supplied by the caller, and object value/label/code without adding a catalog; this wrapper owns no additional mutable catalog."
@@ -26,7 +26,7 @@
       "expression": "extra.options",
       "kind": "helper_calls",
       "sources": {
-        "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f"
+        "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "f10e3839d9e45dba17c229aa78035bbf42099d2dee5f1d2b35d4f7a3f91b1af1"
       },
       "reason": "The field helper passes literal call-site name/type/options to ClinicalField. Call sites are enumerated separately by the TypeScript parser."
     },
@@ -129,8 +129,8 @@
       "expression": "options",
       "kind": "forwarded_options",
       "sources": {
-        "frontend/src/components/PatientInfo/ClinicalField.tsx": "b82c651c2fa3201b2315ebbfb2c565191ad054c735d37495534a75d510240e86",
-        "frontend/src/federation/PatientFieldEditor.tsx": "f4924bbd2e780f2b480ba21d3aabe27241c405a6641607c5c0c16863dee40dae"
+        "frontend/src/components/PatientInfo/ClinicalField.tsx": "70c7b4af819d077036e857c3b4a95fd77f4f986041767fb0261eca86bbcbf6d4",
+        "frontend/src/federation/PatientFieldEditor.tsx": "8120e879f7e6fae4fcf217d6f8e16c1104ba7bc77af5189426b12275324a29f5"
       },
       "reason": "The store branch forwards the caller options to PatientFieldEditor, where descriptor options win and tab choices apply only as the fallback for an eligible select, multiselect or text control; this branch owns no catalog."
     },
@@ -186,8 +186,8 @@
         }
       ],
       "sources": {
-        "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
-        "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
+        "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "f10e3839d9e45dba17c229aa78035bbf42099d2dee5f1d2b35d4f7a3f91b1af1",
+        "frontend/src/hooks/useDiseaseCategories.ts": "dd0c60050923b2e528baea3355e9cc6391ea0b48e01c49dad5d2c40ddbc90cb3"
       },
       "reason": "Disease category choices come from the managed disease_category_choice catalog read by useCategoryObjects, with the DiseaseCategory enum as the empty-table fallback; GeneralTab only maps them to value/label options."
     },
@@ -201,8 +201,8 @@
       "scope_column": "category",
       "destination": "disease",
       "sources": {
-        "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
-        "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
+        "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "f10e3839d9e45dba17c229aa78035bbf42099d2dee5f1d2b35d4f7a3f91b1af1",
+        "frontend/src/hooks/useDiseaseCategories.ts": "dd0c60050923b2e528baea3355e9cc6391ea0b48e01c49dad5d2c40ddbc90cb3"
       },
       "reason": "Disease choices are the managed disease_category_mapping catalog grouped by category in useAllDiseaseMappings; GeneralTab filters by the selected category and maps the selected name to the disease field."
     }

@@ -113,6 +113,16 @@ def test_the_shared_form_refuses_the_same_assignment_atomically(client):
     assert record.meets_crab is None
 
 
+def test_the_shared_form_refuses_a_computed_no_inputs_assignment(client):
+    response = client.patch(
+        FORM, {'plasma_cell_leukemia': True}, format='json',
+        HTTP_X_PATIENT_FORM='1')
+
+    assert response.status_code == 400, response.data
+    assert 'plasma_cell_leukemia' in response.data['rejected']
+    assert _record().plasma_cell_leukemia is None
+
+
 def test_the_shared_form_still_edits_the_source_inputs(client):
     response = client.patch(
         FORM, {'height': 200, 'weight': 80}, format='json',

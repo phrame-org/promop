@@ -1137,6 +1137,53 @@ def _is_rejection(field, value) -> bool:
     return value is None if field in RECORDED_EMPTY_FIELDS else _is_blank(value)
 
 
+def read_only_fields(names=None) -> set[str]:
+    """The columns a curator made read-only (an approved ``FieldConceptMapping.read_only``):
+    the editor drops a write to one, and a reader offers no rejection of it. A lab
+    result's lock covers its reported value, unit and canonical value alike. Of *names*
+    when given, else all of them. A second API name for a column (``refractory_status``)
+    is locked with it, whichever of the two the curator named."""
+    from omop_core.models import FieldConceptMapping
+    from omop_core.services.source_pair_dates import with_paired_fields
+    from omop_core.services.write_descriptor import _SERIALIZER_ALIASES
+    locked = with_paired_fields(
+        FieldConceptMapping.objects.filter(read_only=True, status='approved')
+        .values_list('field_name', flat=True))
+    for alias, column in _SERIALIZER_ALIASES.items():
+        if locked & {alias, column}:
+            locked |= {alias, column}
+    return locked if names is None else locked & set(names)
+
+
+def rejectable(fields, read_only=None) -> list[str]:
+    """Of *fields*, in order, those whose shown proposal a person can reject.
+
+    The rule of ``proposal_clears`` and ``created_proposal_clears`` before the record
+    is read: a calculated field, a list field and a unit never are; a created field
+    (``custom_fields.<name>``) is when it is defined, approved and editable, as a field
+    a patient can write; a column a curator made read-only never is, as the editor drops
+    a patient's write to it before any rejection is read; any other column is. A reader
+    uses it to offer the control only where the PATCH would act (#137). A reader that
+    asks many times passes *read_only* (``read_only_fields()``) to read it once.
+    """
+    prefix = custom_field_values.PENDING_PREFIX
+    created = [name[len(prefix):] for name in fields if name.startswith(prefix)]
+    defined = custom_field_values.definitions(created) if created else {}
+    columns = [name for name in fields if not name.startswith(prefix)]
+    if read_only is None:
+        read_only = read_only_fields(columns) if columns else set()
+    out = []
+    for name in fields:
+        if name.startswith(prefix):
+            definition = defined.get(name[len(prefix):])
+            if definition is not None and custom_field_values.is_editable(definition):
+                out.append(name)
+        elif (name not in COMPUTED_INPUTS and name not in PROVISIONAL_JSON_FIELDS
+              and not name.endswith('_units') and name not in read_only):
+            out.append(name)
+    return out
+
+
 def proposal_clears(record, patch_data, declared) -> list[str]:
     """The fields of a PATCH that explicitly reject a proposal the record read shows (#2671).
 
@@ -1173,7 +1220,7 @@ def proposal_clears(record, patch_data, declared) -> list[str]:
     return sorted(
         field for field in set(candidates)
         if field in marks and field not in COMPUTED_INPUTS and field not in PROVISIONAL_JSON_FIELDS
-        and not field.endswith('_units') and _is_empty(getattr(record, field, None))
+        and not field.endswith('_units') and _no_answer(field, getattr(record, field, None))
     )
 
 
@@ -1230,6 +1277,32 @@ def reject_proposals(person, record, fields, actor=None) -> set[str]:
                 defaults={'origins': [list(origin) for origin in sorted(found)],
                           'rejected_by': by, 'rejected_at': timezone.now()})
     return rejection_group(fields)
+
+
+def already_rejected(record, fields) -> set[str]:
+    """Of *fields*, those the person already rejected and that stay rejected: a rejection
+    is kept for the field, nothing proposes it now, and the record still has no answer.
+    A retried request or a second tab finds the mark gone; this tells that apart from a
+    proposal that was approved since."""
+    fields = list(fields)
+    if not fields:
+        return set()
+    held = set(ProposalRejection.objects.filter(
+        person_id=record.person_id, field_name__in=fields).values_list('field_name', flat=True))
+    if not held:
+        return set()
+    marks = overlay(record, lists=False)[1]
+    prefix = custom_field_values.PENDING_PREFIX
+    live_created = getattr(record, custom_field_values.CONTAINER, None)
+    live_created = live_created if isinstance(live_created, dict) else {}
+    out = set()
+    for name in held - set(marks):
+        if name.startswith(prefix):
+            if custom_field_values.is_empty(live_created.get(name[len(prefix):])):
+                out.add(name)
+        elif _no_answer(name, getattr(record, name, None)):
+            out.add(name)
+    return out
 
 
 def proposal_dates(person, record, fields, values=None) -> dict:

@@ -100,3 +100,14 @@ def test_limit_and_invalid_arguments():
     for kwargs in [{'limit': 0}, {'org_slugs': ''}]:
         with pytest.raises(CommandError):
             call_command('backfill_sample_patient_disease_status', **kwargs)
+
+
+def test_an_erroneous_condition_does_not_set_the_status():
+    record = PatientRecordFactory(condition_clinical_status=None)
+    with suppress_patient_record_refresh():
+        ConditionOccurrenceFactory(person=record.person, condition_status_concept_id=0,
+                                   condition_status_source_value='remission', condition_start_date='2022-01-01')
+        ConditionOccurrenceFactory(person=record.person, condition_status_concept_id=0,
+                                   condition_status_source_value='relapse', condition_start_date='2023-01-01',
+                                   is_erroneous=True)
+    assert ensure_sample_patient_disease_status(record) == ('remission', 'existing OMOP')

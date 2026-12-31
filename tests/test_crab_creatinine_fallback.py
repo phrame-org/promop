@@ -92,3 +92,38 @@ def test_the_approved_creatinine_alias_is_read():
     MeasurementFactory(person=person, measurement_source_value='38483-4', measurement_date=NEW,
                        value_as_number=2.5, unit_source_value='mg/dL')
     assert _crab(person) is True
+
+
+def test_an_si_creatinine_just_above_two_uses_the_unrounded_conversion():
+    """176.85 umol/L is 2.0001 mg/dL: the 2.00 display column is not above 2,
+    the converted result is (#2430)."""
+    person = PersonFactory()
+    _creatinine(person, 176.85, 'umol/L')
+    assert _crab(person) is True
+
+
+def test_the_exact_creatinine_result_survives_a_reload_and_another_edit():
+    """176.844 umol/L is 2.00005 mg/dL, while the pair reloads as 176.84
+    umol/L and its conversion/canonical round to 2.00: the stored exact
+    evidence keeps CRAB positive."""
+    from decimal import Decimal
+    from omop_core.services.patient_record_service import (
+        recompute_patient_record_fields,
+    )
+    person = PersonFactory()
+    _creatinine(person, Decimal('176.844'), 'umol/L')
+
+    record = refresh_patient_record(person)
+    record.refresh_from_db()
+    assert record.serum_creatinine_mg_dl == Decimal('2.00')
+    assert record.meets_crab is True
+
+    record.bone_lesions = 'Absent'
+    recompute_patient_record_fields(
+        record,
+        changed_fields={'bone_lesions'},
+        crab_trigger_fields={'bone_lesions'},
+    )
+    record.refresh_from_db()
+
+    assert record.meets_crab is True

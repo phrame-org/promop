@@ -41,13 +41,13 @@ def _curated_concept(code, name):
     """A concept shaped like the ones migration 0180 mints.
 
     The vocabulary and domain are created explicitly: the pytest suite runs
-    --no-migrations, so nothing has seeded HK-Observation or the Observation
+    --no-migrations, so nothing has seeded phrame-observation or the Observation
     domain, and Concept FKs both.
     """
     return ConceptFactory(
         concept_code=code, concept_name=name,
         vocabulary=VocabularyFactory(
-            vocabulary_id='HK-Observation',
+            vocabulary_id='phrame-observation',
             vocabulary_name='HealthKey local observation source concepts',
         ),
         domain=DomainFactory(domain_id='Observation', domain_name='Observation'),

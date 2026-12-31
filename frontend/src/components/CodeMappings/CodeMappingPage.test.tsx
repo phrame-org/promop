@@ -25,7 +25,7 @@ vi.mock("@/api/axios", () => ({
 
 /**
  * Fixtures put an *external* code system (or none) on the source side and a
- * different concept on the destination. The previous suite mapped HK-Wearable
+ * different concept on the destination. The previous suite mapped phrame-wearable
  * codes to the concepts carrying them, which encoded the direction bug of #834.
  */
 const proposedRow = {
@@ -38,7 +38,7 @@ const proposedRow = {
   destination_concept_id: 2039000101,
   destination_concept_name: "M-PROTEIN, SERUM",
   destination_concept_code: "hkl:m-protein-serum",
-  destination_vocabulary_id: "HK-Labs",
+  destination_vocabulary_id: "phrame-labs",
   destination_concept_class_id: "Lab Test",
   destination_omop_table: "measurement",
   destination_domain_id: "Measurement",
@@ -46,7 +46,7 @@ const proposedRow = {
   status: "proposed" as const,
   notes: "",
   origin: "import",
-  origin_system: "hk-labs",
+  origin_system: "phrame-labs",
   created_by: "",
   reviewer: "",              // never approved: the queue row this dialog exists for
   reviewed_at: null,
@@ -63,7 +63,7 @@ const approvedRow = {
   destination_concept_id: 3046299,
   destination_concept_name: "Protein.monoclonal [Mass/volume] in Serum",
   destination_concept_code: "33358-3",
-  destination_vocabulary_id: "HK-Labs",
+  destination_vocabulary_id: "phrame-labs",
   destination_concept_class_id: "Lab Test",
   status: "approved" as const,
   origin: "curator",
@@ -117,7 +117,7 @@ const reference = {
   destination_vocabularies: [
     { vocabulary_id: "SNOMED", vocabulary_name: "SNOMED", is_local: false },
     { vocabulary_id: "LOINC", vocabulary_name: "LOINC", is_local: false },
-    { vocabulary_id: "HK-Labs", vocabulary_name: "HealthKey Labs", is_local: true },
+    { vocabulary_id: "phrame-labs", vocabulary_name: "HealthKey Labs", is_local: true },
   ],
   omop_tables: {
     Condition: "condition",
@@ -326,6 +326,31 @@ describe("CodeMappingPage", () => {
       expect(warning).toHaveTextContent("Auto-approves at 92% or above and re-points patient data.");
       fireEvent.change(threshold, { target: { value: "89" } });
       expect(warning).toHaveTextContent("Choose an auto-approval confidence between 90 and 100, or turn it off.");
+    });
+
+    it("says a threshold approves on Jev's confidence, and on nothing with the reranker alone (#3118)", async () => {
+      mockPost.mockResolvedValue({ data: suggestRun({
+        total: 2, destinations: 2,
+        auto_approve: { state: "disabled", threshold: null, mode: "threshold", reason: "reranker_only" },
+      }) });
+      await prefilled();
+      const warning = screen.getByTestId("auto-approve-warning");
+
+      fireEvent.change(screen.getByLabelText("Ranker"), { target: { value: "both" } });
+      expect(warning).toHaveTextContent(
+        "Auto-approves at 95% or above on Jev's confidence and re-points patient data. "
+        + "A pick only the reranker made stays proposed.");
+
+      fireEvent.change(screen.getByLabelText("Ranker"), { target: { value: "reranker" } });
+      expect(warning).toHaveTextContent(
+        "No auto-approval with this ranker: the reranker's score is a relevance score, not a confidence");
+      // The number is not used, so the box is closed and a run never waits on it.
+      expect(screen.getByLabelText("Auto-approve confidence")).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Suggest" })).toBeEnabled();
+
+      fireEvent.click(screen.getByRole("button", { name: "Suggest" }));
+      expect((await screen.findAllByText(/Auto-approval did not run: the reranker's score is a relevance score/)).length)
+        .toBeGreaterThan(0);
     });
 
     it("offers Auto-approve on agreement only with the Both ranker, and sends it instead of a threshold (#2950)", async () => {
@@ -994,7 +1019,7 @@ describe("CodeMappingPage", () => {
   });
 
   it("lands on the tab that has review work, not the first tab", async () => {
-    // SNOMED sorts first; the proposals are in HK-Labs. Defaulting to SNOMED
+    // SNOMED sorts first; the proposals are in phrame-labs. Defaulting to SNOMED
     // would make the queue look empty when it is not.
     renderPage();
     expect(await screen.findByText("M-PROTEIN, SERUM", { selector: '[data-testid=source-code]' })).toBeInTheDocument();
@@ -1787,7 +1812,7 @@ describe("CodeMappingPage", () => {
       const values = Array.from(select.options).map((o) => o.value);
       expect(values[0]).toBe("");             // uncoded is a real answer, and first
       expect(values).toContain("LOINC");
-      expect(values.some((v) => v.startsWith("HK-"))).toBe(false);
+      expect(values.some((v) => v.startsWith("phrame-"))).toBe(false);
     });
 
     it("re-scopes the source code systems and the destination table when Domain changes", async () => {
@@ -1988,7 +2013,7 @@ describe("CodeMappingPage", () => {
 
     it("shows Standard Concept as S for an Athena concept and blank for a mint", async () => {
       await openDialog();
-      // The row's destination is an HK-Labs mint: not standard.
+      // The row's destination is an phrame-labs mint: not standard.
       expect(screen.getByTestId("standard-concept")).toHaveValue("");
 
       fireEvent.change(screen.getByLabelText("Search destination concepts"), {
@@ -2051,7 +2076,7 @@ describe("CodeMappingPage", () => {
       mockPost.mockResolvedValue({ data: { candidates: [loincHit], review_token: "checked" } });
       fireEvent.click(screen.getByRole("button", { name: "Mint new concept" }));
       const mint = within(screen.getByRole("dialog", { name: "Mint new concept" }));
-      fireEvent.change(mint.getByLabelText("Custom vocabulary group"), { target: { value: "HK-Labs" } });
+      fireEvent.change(mint.getByLabelText("Custom vocabulary group"), { target: { value: "phrame-labs" } });
       fireEvent.change(mint.getByLabelText("Concept code"), { target: { value: "custom-protein" } });
       fireEvent.click(mint.getByText("Check existing destinations"));
       fireEvent.click(await mint.findByRole("button", { name: /Protein.monoclonal/ }));
@@ -2070,7 +2095,7 @@ describe("CodeMappingPage", () => {
       });
       await waitFor(() => {
         const call = mockGet.mock.calls.find((c) => c[0] === "/v1/concepts/search/");
-        expect(call?.[1]?.params?.vocabulary_id).toBe("HK-Labs");
+        expect(call?.[1]?.params?.vocabulary_id).toBe("phrame-labs");
       });
     });
 
@@ -2161,7 +2186,7 @@ describe("CodeMappingPage", () => {
 
     it("shows import provenance so an SME knows what they are reviewing", async () => {
       await openDialog();
-      expect(screen.getByText(/Proposed by import/)).toHaveTextContent("hk-labs");
+      expect(screen.getByText(/Proposed by import/)).toHaveTextContent("phrame-labs");
       // The occurrence count moved out of the provenance line and onto its own
       // badge in #1080, alongside the new Seen column. The text is split across
       // elements, so match the badge that contains it.
@@ -2333,7 +2358,7 @@ describe("CodeMappingPage", () => {
     });
 
     it("shows a source system the domain's catalogue does not list", async () => {
-      // An ICD-10-CM-coded row minted into HK-Labs has domain Measurement,
+      // An ICD-10-CM-coded row minted into phrame-labs has domain Measurement,
       // whose catalogue has no ICD10CM. Falling back to the first option
       // rendered it as "uncoded" — the defect this page exists to remove.
       renderPage([{ ...proposedRow, source_vocabulary_id: "ICD10CM", domain_id: "Measurement" }]);
@@ -2388,7 +2413,7 @@ describe("CodeMappingPage", () => {
       await screen.findByText("Edit Mapping");
 
       const provenance = screen.getByTestId("mapping-provenance");
-      expect(provenance).toHaveTextContent("Provenance hk-labs");
+      expect(provenance).toHaveTextContent("Provenance phrame-labs");
       // Provenance, then Status, then the actions: left, middle, right.
       const footer = provenance.parentElement!;
       expect(footer.children[0]).toBe(provenance);
@@ -3051,6 +3076,46 @@ describe("server mapping pages", () => {
     expect(screen.getByTestId("all-mappings-count")).toHaveTextContent("(2557)");
     expect(screen.getByRole("button", { name: "Unmapped(1 groups)" })).toBeInTheDocument();
     expect(screen.getByText("Downloads include loaded rows only.")).toBeInTheDocument();
+  });
+
+  it("downloads a section's label groups with the page's filters and shows a failure only beside that section", async () => {
+    const save = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:x");
+    mockGet.mockImplementation((url: string) => {
+      if (url === "/v1/code-mappings/label-groups-export/") return Promise.reject(new Error("boom"));
+      if (url === "/v1/code-mappings/") return Promise.resolve({ data: browseData({ rollup: true, groups: { Unmapped: [entry()] } }) });
+      return Promise.resolve({ data: url.includes("reference") ? reference : {} });
+    });
+    render(<MemoryRouter initialEntries={["/code-mappings?direction=forward"]}><CodeMappingPage /></MemoryRouter>);
+    await screen.findByText("Albumin");
+    const buttons = await screen.findAllByRole("button", { name: "Label groups CSV" });
+    expect(buttons.length).toBeGreaterThan(1);
+    fireEvent.click(buttons[0]);
+    const alert = await screen.findByRole("alert");
+    expect(screen.getAllByRole("alert")).toHaveLength(1);          // one section's header, not every one
+    expect(alert.closest("section")).toContainElement(buttons[0]);  // the section whose download failed
+    expect(mockGet).toHaveBeenCalledWith("/v1/code-mappings/label-groups-export/", expect.objectContaining({
+      params: expect.objectContaining({ section: "Unmapped", queue_sections: "1" }),
+    }));
+    // A retry clears it while the new download runs.
+    mockGet.mockImplementation((url: string) => url === "/v1/code-mappings/label-groups-export/"
+      ? new Promise(() => {}) : Promise.resolve({ data: url.includes("reference") ? reference : browseData({ rollup: true, groups: { Unmapped: [entry()] } }) }));
+    fireEvent.click(buttons[0]);
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    save.mockRestore();
+  });
+
+  it("stops showing a label-groups download failure once a filter changes", async () => {
+    mockGet.mockImplementation((url: string) => {
+      if (url === "/v1/code-mappings/label-groups-export/") return Promise.reject(new Error("boom"));
+      if (url === "/v1/code-mappings/") return Promise.resolve({ data: browseData({ rollup: true, groups: { Unmapped: [entry()] } }) });
+      return Promise.resolve({ data: url.includes("reference") ? reference : {} });
+    });
+    render(<MemoryRouter initialEntries={["/code-mappings?direction=forward"]}><CodeMappingPage /></MemoryRouter>);
+    await screen.findByText("Albumin");
+    fireEvent.click((await screen.findAllByRole("button", { name: "Label groups CSV" }))[0]);
+    await screen.findByRole("alert");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Unmapped: only codes with Seen greater than zero" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
   });
 
   it("passes Seen filtering to group expansion and clears cached members on a toggle", async () => {

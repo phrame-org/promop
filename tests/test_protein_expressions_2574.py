@@ -251,6 +251,17 @@ def _seed_mapping():
     )
 
 
+def test_a_coded_answer_the_picker_cannot_express_stays_visible():
+    """The answer concept is read when the row has no text; a value other than
+    positive or negative must not fail the whole refresh."""
+    person = PersonFactory()
+    MeasurementFactory(
+        person=person, measurement_concept=ConceptFactory(concept_name='CD20 [Presence]'),
+        value_as_string=None, value_as_concept=ConceptFactory(concept_name='Weakly positive'))
+
+    assert refresh_patient_record(person).protein_expressions == 'CD20: Weakly positive'
+
+
 def test_the_migration_relabels_stored_answers_without_freezing_the_field():
     from omop_core.models import FieldConceptMapping, RecordRevision
 

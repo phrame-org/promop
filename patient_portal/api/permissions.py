@@ -136,7 +136,7 @@ _ETL_WRITE_METHODS = frozenset(('POST', 'PUT', 'PATCH'))
 _ETL_DELETE_SCOPE = 'system/etl.delete'
 # Vocabulary/concept data is reference (system) data, not patient data, so a
 # service consumer may read it with a system/reference scope in addition to the
-# patient/user read scopes. See healthkey-ai/promop#344.
+# patient/user read scopes. See phrame-org/promop#344.
 SYSTEM_READ_SCOPE = 'system/*.read'
 _VOCAB_READ_SCOPES = _READ_SCOPES | frozenset((SYSTEM_READ_SCOPE,))
 

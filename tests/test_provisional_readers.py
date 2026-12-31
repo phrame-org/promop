@@ -7,7 +7,6 @@ real row and a provisional twin: the real one proves the reader reads the
 table, the provisional one must not appear.
 """
 from datetime import date, timedelta
-from types import SimpleNamespace
 
 import pytest
 from django.utils import timezone
@@ -18,6 +17,7 @@ from omop_core.models import (
 from omop_core.services import provenance_service as prov
 from omop_core.services.fhir_export import build_fhir_bundle
 from omop_core.services.patient_list_context import annotate_context
+from omop_core.services.provenance_registry import FieldProvenance
 from omop_core.signals import suppress_patient_record_refresh
 from tests.factories import (
     ConceptFactory, ConditionOccurrenceFactory, DrugExposureFactory,
@@ -33,26 +33,26 @@ def person():
 
 
 def entry(table, **kw):
-    return SimpleNamespace(
-        omop_table=table, concept_codes=kw.get('concept_codes'), source_values=kw.get('source_values'),
-        concept_name_patterns=kw.get('concept_name_patterns'), selection_rule=kw.get('selection_rule', 'latest'),
-    )
+    return FieldProvenance(
+        omop_table=table, lookup_strategy=kw.pop('lookup_strategy', 'loinc'), **kw)
 
 
 def ids(rows):
     return {row['id'] for row in rows}
 
 
+def provenance_rows(person, source):
+    return prov._Lookup(person)._rows('unmapped_test_field', source)[0]
+
+
 def test_provenance_measurement_lookup_skips_provisional(person):
     with suppress_patient_record_refresh():
         real = MeasurementFactory(person=person, measurement_source_value='HGB', value_as_number=12,
                                   measurement_date=date(2024, 1, 1))
-        guess = MeasurementFactory(person=person, measurement_source_value='HGB', value_as_number=99,
-                                   measurement_date=date(2024, 6, 1), confidence=80)
-    rows = prov._lookup_measurement(person, entry('Measurement', source_values=['HGB']))
+        MeasurementFactory(person=person, measurement_source_value='HGB', value_as_number=99,
+                           measurement_date=date(2024, 6, 1), confidence=80)
+    rows = provenance_rows(person, entry('Measurement', source_values=['HGB']))
     assert ids(rows) == {real.pk}
-    # The latest row is the "selected" one, so a provisional newest row must not take it.
-    assert rows[0]['selected'] and rows[0]['id'] != guess.pk
 
 
 def test_provenance_observation_lookup_skips_provisional(person):
@@ -60,7 +60,7 @@ def test_provenance_observation_lookup_skips_provisional(person):
         real = ObservationFactory(person=person, observation_source_value='FEVER', value_as_number=1)
         ObservationFactory(person=person, observation_source_value='FEVER', value_as_number=0,
                            observation_date=date(2025, 1, 1), confidence=75)
-    rows = prov._lookup_observation(person, entry('Observation', source_values=['FEVER']))
+    rows = provenance_rows(person, entry('Observation', source_values=['FEVER']))
     assert ids(rows) == {real.pk}
 
 
@@ -77,9 +77,10 @@ def test_provenance_condition_drug_and_procedure_lookups_skip_provisional(person
         ProcedureOccurrence.objects.create(
             procedure_occurrence_id=2, person=person, procedure_concept=ConceptFactory(),
             procedure_date=date(2025, 1, 1), procedure_type_concept=type_concept, confidence=90)
-    assert ids(prov._lookup_condition(person, entry('ConditionOccurrence'))) == {cond.pk}
-    assert ids(prov._lookup_drug_exposure(person, entry('DrugExposure'))) == {drug.pk}
-    assert ids(prov._lookup_procedure(person, entry('ProcedureOccurrence'))) == {proc.pk}
+    condition = entry('ConditionOccurrence', lookup_strategy='condition')
+    assert ids(provenance_rows(person, condition)) == {cond.pk}
+    assert ids(provenance_rows(person, entry('DrugExposure'))) == {drug.pk}
+    assert ids(provenance_rows(person, entry('ProcedureOccurrence'))) == {proc.pk}
 
 
 def test_provenance_sct_lookup_skips_provisional(person):

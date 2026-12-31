@@ -8,16 +8,16 @@ PostgreSQL apt repository instead of Homebrew. Tested on Ubuntu 22.04 / Debian 1
 ## 1. Install prerequisites
 
 ```bash
-# Python 3.11+
+# Python 3.12
 sudo apt update
-sudo apt install -y python3.11 python3.11-venv python3.11-dev
+sudo apt install -y python3.12 python3.12-venv python3.12-dev
 
-# Node.js 18+ (via NodeSource)
-curl -fsSL https://deb.nodesource.com/setup_18.x | sudo -E bash -
+# Node.js 24 (via NodeSource)
+curl -fsSL https://deb.nodesource.com/setup_24.x | sudo -E bash -
 sudo apt install -y nodejs
 
-# PostgreSQL 14
-sudo apt install -y postgresql-14 libpq-dev
+# PostgreSQL 18 with pgvector (add the PGDG apt repository first)
+sudo apt install -y postgresql-18 postgresql-18-pgvector libpq-dev
 ```
 
 ---
@@ -39,10 +39,16 @@ sudo -u postgres psql \
 
 ## 3. Clone and install Python dependencies
 
+Some data files are stored with [Git LFS](https://git-lfs.com). Install it before cloning
+(`brew install git-lfs`, or `sudo apt install git-lfs` on Ubuntu). Without it those files are
+small text pointers and tests that read them fail. In an existing clone, run
+`git lfs install` and then `git lfs pull`.
+
 ```bash
-git clone https://github.com/healthkey-ai/promop.git
+git lfs install
+git clone https://github.com/phrame-org/promop.git
 cd promop
-python3.11 -m venv .venv
+python3.12 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 ```
@@ -85,10 +91,12 @@ The API is available at `http://localhost:8000/api/v1/`.
 ```bash
 cd frontend
 npm ci
-npm run dev
+VITE_API_PROXY_TARGET=http://localhost:8000 npm run dev
 ```
 
-The UI is available at `http://localhost:5173`.
+The UI is available at `http://localhost:3000`. The dev server forwards `/api` and `/o` to
+`VITE_API_PROXY_TARGET`, which defaults to `http://localhost:9200`, so set it to the address
+of the backend you started above.
 
 ---
 

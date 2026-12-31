@@ -21,7 +21,10 @@ from omop_core.services.patient_record_service import (
     derive_meets_crab,
     refresh_patient_record,
 )
-from tests.factories import ConceptFactory, MeasurementFactory, PersonFactory
+from tests.factories import (
+    ConceptFactory, MeasurementFactory, PatientRecordFactory, PersonFactory,
+    VocabularyFactory,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -164,6 +167,220 @@ def test_a_calcium_more_than_one_above_its_own_uln_is_hypercalcaemia():
     _measure(person, '17861-6', 11.0, 'mg/dL', range_high=9.5)
 
     assert refresh_patient_record(person).meets_crab is True
+
+
+def test_si_calcium_above_eleven_uses_its_unrounded_conversion():
+    """2.745 mmol/L is 11.002 mg/dL: the 11.0 display column is not above 11,
+    the converted result is (#2430)."""
+    from decimal import Decimal
+    from omop_core.services.patient_record_service import (
+        _crab_bounds_from_record, recompute_patient_record_fields,
+    )
+    person = PersonFactory()
+    _measure(person, '17861-6', Decimal('2.745'), 'mmol/L')
+
+    record = refresh_patient_record(person)
+    record.refresh_from_db()
+
+    assert record.serum_calcium_mg_dl == Decimal('11.0')
+    assert record.meets_crab is True
+
+    # The exact conversion is kept as the winning result's bound value, so a
+    # later edit reproduces the verdict without reading OMOP history.
+    exact = _crab_bounds_from_record(record)['serum_calcium_mg_dl'][0]
+    assert Decimal('11.002') < exact < Decimal('11.003')
+    record.serum_creatinine_mg_dl = Decimal('1.0')
+    recompute_patient_record_fields(
+        record, changed_fields={'serum_creatinine_mg_dl'})
+    record.refresh_from_db()
+    assert record.meets_crab is True
+
+
+def test_a_si_hemoglobin_below_ten_after_conversion_is_anemia():
+    """99.99 g/L is 9.999 g/dL: the 10.0 display column does not erase the
+    anemia threshold (#2430)."""
+    from decimal import Decimal
+    person = PersonFactory()
+    _measure(person, '718-7', Decimal('99.99'), 'g/L')
+
+    record = refresh_patient_record(person)
+    record.refresh_from_db()
+
+    assert record.hemoglobin_g_dl == Decimal('10.0')
+    assert record.meets_crab is True
+
+
+def test_a_shared_form_echo_keeps_the_exact_hemoglobin_evidence():
+    """A full-form echo of the rounded pair beside another edit is not new
+    hemoglobin evidence and must not discard the 9.999 g/dL bound (#2430)."""
+    from decimal import Decimal
+    from omop_core.services.patient_record_service import (
+        recompute_patient_record_fields,
+    )
+    person = PersonFactory()
+    _measure(person, '718-7', Decimal('99.99'), 'g/L')
+    record = refresh_patient_record(person)
+    record.refresh_from_db()
+    assert record.meets_crab is True
+
+    recompute_patient_record_fields(
+        record,
+        changed_fields={
+            'hemoglobin_level', 'hemoglobin_level_units', 'hemoglobin_g_dl',
+            'bone_lesions',
+        },
+        crab_trigger_fields={'bone_lesions'},
+    )
+    record.refresh_from_db()
+
+    assert record.meets_crab is True
+
+
+def test_a_shared_form_unit_spelling_echo_keeps_the_exact_evidence():
+    """The shared form treats `g/dl` and `g/dL` as the same unit; that echo
+    must not count as a CRAB edit and drop the 9.999 g/dL bound (#2430)."""
+    from decimal import Decimal
+    from omop_core.services.patient_form import apply_patient_form_patch
+    person = PersonFactory()
+    _measure(person, '718-7', Decimal('99.99'), 'g/L')
+    record = refresh_patient_record(person)
+    record.refresh_from_db()
+    record.hemoglobin_level_units = 'g/l'
+    record.save(update_fields=['hemoglobin_level_units'])
+    assert record.meets_crab is True
+
+    saved, _result = apply_patient_form_patch(person, {
+        'hemoglobin_level': record.hemoglobin_level,
+        'hemoglobin_level_units': 'g/L',
+    })
+    saved.refresh_from_db()
+
+    assert saved.hemoglobin_level_units == 'G/L'
+    assert saved.meets_crab is True
+
+
+def test_a_dated_correction_echo_keeps_the_exact_hemoglobin_evidence():
+    """Correcting only the date of an imported result is not new value
+    evidence and must not discard the 9.999 g/dL bound (#2430)."""
+    from decimal import Decimal
+    from omop_core.services.patient_form import apply_patient_form_patch
+    person = PersonFactory()
+    PatientRecordFactory(person=person)
+    ConceptFactory(
+        concept_code='718-7', concept_name='Hemoglobin [Mass/volume] in Blood')
+    ConceptFactory(
+        concept_id=32865, concept_code='PT-SELF-REPORT',
+        concept_name='Patient self-report',
+        vocabulary=VocabularyFactory(
+            vocabulary_id='Type Concept', vocabulary_name='Type Concept'),
+    )
+    _measure(person, '718-7', Decimal('99.999'), 'g/L', day=OLD)
+    record = refresh_patient_record(person)
+    record.refresh_from_db()
+    assert record.hemoglobin_level == Decimal('99.999')
+    assert record.hemoglobin_g_dl == Decimal('10.0')
+    assert record.meets_crab is True
+
+    saved, _result = apply_patient_form_patch(person, {
+        'hemoglobin_level': {
+            'value': record.hemoglobin_level, 'date': NEW.isoformat(),
+        },
+        'hemoglobin_level_units': record.hemoglobin_level_units,
+    })
+    saved.refresh_from_db()
+
+    assert saved.hemoglobin_level == Decimal('99.999')
+    assert saved.hemoglobin_g_dl == Decimal('10.0')
+    assert saved.meets_crab is True
+    assert refresh_patient_record(person).meets_crab is True
+
+
+def test_a_changed_pair_projects_its_unrounded_value_through_refresh():
+    """A pair correction from 100 to 99.999 g/L both rounds to 10.0 g/dL, but
+    the projected fact must keep 9.9999 so the refresh keeps CRAB positive."""
+    from decimal import Decimal
+    from omop_core.services.patient_form import apply_patient_form_patch
+    person = PersonFactory()
+    PatientRecordFactory(person=person)
+    ConceptFactory(
+        concept_code='718-7', concept_name='Hemoglobin [Mass/volume] in Blood')
+    ConceptFactory(
+        concept_id=32865, concept_code='PT-SELF-REPORT',
+        concept_name='Patient self-report',
+        vocabulary=VocabularyFactory(
+            vocabulary_id='Type Concept', vocabulary_name='Type Concept'),
+    )
+    _measure(person, '718-7', Decimal('100'), 'g/L', day=OLD)
+    record = refresh_patient_record(person)
+    record.refresh_from_db()
+    assert record.meets_crab is None
+
+    saved, _result = apply_patient_form_patch(person, {
+        'hemoglobin_level': Decimal('99.999'),
+        'hemoglobin_level_units': 'g/L',
+    })
+    saved.refresh_from_db()
+
+    assert saved.hemoglobin_g_dl == Decimal('10.0')
+    assert saved.meets_crab is True
+    assert refresh_patient_record(person).meets_crab is True
+
+
+def test_a_real_pair_change_with_the_same_canonical_projects_the_new_value():
+    """99.99 → 100.00 g/L both round to 10.0 g/dL: the corrected result must
+    not project the old 9.999 g/dL bound (#2430)."""
+    from decimal import Decimal
+    from omop_core.models import Measurement
+    from omop_core.services.patient_form import apply_patient_form_patch
+    person = PersonFactory()
+    PatientRecordFactory(person=person)
+    ConceptFactory(
+        concept_code='718-7', concept_name='Hemoglobin [Mass/volume] in Blood')
+    ConceptFactory(
+        concept_id=32865, concept_code='PT-SELF-REPORT',
+        concept_name='Patient self-report',
+        vocabulary=VocabularyFactory(
+            vocabulary_id='Type Concept', vocabulary_name='Type Concept'),
+    )
+    _measure(person, '718-7', Decimal('99.99'), 'g/L', day=OLD)
+    record = refresh_patient_record(person)
+    record.refresh_from_db()
+    assert record.meets_crab is True
+
+    saved, _result = apply_patient_form_patch(person, {
+        'hemoglobin_level': Decimal('100.00'),
+        'hemoglobin_level_units': 'g/L',
+    })
+    saved.refresh_from_db()
+
+    assert saved.hemoglobin_g_dl == Decimal('10.0')
+    assert saved.meets_crab is None
+    projected = Measurement.objects.filter(
+        person=person, measurement_type_concept_id=32865,
+    ).latest('measurement_date')
+    assert projected.value_as_number == Decimal('10.0')
+
+
+def test_a_pair_echo_that_moves_the_canonical_still_rederives_crab():
+    """A stale pair 12 g/dL echoed over a canonical of 9 g/dL still writes 12
+    to the canonical, so the anemia verdict must follow the value shown (#2430)."""
+    from decimal import Decimal
+    from omop_core.services.patient_form import apply_patient_form_patch
+    person = PersonFactory()
+    record = PatientRecordFactory(
+        person=person, hemoglobin_level=Decimal('12'),
+        hemoglobin_level_units='G/DL', hemoglobin_g_dl=Decimal('9.0'),
+        meets_crab=True,
+    )
+
+    saved, _result = apply_patient_form_patch(person, {
+        'hemoglobin_level': '12',
+        'hemoglobin_level_units': 'g/dL',
+    })
+    saved.refresh_from_db()
+
+    assert saved.hemoglobin_g_dl == Decimal('12.0')
+    assert saved.meets_crab is None
 
 
 def test_a_relative_arm_survives_an_edit_to_another_crab_input():
@@ -314,10 +531,10 @@ def test_a_same_day_unitless_molar_row_does_not_hide_a_readable_hemoglobin():
 
 
 def test_a_stated_crab_fact_wins_over_the_inputs():
-    """An explicit 89599-5 result is the source's own verdict and stands."""
+    """An explicit hko:meets-crab-criteria result is the source's own verdict and stands."""
     person = PersonFactory()
     _measure(person, '718-7', 8.0, 'g/dL')
-    _measure(person, '89599-5', 0)
+    _measure(person, 'hko:meets-crab-criteria', 0)
     assert refresh_patient_record(person).meets_crab is False
 
 

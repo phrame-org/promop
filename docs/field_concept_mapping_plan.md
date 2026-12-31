@@ -3,10 +3,10 @@
 Future work and delivery tracking for field and field-value concept mapping.
 Implemented behavior is documented in the
 [field concept mapping architecture](field_concept_mapping_architecture.md);
-field-by-field evidence lives in the [generated inventory](https://github.com/healthkey-ai/promop/blob/0572098af4debbab93569842b10d8dd1d08a1ad0/docs/field-mapping-inventory/README.md).
+field-by-field evidence lives in the [generated inventory](https://github.com/phrame-org/promop/blob/0572098af4debbab93569842b10d8dd1d08a1ad0/docs/field-mapping-inventory/README.md).
 
-Plan for [#26](https://github.com/healthkey-ai/promop/issues/26) and
-[#21](https://github.com/healthkey-ai/promop/issues/21). Prepared 2026-09-13
+Plan for [#26](https://github.com/phrame-org/promop/issues/26) and
+[#21](https://github.com/phrame-org/promop/issues/21). Prepared 2026-09-13
 against PRomop `a5e42c5`, the local CancerBot option definitions, and read-only
 queries of staging reference/vocabulary tables. This document specifies the
 implementation work; it does not approve mappings or change staging data.
@@ -17,7 +17,7 @@ implementation work; it does not approve mappings or change staging data.
 
 - **PR #1284** (inventory reconciliation) is **merged** into `dev`. The
   generated inventory and CancerBot reference evidence are on `dev`.
-- **Provenance backfill** (migration 0239, [PR #1384](https://github.com/healthkey-ai/promop/pull/1384)):
+- **Provenance backfill** (migration 0239, [PR #1384](https://github.com/phrame-org/promop/pull/1384)):
   all 314 blank-provenance `FieldConceptMapping` rows set to `system_generated`.
   Applied to staging; zero blank-provenance rows remain.
 - **Curation fixture export/import** (PR #1384): `dump_field_curation` and
@@ -27,14 +27,14 @@ implementation work; it does not approve mappings or change staging data.
   `migrate`. Migration 0240 is additive: it filters out existing rows by
   natural key so curator decisions are never overwritten. Applied to staging
   (no-op since all rows existed).
-- **Merge migration 0241** ([PR #1401](https://github.com/healthkey-ai/promop/pull/1401)):
+- **Merge migration 0241** ([PR #1401](https://github.com/phrame-org/promop/pull/1401)):
   resolved conflict between the concurrent `0239_add_ranking_model_to_suggest_run`
   and `0239_backfill_field_mapping_provenance`.
 - **#1227** (repair BC staging/pathology/test mappings) is **closed**.
 
 ### Previous milestones
 
-[PR #1321](https://github.com/healthkey-ai/promop/pull/1321),
+[PR #1321](https://github.com/phrame-org/promop/pull/1321),
 merged as `d1035ab`: the release preflight, scoped TP53 cache reconciliation,
 authenticated smoke runner and updated RC scope are implemented. Its canonical
 Genomics plan is now [genomics_plan.md](genomics_plan.md).
@@ -43,7 +43,7 @@ Earlier schema/runtime work remains preserved separately on
 `feat/field-value-concept-mappings`; do not replace upstream ownership contracts
 with that older implementation without review.
 
-Current `dev` also includes [PR #1321](https://github.com/healthkey-ai/promop/pull/1321),
+Current `dev` also includes [PR #1321](https://github.com/phrame-org/promop/pull/1321),
 merged as `d1035ab`: the release preflight, scoped TP53 cache reconciliation,
 authenticated smoke runner and updated RC scope are implemented. Its canonical
 Genomics plan is now [genomics_plan.md](genomics_plan.md). Integrate current dev
@@ -51,7 +51,7 @@ into the FCM branch before further implementation; the inventory checkpoint
 above predates these runtime changes. The release gates below distinguish the
 1.3 staging RC from the broader FCM backlog and live production rollout.
 
-The [generated inventory](https://github.com/healthkey-ai/promop/blob/0572098af4debbab93569842b10d8dd1d08a1ad0/docs/field-mapping-inventory/README.md) now records
+The [generated inventory](https://github.com/phrame-org/promop/blob/0572098af4debbab93569842b10d8dd1d08a1ad0/docs/field-mapping-inventory/README.md) now records
 **7,767 source occurrences**, including 420 fields and 4,105 live CancerBot
 option occurrences. All 172 CancerBot public bindings have source accounting:
 118 lists reconstructed from 44 live reference tables, 51 deterministic static
@@ -66,7 +66,7 @@ Snapshots contain reference data only; no credentials or patient/trial rows.
 The PRomop reference and vocabulary evidence was refreshed read-only from Render
 staging after integrating dev. See the manifest for exact dates and file hashes.
 
-The [therapy import audit](https://github.com/healthkey-ai/promop/blob/0572098af4debbab93569842b10d8dd1d08a1ad0/docs/field-mapping-inventory/therapy-import-audit.md)
+The [therapy import audit](https://github.com/phrame-org/promop/blob/0572098af4debbab93569842b10d8dd1d08a1ad0/docs/field-mapping-inventory/therapy-import-audit.md)
 confirms that all 239 CancerBot main therapy codes are present in PRomop. The
 94-entry CancerBot PlannedTherapy catalog is separate; it must not be confused
 with TherapyRegimen. Keep all managed therapy/component/class tables, link
@@ -123,13 +123,13 @@ no longer depends on obtaining another export or transferring a chat.
    dev before reusing it. Full tests use a local database.
 5. Three gaps sections 1–9 never covered are specified in
    [section 10](#10-field-placement-and-disease-profiles) and tracked by
-   [#2327](https://github.com/healthkey-ai/promop/issues/2327): where a field
+   [#2327](https://github.com/phrame-org/promop/issues/2327): where a field
    renders, which disease profile it belongs to (the base record or a
    disease's extension), and how an org admin creates or remaps a field from
    a patient tab.
 
 All #1223–#1231 and parent #21/#26 remain open at the user's instruction.
-Priority-field coverage is additionally tracked by [#1311](https://github.com/healthkey-ai/promop/issues/1311).
+Priority-field coverage is additionally tracked by [#1311](https://github.com/phrame-org/promop/issues/1311).
 Informational PR #1235 stays closed and unmerged. Never close unfinished issues.
 The latest inventory-routing/history update passes full pytest
 **2,761 passed, 4 skipped** and Django **2,003 tests OK, 1 skipped**, using local
@@ -144,7 +144,7 @@ paths are unchanged by the latest inventory update. PR #1284 remains a draft.
 **The full FCM implementation is not a prerequisite for naming a 1.3 staging
 release candidate.** This corrects the earlier table that grouped the entire
 field/value backlog with RC blockers. Follow the scope decision merged in
-[PR #1321](https://github.com/healthkey-ai/promop/pull/1321) and the canonical
+[PR #1321](https://github.com/phrame-org/promop/pull/1321) and the canonical
 [Genomics RC gates](genomics_plan.md#release-13-rc-gates): manual finding
 entry/editing, state readback and source provenance are in scope. Expanded
 answer mappings (#1229) and their shared mapping dependencies are after 1.3.
@@ -157,9 +157,9 @@ verification of the intended deployed candidate.
 
 | RC gate | Implemented evidence | Work still required for 1.3RC |
 |---|---|---|
-| TP53 consumers and scoped cache reconciliation — [#1315](https://github.com/healthkey-ai/promop/issues/1315) | Conservative true/unknown rule and `reconcile_tp53_cache` are merged. [EXACT #483](https://github.com/healthkey-ai/exact/pull/483) is merged with backend CI passing; EXACT is the only downstream consumer in RC scope. | Verify any EXACT instance used for RC testing contains #483. On the intended Render staging candidate, retain source-based preview/apply receipts, account for held pending edits, and repeat preview until no unexplained changes remain. Null must survive API/UI/eligibility and cannot satisfy a negative criterion. Preserve positive behavior. |
-| Upgrade and writer readiness — readiness portion of [#1316](https://github.com/healthkey-ai/promop/issues/1316) | `audit_genomics_release --check` is merged. All 53 pending migrations passed a local rehearsal using production schema and selected reference metadata, without clinical rows. The combined audit passed after restoring missing actor concept 32817 locally from authoritative Athena evidence. | Retain the rehearsal and the plan for supplying every writer prerequisite; final RC staging must pass the combined preflight. Verify exact web/worker revisions and database configuration. The rehearsal does not certify transformations of existing clinical data or complete production rollout. |
-| Final authenticated staging smoke — [#1317](https://github.com/healthkey-ai/promop/issues/1317) | `scripts/genomics_release_smoke.py` and local regression coverage are merged. The earlier `0c655fa` candidate passed preflight and seven authenticated API checks; its synthetic finding was retired with history retained. | Deploy the intended final candidate to Render staging web and worker, then rerun preflight and the synthetic smoke. Retain the receipt and deployment identity; the `0c655fa` receipt predates #1321 and is not final-candidate evidence. Complete [Samar's checklist](curator_smoke_test.md), account for test artifacts, and repair/rerun any blocking failures. |
+| TP53 consumers and scoped cache reconciliation — [#1315](https://github.com/phrame-org/promop/issues/1315) | Conservative true/unknown rule and `reconcile_tp53_cache` are merged. [EXACT #483](https://github.com/phrame-org/exact/pull/483) is merged with backend CI passing; EXACT is the only downstream consumer in RC scope. | Verify any EXACT instance used for RC testing contains #483. On the intended Render staging candidate, retain source-based preview/apply receipts, account for held pending edits, and repeat preview until no unexplained changes remain. Null must survive API/UI/eligibility and cannot satisfy a negative criterion. Preserve positive behavior. |
+| Upgrade and writer readiness — readiness portion of [#1316](https://github.com/phrame-org/promop/issues/1316) | `audit_genomics_release --check` is merged. All 53 pending migrations passed a local rehearsal using production schema and selected reference metadata, without clinical rows. The combined audit passed after restoring missing actor concept 32817 locally from authoritative Athena evidence. | Retain the rehearsal and the plan for supplying every writer prerequisite; final RC staging must pass the combined preflight. Verify exact web/worker revisions and database configuration. The rehearsal does not certify transformations of existing clinical data or complete production rollout. |
+| Final authenticated staging smoke — [#1317](https://github.com/phrame-org/promop/issues/1317) | `scripts/genomics_release_smoke.py` and local regression coverage are merged. The earlier `0c655fa` candidate passed preflight and seven authenticated API checks; its synthetic finding was retired with history retained. | Deploy the intended final candidate to Render staging web and worker, then rerun preflight and the synthetic smoke. Retain the receipt and deployment identity; the `0c655fa` receipt predates #1321 and is not final-candidate evidence. Complete [Samar's checklist](curator_smoke_test.md), account for test artifacts, and repair/rerun any blocking failures. |
 | Existing supported field, choice, treatment and genomics workflows | Current curation/editor and manual finding capabilities are already implemented; [the curator checklist](curator_smoke_test.md) distinguishes them from proposed answer-mapping capabilities. | Wrong patient/value/unit, lost findings, unknown becoming negative, unjustified positives, or broken supported save/readback block RC. Record concrete failures under #1317 or linked bug issues. Missing future capabilities and cosmetic requests do not automatically block RC. |
 
 **Next RC operational steps, in order:**
@@ -190,7 +190,7 @@ verification of the intended deployed candidate.
    Record the final candidate, receipts and remaining production steps on the
    tracking issues and in [the Genomics plan](genomics_plan.md).
 
-**Production release is a later gate.** [#1286](https://github.com/healthkey-ai/promop/issues/1286)
+**Production release is a later gate.** [#1286](https://github.com/phrame-org/promop/issues/1286)
 and the live-production portions of #1315/#1316 remain open. The last production
 assessment found 53 pending migrations and missing EHR actor concept 32817;
 the local restoration was a rehearsal only. Production needs authoritative
@@ -214,12 +214,12 @@ parent enhancement is complete.
 
 | Work / tracking | Current status | Evidence required for feature completion |
 |---|---|---|
-| Complete field **and value** inventory — [#1223](https://github.com/healthkey-ai/promop/issues/1223), PR #1284 | **Open; active work.** 7,767 occurrences, all 172 CancerBot bindings and all 98 data-migration definition scopes are accounted for. Destination semantics and clinical reconciliation of historical evidence remain unfinished. | Account for every #26 field/value and every #21 field with an explicit disposition and implementation owner; reconcile totals, source/history references and destination context. Resolve count/presence, criteria/aggregate, staging-system, polarity, response-system and planned/administered conflicts explicitly. Retain unreviewed, ambiguous and structured cases as distinct states. Update the inventory acceptance report before dependent schema work. |
-| Stable choices, curation and save/readback — [#1224](https://github.com/healthkey-ai/promop/issues/1224), [#1225](https://github.com/healthkey-ai/promop/issues/1225), [#1226](https://github.com/healthkey-ai/promop/issues/1226) | **Open; depends on #1223.** Earlier implementation is preserved for review against current dev. | Stable typed/scoped choices, reviewed nullable answer mappings, curation permissions/history, and server-side projection/reverse resolution pass migration, concurrency, compatibility and round-trip tests. Unknown, unmapped and cleared values survive without fabricated standard concepts. |
-| Disease, genetic and therapy mapping delivery — [#1227](https://github.com/healthkey-ai/promop/issues/1227), [#1228](https://github.com/healthkey-ai/promop/issues/1228), [#1229](https://github.com/healthkey-ai/promop/issues/1229), [#1230](https://github.com/healthkey-ai/promop/issues/1230) | **Open.** Candidate/source evidence is available; complete reviewed mapping and runtime acceptance is outstanding. | Meet the #21 repair matrix and #26 value dispositions through the shared mapping implementation. Test structured criteria/markers, question versus answer roles, test/event context and disease-specific readback. Correct audited therapy import defects through existing managed catalogs while preserving curator decisions, relationship management and authoring. Coordinate missing MCL destinations with #468/#542/#1149. |
-| Priority gene/marker fields in every disease — [#1311](https://github.com/healthkey-ai/promop/issues/1311) | **Storage coverage verified; gate implemented.** All 42 effective fields across 51 disease memberships have approved storage recipes; the [focused per-disease artifact](field-mapping-inventory/genomics-priority-coverage.md) is extracted from the inventory and records every disposition (currently all supported source-only). | Retain per-disease coverage, idempotent seeding and curator preservation. `seed_genomics_catalog` remains the idempotent seeder and never overwrites curator approvals, rejections or source keys. `priority_field_coverage` checks the approved Measurement/JSON/multiple parent and records the standard-parent-candidate and supported source-only dispositions separately; `audit_genomics_domains --include-writer-prerequisites` checks the `measurement.measurement_id` event identity and writer concepts. `export_genomics_priority_coverage` writes the focused artifact and `--check` fails when it is stale; it also fails on any missing, unapproved or incompatible recipe. Concept 0 is never reported as a standard mapping and no gene concept is substituted for an exact variant. |
-| Vocabulary provenance and portable mapping validation — [#461](https://github.com/healthkey-ai/promop/issues/461), [#623](https://github.com/healthkey-ai/promop/issues/623), #1223/#1231 | **Open for affected candidates.** SNOMED lineage is uncertain; missing/invalid/domain-conflicting targets are reported. | Every mapping approved for release has exact vocabulary/code, validity, role/domain and release/provenance evidence on its destination. Resolve affected lineage before bulk approval. Values intentionally retained as source-only or structured must have explicit dispositions and tested behavior; a failed search never establishes no equivalent. |
-| Transfer, bounded reconciliation and integrated validation — [#1231](https://github.com/healthkey-ai/promop/issues/1231) | **Open; follows implementation gates above.** The passing inventory checkpoint is not final runtime/rollout verification. | Complete portable field-plus-values transfer; preview/apply/resume/recovery for the scoped pending, alias and historical-fact repairs; preserve source values, clinical dates and pending clears. Run full local suites on the integrated candidate and retain deployment/reconciliation evidence. Mapping approval alone must not rewrite history. |
+| Complete field **and value** inventory — [#1223](https://github.com/phrame-org/promop/issues/1223), PR #1284 | **Open; active work.** 7,767 occurrences, all 172 CancerBot bindings and all 98 data-migration definition scopes are accounted for. Destination semantics and clinical reconciliation of historical evidence remain unfinished. | Account for every #26 field/value and every #21 field with an explicit disposition and implementation owner; reconcile totals, source/history references and destination context. Resolve count/presence, criteria/aggregate, staging-system, polarity, response-system and planned/administered conflicts explicitly. Retain unreviewed, ambiguous and structured cases as distinct states. Update the inventory acceptance report before dependent schema work. |
+| Stable choices, curation and save/readback — [#1224](https://github.com/phrame-org/promop/issues/1224), [#1225](https://github.com/phrame-org/promop/issues/1225), [#1226](https://github.com/phrame-org/promop/issues/1226) | **Open; depends on #1223.** Earlier implementation is preserved for review against current dev. | Stable typed/scoped choices, reviewed nullable answer mappings, curation permissions/history, and server-side projection/reverse resolution pass migration, concurrency, compatibility and round-trip tests. Unknown, unmapped and cleared values survive without fabricated standard concepts. |
+| Disease, genetic and therapy mapping delivery — [#1227](https://github.com/phrame-org/promop/issues/1227), [#1228](https://github.com/phrame-org/promop/issues/1228), [#1229](https://github.com/phrame-org/promop/issues/1229), [#1230](https://github.com/phrame-org/promop/issues/1230) | **Open.** Candidate/source evidence is available; complete reviewed mapping and runtime acceptance is outstanding. | Meet the #21 repair matrix and #26 value dispositions through the shared mapping implementation. Test structured criteria/markers, question versus answer roles, test/event context and disease-specific readback. Correct audited therapy import defects through existing managed catalogs while preserving curator decisions, relationship management and authoring. Coordinate missing MCL destinations with #468/#542/#1149. |
+| Priority gene/marker fields in every disease — [#1311](https://github.com/phrame-org/promop/issues/1311) | **Storage coverage verified; gate implemented.** All 42 effective fields across 51 disease memberships have approved storage recipes; the [focused per-disease artifact](field-mapping-inventory/genomics-priority-coverage.md) is extracted from the inventory and records every disposition (currently all supported source-only). | Retain per-disease coverage, idempotent seeding and curator preservation. `seed_genomics_catalog` remains the idempotent seeder and never overwrites curator approvals, rejections or source keys. `priority_field_coverage` checks the approved Measurement/JSON/multiple parent and records the standard-parent-candidate and supported source-only dispositions separately; `audit_genomics_domains --include-writer-prerequisites` checks the `measurement.measurement_id` event identity and writer concepts. `export_genomics_priority_coverage` writes the focused artifact and `--check` fails when it is stale; it also fails on any missing, unapproved or incompatible recipe. Concept 0 is never reported as a standard mapping and no gene concept is substituted for an exact variant. |
+| Vocabulary provenance and portable mapping validation — [#461](https://github.com/phrame-org/promop/issues/461), [#623](https://github.com/phrame-org/promop/issues/623), #1223/#1231 | **Open for affected candidates.** SNOMED lineage is uncertain; missing/invalid/domain-conflicting targets are reported. | Every mapping approved for release has exact vocabulary/code, validity, role/domain and release/provenance evidence on its destination. Resolve affected lineage before bulk approval. Values intentionally retained as source-only or structured must have explicit dispositions and tested behavior; a failed search never establishes no equivalent. |
+| Transfer, bounded reconciliation and integrated validation — [#1231](https://github.com/phrame-org/promop/issues/1231) | **Open; follows implementation gates above.** The passing inventory checkpoint is not final runtime/rollout verification. | Complete portable field-plus-values transfer; preview/apply/resume/recovery for the scoped pending, alias and historical-fact repairs; preserve source values, clinical dates and pending clears. Run full local suites on the integrated candidate and retain deployment/reconciliation evidence. Mapping approval alone must not rewrite history. |
 
 ### Priority gene/marker coverage gate (#1311)
 
@@ -734,9 +734,9 @@ those decisions. Status checked against current PRomop code and GitHub on
 | Patient class projection — PRomop | `*_therapy_type_ids`, structured `type_ids`, regimen provenance and aggregate `therapy_release_id` are implemented. Both Episode and inferred-LOT paths derive classes. | Preserve both paths and serializer consistency in changes; later-line class/component sets remain aggregate. Per-later-line criteria require actual per-line sets before use. |
 | Catalog mapping and question/answer integration — PRomop | Existing therapy tables and the first #1223 inventory slice are available. | #1230 depends on #1223/#1224. Reconcile catalog class links with the graph-derived patient classes; an approved reference link alone does not alter `_expand_class_ids`. Keep #252/#253/#1072/#230 for episode answers and supportive therapy work. |
 | Trial authoring — CancerBot | [#4635](https://github.com/cancerbot-org/cancerbot/pull/4635), [#4637](https://github.com/cancerbot-org/cancerbot/pull/4637) and recovery [#4645](https://github.com/cancerbot-org/cancerbot/pull/4645) merged. #4645 replaced the closed #4636/#4638 stack and carries #4632–#4634. | Verify deployed authored data preserves lossless mappings and explicit `no_omop`/legacy cases; no dropped required or excluded category. |
-| Consumer and matcher — EXACT | Consumer [#289](https://github.com/healthkey-ai/exact/pull/289) and matcher recovery [#292](https://github.com/healthkey-ai/exact/pull/292) merged. #292 replaced closed #290. | Epic [#283](https://github.com/healthkey-ai/exact/issues/283) remains open; #285 is also still open despite its replacement PR merging. Verify acceptance and issue reconciliation rather than calling the old stack “in review.” |
-| Release consistency — EXACT / PRomop | PRomop's aggregate serializer returns a release only for a fully certified class union, otherwise null. | EXACT [#286](https://github.com/healthkey-ai/exact/issues/286) remains open: verify patient/trial/mirror consistency, per-concept staleness and exclusion behavior. Patient provenance alone does not close the consumer gate. |
-| Validation and rollout — EXACT / clinical reviewers | No rollout completion is established by the merged PRs. | [#287](https://github.com/healthkey-ai/exact/issues/287) shadow comparison and [#288](https://github.com/healthkey-ai/exact/issues/288) hybrid activation remain open. |
+| Consumer and matcher — EXACT | Consumer [#289](https://github.com/phrame-org/exact/pull/289) and matcher recovery [#292](https://github.com/phrame-org/exact/pull/292) merged. #292 replaced closed #290. | Epic [#283](https://github.com/phrame-org/exact/issues/283) remains open; #285 is also still open despite its replacement PR merging. Verify acceptance and issue reconciliation rather than calling the old stack “in review.” |
+| Release consistency — EXACT / PRomop | PRomop's aggregate serializer returns a release only for a fully certified class union, otherwise null. | EXACT [#286](https://github.com/phrame-org/exact/issues/286) remains open: verify patient/trial/mirror consistency, per-concept staleness and exclusion behavior. Patient provenance alone does not close the consumer gate. |
+| Validation and rollout — EXACT / clinical reviewers | No rollout completion is established by the merged PRs. | [#287](https://github.com/phrame-org/exact/issues/287) shadow comparison and [#288](https://github.com/phrame-org/exact/issues/288) hybrid activation remain open. |
 
 Complete the remaining gates in dependency order:
 
@@ -827,12 +827,12 @@ ETags do not freeze graph queries or make historical row data available.
 
 | Work / owner | Tracking | Remaining acceptance |
 |---|---|---|
-| Publication consistency — PRomop | [#236](https://github.com/healthkey-ai/promop/issues/236), [#623](https://github.com/healthkey-ai/promop/issues/623) | Define the supported corpus and concurrency boundary. Verify clients cannot activate mixed live-table generations. Retain latest-only snapshot semantics unless a separately designed historical row store is delivered. Specify rollback and release identity without claiming existing PKs are content-addressed. |
-| Namespace and mapping validity — PRomop curators | [#461](https://github.com/healthkey-ai/promop/issues/461), #1223/#1224/#1231 | Audit local namespaces and source/target validity. Retain source data and explicit unresolved outcomes; do not invent licensed concepts. Validate replacement/retirement semantics and invalidate relationship-derived values when their supporting graph changes. |
+| Publication consistency — PRomop | [#236](https://github.com/phrame-org/promop/issues/236), [#623](https://github.com/phrame-org/promop/issues/623) | Define the supported corpus and concurrency boundary. Verify clients cannot activate mixed live-table generations. Retain latest-only snapshot semantics unless a separately designed historical row store is delivered. Specify rollback and release identity without claiming existing PKs are content-addressed. |
+| Namespace and mapping validity — PRomop curators | [#461](https://github.com/phrame-org/promop/issues/461), #1223/#1224/#1231 | Audit local namespaces and source/target validity. Retain source data and explicit unresolved outcomes; do not invent licensed concepts. Validate replacement/retirement semantics and invalidate relationship-derived values when their supporting graph changes. |
 | Mapping provenance and transfer — field mapper | #1224/#1226/#1231 | Record vocabulary release separately from approved mapping revision and source catalog/recipe version. Distinguish `vocabulary_release` from any separately reported `vocab_release` mechanism in inventory exports. Re-resolve vocabulary/code in the receiving environment; do not treat a PK from another database as a portable release identity. |
-| Consumer generations — EXACT / SoC / other maintainers | [EXACT consistency ADR](https://github.com/healthkey-ai/exact/blob/691a93b215be9e5b238cf00156886f3b3849fb43/docs/adr/0002-vocab-mirror-consumer-consistency.md), [#623](https://github.com/healthkey-ai/promop/issues/623) | One coordinated sync writer; immutable verified generations; atomic active pointer; pin once per operation; reject missing sentinel/count/checksum, stale or incompatible releases. Verify all tables needed for the consumer's workload before activation and retain a tested last-known-good policy. |
-| Shared governance — PRomop / source owners / consumers | [#254](https://github.com/healthkey-ai/promop/issues/254) | Ratify reviewer authority, release cadence, compatibility and retirement rules; confirm consumer ADR supersession and adoption. The rewrite requested by [#337](https://github.com/healthkey-ai/promop/issues/337) is documented, not evidence of cross-repository ratification. |
-| CB bridge retirement — CancerBot / EXACT | ADR 0001 retirement gate; EXACT [#283](https://github.com/healthkey-ai/exact/issues/283) | Inventory active `cb_code` criteria and their source versions, approved replacements, owner and expiry. Preserve exclusions and ambiguity; demonstrate zero production bridge reads/writes for two publications before archive-only retirement. |
+| Consumer generations — EXACT / SoC / other maintainers | [EXACT consistency ADR](https://github.com/phrame-org/exact/blob/691a93b215be9e5b238cf00156886f3b3849fb43/docs/adr/0002-vocab-mirror-consumer-consistency.md), [#623](https://github.com/phrame-org/promop/issues/623) | One coordinated sync writer; immutable verified generations; atomic active pointer; pin once per operation; reject missing sentinel/count/checksum, stale or incompatible releases. Verify all tables needed for the consumer's workload before activation and retain a tested last-known-good policy. |
+| Shared governance — PRomop / source owners / consumers | [#254](https://github.com/phrame-org/promop/issues/254) | Ratify reviewer authority, release cadence, compatibility and retirement rules; confirm consumer ADR supersession and adoption. The rewrite requested by [#337](https://github.com/phrame-org/promop/issues/337) is documented, not evidence of cross-repository ratification. |
+| CB bridge retirement — CancerBot / EXACT | ADR 0001 retirement gate; EXACT [#283](https://github.com/phrame-org/exact/issues/283) | Inventory active `cb_code` criteria and their source versions, approved replacements, owner and expiry. Preserve exclusions and ambiguity; demonstrate zero production bridge reads/writes for two publications before archive-only retirement. |
 
 Acceptance must distinguish shipped server capabilities from consumer guarantees:
 
@@ -854,7 +854,7 @@ Acceptance must distinguish shipped server capabilities from consumer guarantees
 
 The former manual field reference repeated per-field recipes under issue headings
 #1069–#1079. Those dated tables are retained in
-[repository history](https://github.com/healthkey-ai/promop/blob/4302c975dfd0098209c2b0a53e7b06548041cd5b/field_to_concept_mapping.md#issue-coverage-and-remaining-work).
+[repository history](https://github.com/phrame-org/promop/blob/4302c975dfd0098209c2b0a53e7b06548041cd5b/field_to_concept_mapping.md#issue-coverage-and-remaining-work).
 Use the generated inventory's source keys, existing mappings, validation flags and
 coverage gaps for current evidence; do not copy the old rows forward as approved
 or still-current mappings. The original issue numbers below identify audit
@@ -888,15 +888,15 @@ coordinate includes #1076 (disease mapping contracts), #1069 (aliases), #1071
 
 | Issue | Work | Dependencies |
 |---|---|---|
-| [#1223](https://github.com/healthkey-ai/promop/issues/1223) | Field mappings: reconcile every field and enum value against staging Athena (#26, #21) | None |
-| [#1224](https://github.com/healthkey-ai/promop/issues/1224) | Field mapper: add stable scoped choices and reviewed value-to-concept mappings | #1223 |
-| [#1225](https://github.com/healthkey-ai/promop/issues/1225) | Field mapper: curate answer concepts in the existing choice editor and APIs | #1224 |
-| [#1226](https://github.com/healthkey-ai/promop/issues/1226) | Project and read back approved field-value concepts through the existing backend save flow | #1224 |
-| [#1227](https://github.com/healthkey-ai/promop/issues/1227) | ~~Repair breast cancer staging, pathology and test metadata mappings and extraction (#21)~~ | **Closed** |
-| [#1228](https://github.com/healthkey-ai/promop/issues/1228) | Seed missing MM, FL, CLL and shared field questions and all enumerated answer mappings | #1223, #1224, #1226 |
-| [#1229](https://github.com/healthkey-ai/promop/issues/1229) | Map genetic catalog values to Athena concepts with gene and variant context | #1223, #1224, #1226 |
-| [#1230](https://github.com/healthkey-ai/promop/issues/1230) | Expose therapy catalog mapping coverage and resolve gaps using existing regimen/component/class tables | #1223, #1224 |
-| [#1231](https://github.com/healthkey-ai/promop/issues/1231) | Transfer, reconcile and verify field and answer mappings without losing historical or unmapped values | #1224, #1225, #1226, #1227, #1228, #1229, #1230 |
+| [#1223](https://github.com/phrame-org/promop/issues/1223) | Field mappings: reconcile every field and enum value against staging Athena (#26, #21) | None |
+| [#1224](https://github.com/phrame-org/promop/issues/1224) | Field mapper: add stable scoped choices and reviewed value-to-concept mappings | #1223 |
+| [#1225](https://github.com/phrame-org/promop/issues/1225) | Field mapper: curate answer concepts in the existing choice editor and APIs | #1224 |
+| [#1226](https://github.com/phrame-org/promop/issues/1226) | Project and read back approved field-value concepts through the existing backend save flow | #1224 |
+| [#1227](https://github.com/phrame-org/promop/issues/1227) | ~~Repair breast cancer staging, pathology and test metadata mappings and extraction (#21)~~ | **Closed** |
+| [#1228](https://github.com/phrame-org/promop/issues/1228) | Seed missing MM, FL, CLL and shared field questions and all enumerated answer mappings | #1223, #1224, #1226 |
+| [#1229](https://github.com/phrame-org/promop/issues/1229) | Map genetic catalog values to Athena concepts with gene and variant context | #1223, #1224, #1226 |
+| [#1230](https://github.com/phrame-org/promop/issues/1230) | Expose therapy catalog mapping coverage and resolve gaps using existing regimen/component/class tables | #1223, #1224 |
+| [#1231](https://github.com/phrame-org/promop/issues/1231) | Transfer, reconcile and verify field and answer mappings without losing historical or unmapped values | #1224, #1225, #1226, #1227, #1228, #1229, #1230 |
 
 The #21 implementation is tracked by #1227 and depends on the shared inventory
 and answer-resolution work. #1231 supplies the final reconciliation and rollout
@@ -908,7 +908,7 @@ Added 2026-11-05 against `dev` at `a78fddcf`. Sections 1–9 decide what a
 field *means* (its concept, destination and answer values). They do not say
 where a field **renders** or which **disease** it belongs to, and the code
 decides both by hand today. Tracking issue:
-[#2327](https://github.com/healthkey-ai/promop/issues/2327).
+[#2327](https://github.com/phrame-org/promop/issues/2327).
 
 Amended 2026-11-15 against `dev` at `de558218`:
 
@@ -1323,15 +1323,15 @@ disease code, and round-trip of scope through
 
 | Issue | Work | Dependencies |
 |---|---|---|
-| [#2327](https://github.com/healthkey-ai/promop/issues/2327) | Tracking: field placement and disease profiles | — |
-| [#2328](https://github.com/healthkey-ai/promop/issues/2328) | ~~`FieldConceptMapping.tab`: the tab a field renders on; unplaced means OMOP-only; descriptor, API, transfer and mapping page carry it~~ | **Closed** |
-| [#2329](https://github.com/healthkey-ai/promop/issues/2329) | Placement curation: the tab control in the Field Concept Mapping dialog; Unplaced group | #2328 |
-| [#2330](https://github.com/healthkey-ai/promop/issues/2330) | Patient tabs render registry-placed fields, created ones included, through a generic slot; drift test | #2328 |
-| [#2331](https://github.com/healthkey-ai/promop/issues/2331) | Field scope as membership reference data keyed to `DiseaseCategoryChoice`, a record's profile resolved through `DiseaseCategoryMapping`; seed and CancerBot reconciliation; descriptor `scope`/`diseases`; relevance reads it; the `?disease=`/`set=` filter on the field-mappings list and the per-disease CSV export endpoint. **Delivered 2026-11-16** except the CancerBot reconciliation (#1149) and the inventory export reading the rows; see [the architecture](field_concept_mapping_architecture.md#whose-record-a-field-is-part-of-fielddiseasemembership) | #2328 |
-| [#721](https://github.com/healthkey-ai/promop/issues/721) | Add field from a patient tab: the tab action and deep link, create mode in the one dialog, scope on the create API, org-admin gate (10.3). **Delivered 2026-11-17**, with created fields rendered read-only on their tab | #2331 |
-| [#2332](https://github.com/healthkey-ai/promop/issues/2332) | Per-disease UI and curation: DiseaseTab from memberships, chosen by the record's category instead of a name match, a tab for any category with an extension, extension size on the Disease Category Mappings page, the disease filter (extension or full record) and its two CSV download actions on the Field Mappings page, scope control on existing fields, disease-scoped choices. **Delivered 2026-11-16:** the Field Mappings page half (scope column, disease filter, both downloads, scope control in the dialog); the rest is open | #2330, #2331, #1224 |
-| [#2333](https://github.com/healthkey-ai/promop/issues/2333) | Per-disease write validation: audit, warn-only, enforce behind a setting | #2331 |
-| [#1147](https://github.com/healthkey-ai/promop/issues/1147) | ~~Remove the inline Add field control from the patient tabs~~ Already true on `dev`; #721 carries the requirement that the new tab action is never patient-facing | **Closed** |
+| [#2327](https://github.com/phrame-org/promop/issues/2327) | Tracking: field placement and disease profiles | — |
+| [#2328](https://github.com/phrame-org/promop/issues/2328) | ~~`FieldConceptMapping.tab`: the tab a field renders on; unplaced means OMOP-only; descriptor, API, transfer and mapping page carry it~~ | **Closed** |
+| [#2329](https://github.com/phrame-org/promop/issues/2329) | Placement curation: the tab control in the Field Concept Mapping dialog; Unplaced group | #2328 |
+| [#2330](https://github.com/phrame-org/promop/issues/2330) | Patient tabs render registry-placed fields, created ones included, through a generic slot; drift test | #2328 |
+| [#2331](https://github.com/phrame-org/promop/issues/2331) | Field scope as membership reference data keyed to `DiseaseCategoryChoice`, a record's profile resolved through `DiseaseCategoryMapping`; seed and CancerBot reconciliation; descriptor `scope`/`diseases`; relevance reads it; the `?disease=`/`set=` filter on the field-mappings list and the per-disease CSV export endpoint. **Delivered 2026-11-16** except the CancerBot reconciliation (#1149) and the inventory export reading the rows; see [the architecture](field_concept_mapping_architecture.md#whose-record-a-field-is-part-of-fielddiseasemembership) | #2328 |
+| [#721](https://github.com/phrame-org/promop/issues/721) | Add field from a patient tab: the tab action and deep link, create mode in the one dialog, scope on the create API, org-admin gate (10.3). **Delivered 2026-11-17**, with created fields rendered read-only on their tab | #2331 |
+| [#2332](https://github.com/phrame-org/promop/issues/2332) | Per-disease UI and curation: DiseaseTab from memberships, chosen by the record's category instead of a name match, a tab for any category with an extension, extension size on the Disease Category Mappings page, the disease filter (extension or full record) and its two CSV download actions on the Field Mappings page, scope control on existing fields, disease-scoped choices. **Delivered 2026-11-16:** the Field Mappings page half (scope column, disease filter, both downloads, scope control in the dialog); the rest is open | #2330, #2331, #1224 |
+| [#2333](https://github.com/phrame-org/promop/issues/2333) | Per-disease write validation: audit, warn-only, enforce behind a setting | #2331 |
+| [#1147](https://github.com/phrame-org/promop/issues/1147) | ~~Remove the inline Add field control from the patient tabs~~ Already true on `dev`; #721 carries the requirement that the new tab action is never patient-facing | **Closed** |
 
 Where an issue body and this section differ, this section is the plan.
 

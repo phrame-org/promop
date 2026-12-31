@@ -41,9 +41,12 @@ _MAPPING_COLUMNS = (
     'source_value', 'value_kind', 'type_concept_id', 'value_vocabulary',
     'multiple', 'status', 'reviewed_at', 'notes',
 )
-# Fixture keys 0240 resolves or derives rather than copying verbatim.
+# Fixture keys 0240 resolves or derives rather than copying verbatim, and the
+# one it leaves to ``resolve_field_concept_mappings``: an additional concept
+# needs its Concept row, which loads after the migrations (#3423).
 _RESOLVED_FIXTURE_KEYS = {
     'concept_id', 'concept_vocabulary_id', 'concept_code_resolved',
+    'additional_concepts',
 }
 
 # cb-v2's 0240 seeds per table; the custom-field seeder is the branch under test.
@@ -172,7 +175,7 @@ def test_migrate_builds_an_empty_database(empty_database):
         concept = conn.execute(
             'SELECT concept_id, concept_name, domain_id FROM concept '
             'WHERE vocabulary_id = %s AND concept_code = %s',
-            ('HK-Observation', 'hko:pd-l1-assay-clone-version'),
+            ('phrame-observation', 'hko:pd-l1-assay-clone-version'),
         ).fetchone()
         assert concept is not None, '0413 minted no PD-L1 assay concept'
         assert concept[1:] == ('PD-L1 Assay (Clone/Version)', 'Observation')
@@ -194,6 +197,19 @@ def test_migrate_builds_an_empty_database(empty_database):
             ('28-8', '28-8', '28_8', 3),
             ('Other', 'Other', 'other', 4),
         ]
+
+        # #4459: the fixed local Other Chemotherapy class concept is minted by
+        # 0428 on a fresh non-test migrate as well.
+        other_chemo = conn.execute(
+            'SELECT concept_id, concept_name, domain_id, vocabulary_id, '
+            'concept_class_id, standard_concept, source FROM concept '
+            'WHERE vocabulary_id = %s AND concept_code = %s',
+            ('phrame-drug', 'hkd:other-chemotherapy'),
+        ).fetchone()
+        assert other_chemo == (
+            2100010000, 'Other Chemotherapy', 'Drug', 'phrame-drug',
+            'Component Class', None, 'HealthKey',
+        )
 
         # #2864: ER/PR tiers and HER2-low are present on a fresh install.
         er_titles = {

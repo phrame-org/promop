@@ -1,3 +1,5 @@
+export type MrdStatus = 'negative' | 'positive' | '';
+
 export interface User {
   id: number;
   username: string;
@@ -24,6 +26,9 @@ export interface PatientInfo {
   /** Fields shown from a proposed (unapproved) mapping, with the confidence percentage.
    *  Absent or empty when everything shown is approved. */
   provisional_fields?: Record<string, number>;
+  /** Fields whose value is the patient's own entry (#3009): marked with a small "P".
+   *  Names only; `custom_fields.<name>` for an added field. From the record read. */
+  patient_contributed_fields?: string[];
   /** The values of the fields added through Add Field, by field name. A dropdown holds the stored
    *  value of its answer; they are saved under `custom_fields` and tracked as `custom_fields.<name>`. */
   custom_fields?: Record<string, unknown>;
@@ -73,7 +78,7 @@ export interface PatientInfo {
   // #5986 qualitative organ-function answers; null = Unknown.
   hepatic_adequacy_status?: boolean | null;
   haematological_adequacy_status?: boolean | null;
-  preexisting_conditions?: string[];
+  preexisting_conditions?: string[] | null;
   peripheral_neuropathy_grade?: number;
   
   // Follicular Lymphoma specific
@@ -130,6 +135,7 @@ export interface PatientInfo {
   first_line_intent?: string;
   first_line_discontinuation_reason?: string;
   first_line_outcome?: string;
+  first_line_mrd_status?: MrdStatus | null;
   second_line_therapy?: string;
   second_line_date?: string;
   second_line_start_date?: string;
@@ -137,9 +143,10 @@ export interface PatientInfo {
   second_line_intent?: string;
   second_line_discontinuation_reason?: string;
   second_line_outcome?: string;
+  second_line_mrd_status?: MrdStatus | null;
   later_therapy?: string;
   later_line_therapy?: string;  // UI uses this name
-  later_therapies?: Array<{ therapy: string; startDate?: string | null; endDate?: string | null; progression_date?: string | null; lineNumber?: number | null; concept_id?: number | null }> | null;
+  later_therapies?: Array<{ therapy: string; startDate?: string | null; endDate?: string | null; progression_date?: string | null; mrd_status?: MrdStatus | null; lineNumber?: number | null; concept_id?: number | null }> | null;
   // HemOnc concept_id fields
   first_line_therapy_id?: number | null;
   second_line_therapy_id?: number | null;
@@ -166,6 +173,7 @@ export interface PatientInfo {
   later_intent?: string;
   later_discontinuation_reason?: string;
   later_outcome?: string;
+  later_mrd_status?: MrdStatus | null;
   later_line_outcome?: string;  // UI uses this name
 
   // Per-line progression dates and POD24
@@ -203,6 +211,8 @@ export interface PatientInfo {
   sodium_meq_l?: number;
   potassium_meq_l?: number;
   serum_calcium_mg_dl?: number;
+  ionized_calcium_mg_dl?: number;
+  albumin_corrected_serum_calcium_mg_dl?: number;
   calcium_mg_dl?: number;
   magnesium_mg_dl?: number;
   
@@ -364,8 +374,28 @@ export interface PatientInfo {
   walking_double_support_pct_avg_30d?: string | number;
   walking_hr_avg_30d?: number;
   flights_climbed_per_day_30d?: string | number;
+  deep_sleep_hours_avg_30d?: string | number;
+  light_sleep_hours_avg_30d?: string | number;
+  rem_sleep_hours_avg_30d?: string | number;
+  awake_hours_avg_30d?: string | number;
+  heart_rate_mean_avg_30d?: string | number;
+  heart_rate_max_avg_30d?: string | number;
+  heart_rate_min_avg_30d?: string | number;
+  sedentary_hours_per_day_30d?: string | number;
+  body_bmi_avg_30d?: string | number;
+  body_fat_pct_avg_30d?: string | number;
+  systolic_bp_avg_30d?: string | number;
+  diastolic_bp_avg_30d?: string | number;
+  time_in_bed_hours_avg_30d?: string | number;
+  body_water_pct_avg_30d?: string | number;
+  muscle_mass_kg_avg_30d?: string | number;
+  bone_mass_kg_avg_30d?: string | number;
+  workout_minutes_per_day_30d?: string | number;
   active_energy_per_day_30d?: string | number;
   basal_energy_per_day_30d?: string | number;
+  total_energy_per_day_30d?: string | number;
+  sleep_efficiency_pct_avg_30d?: string | number;
+  skin_temp_deviation_avg_30d?: string | number;
   body_mass_avg_30d?: string | number;
 
   // Genomic aggregates (computed, read-only)

@@ -52,8 +52,8 @@ def test_creates_approved_mappings(tmp_path):
     assert SourceCodeConceptMapping.objects.count() == 3
     wbc = SourceCodeConceptMapping.objects.get(source_code='wbc')
     assert wbc.status == 'approved'
-    assert wbc.origin_system == 'HK-LABS'
-    assert wbc.source == 'HK-LABS'
+    assert wbc.origin_system == 'phrame-labs'
+    assert wbc.source == 'phrame-labs'
     assert wbc.origin == 'import'
     assert wbc.source_vocabulary_id == ''
     assert wbc.destination_vocabulary_id == 'LOINC'

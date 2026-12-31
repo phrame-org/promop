@@ -12,7 +12,7 @@ export default function VerifyEmailBanner({ email }: { email?: string }) {
   const resend = async () => {
     setStatus('sending');
     try {
-      await api.post('/v1/auth/verify-email/resend/');
+      await api.post('/v1/auth/verify-email/resend/', { own_app: true });
       setStatus('sent');
     } catch {
       setStatus('failed');

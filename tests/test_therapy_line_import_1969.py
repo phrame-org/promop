@@ -217,7 +217,7 @@ def test_an_abbreviation_is_never_guessed_from_a_hemonc_synonym(etl, person):
     line = response.data['lines'][0]
     assert line['regimen_match'] == 'unmatched'
     assert line['regimen_concept_id'] != rituximab.concept_id
-    assert Concept.objects.get(pk=line['regimen_concept_id']).vocabulary_id == 'HK-Regimen'
+    assert Concept.objects.get(pk=line['regimen_concept_id']).vocabulary_id == 'phrame-regimen'
     gap = RegimenMappingGap.objects.get(source_system='therapy-lines-api', normalized_name='r')
     assert gap.quarantine_concept_id == line['regimen_concept_id']
     record = PatientRecord.objects.get(person=person)
@@ -380,7 +380,9 @@ def test_provenance_is_recorded_for_created_lines_only(etl, person):
     # Line 1 already existed, so this request created only line 2.
     assert [(r.object_id, r.target_patient_id) for r in episode_records] == [
         (_lines(person)[2].episode_id, str(person.person_id))]
-    assert not ProvenanceRecord.objects.filter(object_id=_lines(person)[1].episode_id).exists()
+    assert not ProvenanceRecord.objects.filter(
+        content_type=episode_type, object_id=_lines(person)[1].episode_id,
+    ).exists()
     line_2_observation = Observation.objects.get(person=person, observation_source_value='LOT-2-outcome')
     assert list(observation_records.values_list('object_id', flat=True)) == [line_2_observation.pk]
 
@@ -401,7 +403,7 @@ def test_without_the_regimen_vocabulary_nothing_is_written(etl, person):
 
     assert response.status_code == 409
     assert not Episode.objects.filter(person=person).exists()
-    assert not Concept.objects.filter(vocabulary_id='HK-Regimen').exists()
+    assert not Concept.objects.filter(vocabulary_id='phrame-regimen').exists()
 
 
 def test_a_patient_session_cannot_import_lines(person):

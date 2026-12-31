@@ -6,15 +6,16 @@ authors:
   - family-names: Blum
     given-names: Adam
     orcid: "https://orcid.org/0009-0009-4985-7615"
-    email: adam@healthkey.ai
-    affiliation: HealthKey AI
-repository-code: "https://github.com/healthkey-ai/promop"
+    email: adam@phrame.org
+    affiliation: PHRAME
+repository-code: "https://github.com/phrame-org/promop"
 license: Apache-2.0
-version: "1.1.0"
-date-released: "2026-08-20"
+version: "1.4.0"
+date-released: "2026-12-20"
 # Concept DOI — always resolves to the latest archived version, so this line does
 # not need editing on every release. The version-specific DOIs are
-# 10.5281/zenodo.22030233 (1.1.0) and 10.5281/zenodo.21194710 (1.0.0).
+# 10.5281/zenodo.25831286 (1.4.0), 10.5281/zenodo.22030233 (1.1.0) and
+# 10.5281/zenodo.21194710 (1.0.0).
 doi: "10.5281/zenodo.21194709"
 keywords:
   - OMOP CDM
@@ -39,5 +40,5 @@ preferred-citation:
     - family-names: Blum
       given-names: Adam
       orcid: "https://orcid.org/0009-0009-4985-7615"
-      affiliation: HealthKey AI
+      affiliation: PHRAME
   year: 2026

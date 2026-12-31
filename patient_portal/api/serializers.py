@@ -67,6 +67,7 @@ class UserSerializer(serializers.ModelSerializer):
     org_accesses = serializers.SerializerMethodField()
     is_patient = serializers.SerializerMethodField()
     person_id = serializers.SerializerMethodField()
+    own_patient_person_id = serializers.SerializerMethodField()
     effective_roles = serializers.SerializerMethodField()
     patient_delegations = serializers.SerializerMethodField()
     # False means access that depends on the address (a trusted domain) is off
@@ -78,6 +79,7 @@ class UserSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'sub', 'email', 'name', 'is_staff', 'is_superuser',
             'is_org_admin', 'org_accesses', 'is_patient', 'person_id',
+            'own_patient_person_id',
             'effective_roles', 'patient_delegations',
             'must_change_password', 'email_verified',
         ]
@@ -101,6 +103,27 @@ class UserSerializer(serializers.ModelSerializer):
         """The person_id of the patient's own record, or None for non-patients."""
         person = self._patient_person(obj)
         return person.person_id if person else None
+
+    def get_own_patient_person_id(self, obj):
+        """The person_id of this identity's own active PatientUser link, whatever else it is.
+
+        Unlike ``person_id`` (which is null for staff and provider accounts so
+        that routing and ``PatientSelfScopePermission`` keep treating them as
+        providers), this is purely informational: it lets a client such as the
+        PHRAME phone app offer the patient experience for the account's own
+        record. It grants nothing; the endpoints it leads to authorise as before
+        (self-access via ``can_access_patient``). Null when there is no link;
+        nothing is created.
+        """
+        from patient_portal.models import PatientUser
+        if not hasattr(self, '_own_patient_cache'):
+            self._own_patient_cache = {}
+        if obj.pk not in self._own_patient_cache:
+            self._own_patient_cache[obj.pk] = (
+                PatientUser.objects.filter(identity=obj, is_active=True)
+                .values_list('person_id', flat=True).first()
+            )
+        return self._own_patient_cache[obj.pk]
 
     def get_is_org_admin(self, obj):
         return has_org_admin_access(obj)
@@ -226,8 +249,21 @@ class OrganizationSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Organization
-        fields = ['id', 'name', 'slug', 'is_active', 'allows_public_aggregated_data', 'allows_patient_signup', 'clinical_unit_system', 'created_at', 'can_manage_access']
+        fields = ['id', 'name', 'slug', 'is_active', 'allows_public_aggregated_data', 'allows_patient_signup', 'allows_patient_only_signup', 'clinical_unit_system', 'created_at', 'can_manage_access']
         read_only_fields = ['id', 'created_at']
+
+    def validate(self, attrs):
+        # A public demo org gives every signup the doctor role; the
+        # patient-only setting must never share an org with it.
+        demo = attrs.get('allows_patient_signup',
+                         getattr(self.instance, 'allows_patient_signup', False))
+        only = attrs.get('allows_patient_only_signup',
+                         getattr(self.instance, 'allows_patient_only_signup', False))
+        if demo and only:
+            raise serializers.ValidationError(
+                'Public demo access and patient-only sign-up cannot both be on.'
+            )
+        return attrs
 
 
 class PatientInvitationSerializer(serializers.ModelSerializer):
@@ -830,6 +866,13 @@ class PatientRecordSerializer(serializers.ModelSerializer):
         from omop_core.services.genomics_catalog import canonicalize_fields
         data = canonicalize_fields(data)
         validated = super().to_internal_value(data)
+        from omop_core.services.treatment_catalog import is_retired_refractory_status
+        if is_retired_refractory_status(validated.get('treatment_refractory_status')):
+            # The validator admits this only as an unchanged echo of a stored
+            # legacy value. Leave it out of the validated edit set so neither
+            # projection nor override handling treats it as a new write.
+            echo = validated.pop('treatment_refractory_status')
+            self.instance._preserved_legacy_refractory_status = echo
         self._source_pairs = set()
         self._derived_from_pair = set()
         if pair in validated:
@@ -989,9 +1032,11 @@ class PatientRecordSerializer(serializers.ModelSerializer):
         return value
 
     def validate_treatment_refractory_status(self, value):
-        from omop_core.services.treatment_catalog import REFRACTORY_STATUSES
-        if value not in (None, '') and value not in REFRACTORY_STATUSES:
-            raise serializers.ValidationError('Select a recognized refractory status.')
+        from omop_core.services.treatment_catalog import refractory_status_error
+        stored = getattr(self.instance, 'treatment_refractory_status', None)
+        error = refractory_status_error(value, stored)
+        if error:
+            raise serializers.ValidationError(error)
         return value
 
     validate_refractory_status = validate_treatment_refractory_status
@@ -1037,14 +1082,23 @@ class PatientRecordSerializer(serializers.ModelSerializer):
                                         previous=self.instance.medication_contexts or {})
 
     def _update_nonclinical(self, instance, validated_data):
+        from omop_core.services.treatment_catalog import is_retired_refractory_status
+        touched_in_serializer = False
         if 'medication_contexts' in validated_data:
             from omop_core.services.medication_context import merge_contexts
             instance.medication_contexts = merge_contexts(
                 instance.medication_contexts or {}, validated_data.pop('medication_contexts'))
+            touched_in_serializer = True
         overrides = dict(instance.therapy_overrides or {})
         for field in ('relapse_count', 'treatment_refractory_status'):
             if field in validated_data:
                 value = validated_data[field]
+                if field == 'treatment_refractory_status' and is_retired_refractory_status(value):
+                    # The validator admits this only as an unchanged echo of a
+                    # stored legacy value. Treat it as a no-op: do not create
+                    # or rewrite an override, project a fact, or pin the value.
+                    validated_data.pop(field)
+                    continue
                 if value in (None, ''):
                     overrides.pop(field, None)
                     if field == 'relapse_count':
@@ -1052,6 +1106,8 @@ class PatientRecordSerializer(serializers.ModelSerializer):
                 else:
                     overrides[field] = value
         instance.therapy_overrides = overrides
+        if not validated_data and not touched_in_serializer:
+            return instance
         return super().update(instance, validated_data)
 
     def get_fields(self):
@@ -1342,35 +1398,28 @@ class PatientRecordSerializer(serializers.ModelSerializer):
         return data
 
     def validate_stem_cell_transplant_history(self, value):
-        if not value:
-            return value
-        allowed = set(StemCellTransplant.objects.values_list('title', flat=True))
-        bad = [v for v in value if not isinstance(v, str) or v not in allowed]
-        if bad:
-            raise serializers.ValidationError(
-                f"Unrecognized stem_cell_transplant_history values: {bad}. "
-                f"Allowed: {sorted(allowed)}"
-            )
-        return value
+        from omop_core.services.clinical_field_validation import (
+            normalize_stem_cell_transplant_history,
+        )
+        stored = (
+            getattr(self.instance, 'stem_cell_transplant_history', None)
+            if self.instance is not None else None)
+        try:
+            return normalize_stem_cell_transplant_history(value, stored=stored)
+        except ValueError as exc:
+            raise serializers.ValidationError(str(exc)) from exc
 
     def validate_sct_eligibility(self, value):
-        if not value:
-            return value
-        allowed = set(SctEligibility.objects.values_list('title', flat=True))
-        bad = [v for v in value if not isinstance(v, str) or v not in allowed]
-        if bad:
-            raise serializers.ValidationError(
-                f"Unrecognized sct_eligibility values: {bad}. "
-                f"Allowed: {sorted(allowed)}"
-            )
-        for transplant_type in ('autologous', 'allogeneic'):
-            eligible = f'eligible for {transplant_type} SCT'
-            ineligible = f'ineligible for {transplant_type} SCT'
-            if eligible in value and ineligible in value:
-                raise serializers.ValidationError(
-                    f"Cannot be both eligible and ineligible for {transplant_type} SCT."
-                )
-        return value
+        from omop_core.services.clinical_field_validation import (
+            normalize_sct_eligibility,
+        )
+        stored = (
+            getattr(self.instance, 'sct_eligibility', None)
+            if self.instance is not None else None)
+        try:
+            return normalize_sct_eligibility(value, stored=stored)
+        except ValueError as exc:
+            raise serializers.ValidationError(str(exc)) from exc
 
 # ---------------------------------------------------------------------------
 # OMOP clinical event serializers
@@ -1694,6 +1743,9 @@ class MeasurementSerializer(ProvenUnitFieldsMixin, ConfidenceWriteMixin, seriali
             attrs.update({k: v for k, v in
                          (('value_as_number', number), ('value_as_string', string))
                          if k in explicit})
+        if self.instance is not None and explicit and 'operator_concept' not in attrs:
+            from omop_core.services.patient_record_service import replaced_result_columns
+            attrs = replaced_result_columns(self.instance, attrs)
         return attrs
 
 
@@ -2185,6 +2237,8 @@ class FieldConceptMappingSerializer(serializers.ModelSerializer):
         data['diseases'] = sorted(FieldDiseaseMembership.objects.filter(
             field_name=instance.field_name).values_list('disease', flat=True))
         data['scope'] = disease_profiles.scope_of(data['diseases'])
+        from omop_core.services import field_additional_concepts
+        data['additional_concepts'] = field_additional_concepts.listing(instance)
         return data
 
     def _set_diseases(self, field_name, diseases):
@@ -2235,7 +2289,7 @@ class FieldConceptMappingSerializer(serializers.ModelSerializer):
             # source_value derivation cannot find the row the editor writes, so
             # the mapping stays advisory however complete it otherwise looks.
             'source_value', 'value_kind', 'type_concept_id',
-            'value_vocabulary', 'multiple', 'makes_field_writable',
+            'value_vocabulary', 'multiple', 'read_only', 'makes_field_writable',
             # Which patient tab the field renders on, last and on its own row
             # (#2328). Blank keeps the code's placement; "omop" is unplaced.
             'tab',
@@ -2486,6 +2540,8 @@ class CustomPatientFieldCreateSerializer(serializers.Serializer):
     omop_table = serializers.CharField(max_length=30)
     unit = serializers.CharField(max_length=30, required=False, allow_blank=True, default='')
     notes = serializers.CharField(required=False, allow_blank=True, default='')
+    # Shown but not typeable. Editable is the default.
+    read_only = serializers.BooleanField(required=False, default=False)
     formula = serializers.CharField(required=False, allow_blank=False)
     # Disease Category codes; empty or omitted makes the field part of the
     # base record, a field of every patient (#2331).
@@ -2640,6 +2696,7 @@ class CustomPatientFieldCreateSerializer(serializers.Serializer):
 
         request = self.context['request']
         concept = validated_data.pop('concept')
+        read_only = validated_data.pop('read_only', False)
         validated_data.pop('confirm_patient_record')
         formula = validated_data.pop('formula', None)
         diseases = validated_data.pop('diseases', [])
@@ -2658,6 +2715,7 @@ class CustomPatientFieldCreateSerializer(serializers.Serializer):
                 unit=validated_data.pop('unit'),
                 notes=validated_data.pop('notes'),
                 source_value=f"custom:{validated_data['field_name']}",
+                read_only=read_only,
                 tab=validated_data['tab'],
                 value_kind=(
                     'number' if validated_data['field_type'] == 'number'

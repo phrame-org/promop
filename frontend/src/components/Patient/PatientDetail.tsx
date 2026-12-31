@@ -11,8 +11,8 @@ import {
   ACTIONABLE_SKIPS, confirmableFields, confirmProvisional, humanize, shownValues, skipText, type ConfirmResult,
 } from "@/components/PatientInfo/provisionalConfirm";
 import {
-  addedMark, addedMarks, attestationBlockers, diseaseTypeOf, diseaseTypeOfCategory, marksOf, rejectedProposals,
-  withoutMarks,
+  addedMark, addedMarks, attestationBlockers, diseaseTypeOf, diseaseTypeOfCategory, marksOf, patientFieldsOf,
+  rejectedProposals, withoutMarks, withPatientFields,
 } from "@/components/PatientInfo/provisional";
 // Profile fields now write through PatientRecord PATCH alongside clinical fields.
 import type { User } from "@/hooks/useAuth";
@@ -41,6 +41,7 @@ import { FieldMappingLinksProvider, returnedTab } from "@/components/PatientInfo
 import { PatientFormStore } from "@/federation/patientFormStore";
 import StandaloneLabsProvider from "@/federation/StandaloneLabsProvider";
 import AddFieldLink from "@/components/PatientInfo/AddFieldLink";
+import { SourceRowsContext, useSourceRowFields } from "@/components/PatientInfo/sourceRows";
 import { CustomPatientFields } from "@/components/PatientInfo/CustomPatientFields";
 import { addedFieldTabs, fieldDiseases, recordDiseaseCategories, recordDiseaseCategory } from "@/utils/fieldScope";
 import { useAllDiseaseMappings, useCategoryObjects } from "@/hooks/useDiseaseCategories";
@@ -48,6 +49,7 @@ import { useCustomPatientFields } from "@/hooks/useCustomPatientFields";
 import { ADDED_FIELDS, addedFieldNames, mergeAddedFields, pickAddedFields } from "@/utils/addedFieldEdits";
 import { canViewMappings, isOwnRecord } from "@/utils/roles";
 import { deriveHrStatus, deriveTnbcStatus, legacyDeriveHrStatus } from "@/utils/receptorStatus";
+import { legacyPreContractHrStatus } from "@/utils/receptorStatusLegacy";
 
 const RECEPTOR_INPUT_FIELDS = [
   "estrogen_receptor_status",
@@ -443,12 +445,16 @@ export default function PatientDetail({
   // Coming back from Field Concept Mapping after Add field (#721): the tab
   // the admin left, by its field-tab key, until another tab is chosen.
   const location = useLocation();
-  // Coming back from Garmin's or Oura's consent page (#2802, #2900) lands on
+  // Coming back from Garmin's, Oura's or WHOOP's consent page (#2802, #2900) lands on
   // the Wearables tab, where the outcome is shown.
   const [returnTab, setReturnTab] = useState<string | null>(() => returnedTab(location.state)
-    ?? (["garmin", "oura"].some((name) => new URLSearchParams(location.search).has(name)) ? "wearable" : null));
+    ?? (["garmin", "oura", "whoop"].some((name) => new URLSearchParams(location.search).has(name)) ? "wearable" : null));
   // Fields added through Field Concept Mapping, read once for every tab.
   const addedFields = useCustomPatientFields();
+  // Which fields can be traced to OMOP rows (#3081): asked only for someone
+  // who may view OMOP data, once for the page.
+  const maySeeOmop = !patientMode && !!(user?.is_staff || user?.is_org_admin);
+  const sourceRowFields = useSourceRowFields(personId, maySeeOmop);
   const { categoryForDisease, loading: mappingsLoading } = useAllDiseaseMappings();
   const { categories: categoryObjects } = useCategoryObjects();
   const [patientView, setPatientView] = useState<PatientView>("tabs");
@@ -460,6 +466,9 @@ export default function PatientDetail({
 
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const saveSeqRef = useRef(0);
+  // The "saved" badge fades after a moment; the timer must not outlive the page.
+  const savedTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(savedTimerRef.current), []);
   const saveRevisionRef = useRef(0);
   const dirtyFieldsRef = useRef(new Set<string>());
   // The added fields edited and not yet saved. custom_fields is one object,
@@ -782,7 +791,8 @@ export default function PatientDetail({
         // server holds (the disease group, a calculated field): read the record
         // again so the page and the confirmation banner follow it (#2761). The
         // save waits for the read, so a confirmation that follows it cannot be
-        // overwritten by a read that began before it.
+        // overwritten by a read that began before it. Saving the ECOG score
+        // also sets its assessment date on the server (#2988).
         if (Object.keys(patchFields).some((f) => f in proposed)
             || ('ecog_performance_status' in patchFields
                 && 'ecog_assessment_date' in proposed)
@@ -803,7 +813,8 @@ export default function PatientDetail({
         // only shows up after a refetch.
         if (renamed) setPatientName(data.name);
         setSaveStatus("saved");
-        setTimeout(() => setSaveStatus((s) => (s === "saved" ? "idle" : s)), 1200);
+        clearTimeout(savedTimerRef.current);
+        savedTimerRef.current = setTimeout(() => setSaveStatus((s) => (s === "saved" ? "idle" : s)), 1200);
       }
       return true;
     } catch (err) {
@@ -985,7 +996,9 @@ export default function PatientDetail({
     // `alsoApproved` names marks the edit settles beyond the field itself: an added
     // field's value is a key of custom_fields, marked `custom_fields.<name>`.
     const proposed = field in marksOf(patientInfoRef.current);
-    const updated = withoutMarks({ ...base, [field]: value }, [field, ...alsoApproved]);
+    const edited = withoutMarks({ ...base, [field]: value }, [field, ...alsoApproved]);
+    // The patient's own entry is marked "P" at once; the server confirms it on the next read (#3009).
+    const updated = patientMode ? withPatientFields(edited, [field === ADDED_FIELDS ? '' : field, ...alsoApproved].filter(Boolean)) : edited;
     // The free-text detail belongs only to "Other Race": a category change
     // clears it in the same draft so a stale queued detail cannot outlive it.
     // Re-emitting "Other Race" is not a category change and keeps the detail.
@@ -1028,7 +1041,9 @@ export default function PatientDetail({
           && (savedRecord?.derived_at != null || savedVersion > 1);
         const staleLegacy = legacyDerivation && differs
           && savedHr === legacyDeriveHrStatus(savedEr, savedPr);
-        const explicitSaved = differs && !staleLegacy;
+        const stalePreContract = savedVersion < 71 && differs
+          && savedHr === legacyPreContractHrStatus(savedEr, savedPr);
+        const explicitSaved = differs && !staleLegacy && !stalePreContract;
         const derivedHr = deriveHrStatus(er, pr);
         if (explicitSaved && (derivedHr === null || derivedHr === "Unknown")) {
           updated.hr_status = savedHr;
@@ -1043,7 +1058,7 @@ export default function PatientDetail({
 
     setEditedInfo(updated);
     scheduleAutoSave(updated, editedNameRef.current);
-  }, [scheduleAutoSave]);
+  }, [scheduleAutoSave, patientMode]);
 
 
   // An added field has no column: its value is a key of custom_fields. The
@@ -1174,6 +1189,7 @@ export default function PatientDetail({
     () => ({
       marks: marksOf(editedInfo),
       patientMode,
+      patientFields: new Set(patientFieldsOf(editedInfo)),
       ...(confirmable.length > 0 ? {
         confirm: {
           confirmable: new Set(confirmable),
@@ -1226,7 +1242,7 @@ export default function PatientDetail({
   // Build tab list dynamically — patient mode adds Allergies (after Labs) and Surveys (last).
   // Immunizations are shown inside the Treatment tab, not as a separate tab.
   // The disease-specific tab only appears when a recognised disease is selected.
-  const canViewOmop = !patientMode && !!(user?.is_staff || user?.is_org_admin);
+  const canViewOmop = maySeeOmop;
   // The signed-in person's own record: patient mode, or the provider console
   // on the record the account's patient link names (#2816). What acts on the
   // caller's own record (device uploads and syncs) is offered only here.
@@ -1243,10 +1259,11 @@ export default function PatientDetail({
   ));
   const coreTabs = ["General", ...(showDiseaseTab ? [getDiseaseTabLabel()] : []), "Treatment", "Labs", "Genomics"];
   const afterLabsTabs = patientMode ? ["Allergies"] : [];
-  const trailingTabs = ["Behavior", "Wearables", "History"];
+  const trailingTabs = ["Behavior", "History"];
   const surveyTabs = patientMode ? ["Surveys"] : [];
   const adminTabs = canViewOmop ? ["Source Codes", "OMOP"] : [];
-  const tabLabels = [...coreTabs, ...afterLabsTabs, ...trailingTabs, ...surveyTabs, ...adminTabs];
+  // Wearables is last: it is a device setup page more than a record tab.
+  const tabLabels = [...coreTabs, ...afterLabsTabs, ...trailingTabs, ...surveyTabs, ...adminTabs, "Wearables"];
 
   // Compute dynamic indices — disease tab shifts everything when absent.
   const diseaseIdx = showDiseaseTab ? 1 : -1;
@@ -1255,11 +1272,11 @@ export default function PatientDetail({
   const genomicsIdx = labsIdx + 1;
   const allergiesIdx = patientMode ? coreTabs.length : -1;
   const behaviorIdx = coreTabs.length + afterLabsTabs.length;
-  const wearablesIdx = behaviorIdx + 1;
-  const summaryIdx = wearablesIdx + 1;
+  const summaryIdx = behaviorIdx + 1;
   const surveysIdx = patientMode ? summaryIdx + 1 : -1;
-  const sourceCodesIdx = canViewOmop ? tabLabels.length - 2 : -1;
-  const omopIdx = canViewOmop ? tabLabels.length - 1 : -1;
+  const wearablesIdx = tabLabels.length - 1;
+  const sourceCodesIdx = canViewOmop ? tabLabels.length - 3 : -1;
+  const omopIdx = canViewOmop ? tabLabels.length - 2 : -1;
 
   // The field tab each patient tab shows (#2328): where an added field is
   // placed, and what Add field passes to Field Concept Mapping. History,
@@ -1345,6 +1362,9 @@ export default function PatientDetail({
 
   return (
     <FieldMappingLinksProvider value={canViewOmop}>
+    <SourceRowsContext.Provider value={canViewOmop && personId
+      ? { personId: String(personId), fields: sourceRowFields, onOpenOmopRows: openOmopRows }
+      : null}>
     <div className="min-h-screen bg-[#f5f7fa]">
       <div className="sticky top-0 z-20 border-b border-border bg-background/90 shadow-[0_1px_3px_rgba(0,0,0,0.05)] backdrop-blur-md">
         <div className={`mx-auto flex min-h-14 max-w-5xl items-center justify-between gap-4 px-6 py-2 ${patientMode ? "flex-wrap sm:flex-nowrap" : ""}`}>
@@ -1651,6 +1671,7 @@ export default function PatientDetail({
         <ErrorToast message={saveErrorMsg} onDismiss={() => setSaveErrorMsg(null)} />
       )}
     </div>
+    </SourceRowsContext.Provider>
     </FieldMappingLinksProvider>
   );
 }

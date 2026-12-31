@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 
 /** One upload as the server lists it (`GET patient-records/wearable-uploads/`). */
 export interface UploadRecord {
@@ -28,6 +28,97 @@ interface Props {
   name: string;
 }
 
+/** An upload's samples by day, newest day first. */
+function byDay(samples: UploadRecord['sample_summary']) {
+  const days = new Map<string, UploadRecord['sample_summary']>();
+  for (const sample of samples) {
+    const list = days.get(sample.date);
+    if (list) list.push(sample); else days.set(sample.date, [sample]);
+  }
+  return [...days.entries()]
+    .sort(([a], [b]) => (a < b ? 1 : a > b ? -1 : 0))
+    .map(([date, items]) => ({
+      date,
+      items: [...items].sort((x, y) => x.metric.localeCompare(y.metric)),
+    }));
+}
+
+type Day = { date: string; items: UploadRecord['sample_summary'] };
+
+/** The collapsed days of a list, newest first; a day opens to its values. */
+function DayRows({ days, keyPrefix, openDays, toggleDay, metricLabel, formatValue }: {
+  days: Day[];
+  keyPrefix: string;
+  openDays: Set<string>;
+  toggleDay: (key: string) => void;
+  metricLabel: (metric: string) => string;
+  formatValue: (metric: string, value: number) => string;
+}) {
+  return (
+    <>
+      {days.map(({ date, items }) => {
+        const key = `${keyPrefix}:${date}`;
+        const dayOpen = openDays.has(key);
+        return (
+          <div key={key}>
+            <button
+              type="button"
+              onClick={() => toggleDay(key)}
+              aria-expanded={dayOpen}
+              className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-gray-100"
+            >
+              <svg
+                aria-hidden="true"
+                className={`h-3.5 w-3.5 text-gray-400 transition-transform ${dayOpen ? 'rotate-90' : ''}`}
+                fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}
+              >
+                <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
+              </svg>
+              <span className="font-medium text-gray-700">{date}</span>
+              <span className="text-xs text-gray-500">
+                {items.length} value{items.length !== 1 ? 's' : ''}
+              </span>
+            </button>
+            {dayOpen && (
+              <table className="w-full text-sm">
+                <tbody>
+                  {items.map(sample => (
+                    <tr key={sample.metric} className="border-t border-gray-100">
+                      <td className="py-1 pl-9 pr-3 text-gray-700">{metricLabel(sample.metric)}</td>
+                      <td className="px-3 py-1 text-right text-gray-700">
+                        {formatValue(sample.metric, sample.value)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+/**
+ * Every day of a section's uploads as one list, newest first. A metric that
+ * several uploads hold for a day is the newest upload's value.
+ */
+function mergeDays(uploads: UploadRecord[]): Day[] {
+  const newestLast = [...uploads].sort((a, b) =>
+    (a.uploaded_at < b.uploaded_at ? -1 : a.uploaded_at > b.uploaded_at ? 1 : a.id - b.id));
+  const latest = new Map<string, UploadRecord['sample_summary'][number]>();
+  for (const upload of newestLast) {
+    for (const sample of upload.sample_summary) latest.set(`${sample.date}|${sample.metric}`, sample);
+  }
+  return byDay([...latest.values()]);
+}
+
+/** What an upload is, for a patient: a sync is the account's days, a file is one file. */
+function describeUpload(filename: string) {
+  return / sync /i.test(` ${filename} `) ? 'Days read from your account, one entry per month' : null;
+}
+
 /**
  * The uploads of one section, collapsed until opened (#2861): a closed
  * "Uploads (N)" row, which opens to the list; each upload opens to its
@@ -39,7 +130,18 @@ export default function UploadsList({
   onDelete, deletingId, busy, name,
 }: Props) {
   const [open, setOpen] = useState(false);
+  // Days opened inside an upload: "<upload id>:<date>". Every day starts closed.
+  const [openDays, setOpenDays] = useState<Set<string>>(new Set());
   const listId = useId();
+  const dayGroups = useMemo(
+    () => new Map(uploads.map(upload => [upload.id, byDay(upload.sample_summary)])),
+    [uploads]);
+  const mergedDays = useMemo(() => (name === 'other' ? [] : mergeDays(uploads)), [uploads, name]);
+  const toggleDay = (key: string) => setOpenDays(current => {
+    const next = new Set(current);
+    if (!next.delete(key)) next.add(key);
+    return next;
+  });
   if (uploads.length === 0) return null;
 
   return (
@@ -62,8 +164,27 @@ export default function UploadsList({
         <span className="text-xs font-normal text-gray-500">({uploads.length})</span>
       </button>
 
+      {open && mergedDays.length > 0 && (
+        <div data-testid={`days-${name}`} className="mt-1 mb-2">
+          <h5 className="px-1 text-xs font-semibold uppercase tracking-wide text-gray-500">
+            Daily values ({mergedDays.length} day{mergedDays.length !== 1 ? 's' : ''})
+          </h5>
+          <div className="mt-1 divide-y divide-gray-100 rounded border border-gray-100 bg-gray-50">
+            <DayRows
+              days={mergedDays} keyPrefix="all" openDays={openDays} toggleDay={toggleDay}
+              metricLabel={metricLabel} formatValue={formatValue}
+            />
+          </div>
+        </div>
+      )}
+
       {open && (
         <div id={listId} className="mt-1 divide-y divide-gray-100">
+          {name !== 'other' && (
+            <h5 className="px-1 pt-1 text-xs font-semibold uppercase tracking-wide text-gray-500">
+              Upload history
+            </h5>
+          )}
           {uploads.map(upload => (
             <div key={upload.id}>
               <div className="flex items-center">
@@ -73,10 +194,18 @@ export default function UploadsList({
                   aria-expanded={expandedUpload === upload.id}
                   className="flex min-w-0 flex-1 items-center gap-3 rounded px-2 py-2.5 text-left text-sm hover:bg-gray-50"
                 >
-                  <span className="inline-flex items-center rounded bg-gray-100 px-1.5 py-0.5 text-xs font-medium text-gray-600">
-                    {deviceLabel(upload.device_type)}
+                  {/* In a device's own section the device is already named. */}
+                  {(name === 'other' || name === 'phone') && (
+                    <span className="inline-flex items-center rounded bg-gray-100 px-1.5 py-0.5 text-xs font-medium text-gray-600">
+                      {deviceLabel(upload.device_type)}
+                    </span>
+                  )}
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-gray-700">{upload.filename}</span>
+                    {describeUpload(upload.filename) && (
+                      <span className="block truncate text-xs text-gray-400">{describeUpload(upload.filename)}</span>
+                    )}
                   </span>
-                  <span className="flex-1 truncate text-gray-700">{upload.filename}</span>
                   <span className="text-xs text-gray-500">
                     {upload.samples_created} sample{upload.samples_created !== 1 ? 's' : ''}
                   </span>
@@ -113,27 +242,12 @@ export default function UploadsList({
               </div>
 
               {expandedUpload === upload.id && upload.sample_summary.length > 0 && (
-                <div className="mb-2 ml-2 rounded border border-gray-100 bg-gray-50">
-                  <table className="w-full text-sm">
-                    <thead>
-                      <tr className="border-b border-gray-200 text-left text-xs text-gray-500">
-                        <th className="px-3 py-1.5 font-medium">Metric</th>
-                        <th className="px-3 py-1.5 font-medium">Date</th>
-                        <th className="px-3 py-1.5 text-right font-medium">Value</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {upload.sample_summary.map((sample, idx) => (
-                        <tr key={idx} className="border-b border-gray-100 last:border-0">
-                          <td className="px-3 py-1.5 text-gray-700">{metricLabel(sample.metric)}</td>
-                          <td className="px-3 py-1.5 text-gray-500">{sample.date}</td>
-                          <td className="px-3 py-1.5 text-right text-gray-700">
-                            {formatValue(sample.metric, sample.value)}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                <div className="mb-2 ml-2 divide-y divide-gray-100 rounded border border-gray-100 bg-gray-50">
+                  <DayRows
+                    days={dayGroups.get(upload.id) ?? []} keyPrefix={`${upload.id}`}
+                    openDays={openDays} toggleDay={toggleDay}
+                    metricLabel={metricLabel} formatValue={formatValue}
+                  />
                 </div>
               )}
             </div>

@@ -107,7 +107,8 @@ def test_a_provisional_view_shares_no_per_refresh_memo_with_the_real_snapshot():
     """Memos on OmopSnapshot describe the real rows; the provisional view is
     another set. ``dataclasses.replace`` would carry the same dict across, so
     ``_view`` must give each memo a fresh one. The lab routing is the one it may
-    share on purpose, and only when the caller passes it."""
+    share on purpose, and only when the caller passes it; the device-owner memo
+    is read from the wearable inventory, not from these rows, so it is shared."""
     import dataclasses
 
     from omop_core.services.patient_record_service import _build_snapshot
@@ -118,4 +119,7 @@ def test_a_provisional_view_shares_no_per_refresh_memo_with_the_real_snapshot():
     memos = [f.name for f in dataclasses.fields(snapshot) if f.name.endswith('_cache')]
     assert 'slim_components_cache' in memos
     for name in memos:
+        if name == 'wearable_owner_cache':
+            assert getattr(view, name) is getattr(snapshot, name)
+            continue
         assert getattr(view, name) is not getattr(snapshot, name), name

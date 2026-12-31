@@ -149,6 +149,7 @@ class TherapyLineImportLineSerializer(serializers.Serializer):
     regimen = serializers.CharField(required=False, max_length=50)
     regimen_concept_id = serializers.IntegerField(required=False, min_value=1)
     outcome = serializers.CharField(required=False, allow_blank=True, allow_null=True, max_length=60)
+    mrd_status = serializers.CharField(required=False, allow_blank=True, allow_null=True, max_length=10)
     disease = serializers.CharField(required=False, allow_blank=True, allow_null=True, max_length=100)
     progression_date = serializers.DateField(required=False, allow_null=True)
     maintenance_drugs = serializers.ListField(
@@ -169,6 +170,14 @@ class TherapyLineImportLineSerializer(serializers.Serializer):
     def validate_progression_date(self, value: date | None) -> date | None:
         if value and value > date.today():
             raise serializers.ValidationError('A future progression date is not a recorded event.')
+        return value
+
+    def validate_mrd_status(self, value):
+        if value in (None, ''):
+            return value
+        from omop_core.services.mrd_status import MRD_STATUS_INVALID, mrd_status_error
+        if mrd_status_error(value):
+            raise serializers.ValidationError(MRD_STATUS_INVALID)
         return value
 
     def validate(self, attrs: ImportLine) -> ImportLine:
@@ -221,7 +230,7 @@ class TherapyLineImportSerializer(serializers.Serializer):
                 error['line_number'] = 'This line appears more than once in the request.'
             concept_id = line.get('regimen_concept_id')
             if concept_id and not is_assertable_regimen(concepts.get(concept_id)):
-                error['regimen_concept_id'] = f'{concept_id} is not a valid HemOnc or HK-Regimen regimen concept.'
+                error['regimen_concept_id'] = f'{concept_id} is not a valid HemOnc or phrame-regimen regimen concept.'
             if line.get('outcome'):
                 line['_outcome_input'] = line['outcome']
                 aliases = _line_outcome_aliases(
@@ -268,6 +277,8 @@ def _author_kwargs(line: ImportLine, regimens: ResolvedRegimens) -> dict[str, An
         kwargs['end_date'] = line['end_date']
     if 'outcome' in line:
         kwargs['outcome'] = line['outcome'] or None
+    if 'mrd_status' in line:
+        kwargs['mrd_status'] = line['mrd_status'] or None
     if line.get('disease'):
         kwargs['disease'] = line['disease']
     if line.get('regimen'):

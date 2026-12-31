@@ -81,7 +81,7 @@ def local_concept_ids(refs: Iterable[ConceptRef]) -> dict[ConceptRef, int]:
     Matched by code, never by id: Athena ids agree across instances, but
     HealthKey-minted ids are numbered per instance.
 
-    A removed HK-Labs concept that duplicated a standard test (``hkl:psa``, see
+    A removed phrame-labs concept that duplicated a standard test (``hkl:psa``, see
     hkl_duplicates) and is no longer here resolves to the standard concept it
     duplicated, so a mapping or row copied from an instance that still has it
     lands on LOINC instead of losing its concept. Any other removed ``hkl:``

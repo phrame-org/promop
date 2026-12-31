@@ -23,6 +23,13 @@ from datetime import date
 from django.utils import timezone
 from django.utils.dateparse import parse_date
 
+from omop_core.services.mrd_status import (
+    MRD_OUTCOME_RETIRED,
+    MRD_STATUS_INVALID,
+    is_blank_mrd_status,
+    normalize_mrd_status,
+    retired_mrd_outcome_error,
+)
 from omop_core.services.therapy_errors import MESSAGES, TherapyLineValidationError
 from omop_core.services.therapy_transactions import (
     TherapyLineRejected, TherapyLineWriteConflict,
@@ -34,12 +41,15 @@ THERAPY_LINE_FORM_FIELDS = {
     'first_line_therapy': (1, 'therapy'),
     'first_line_date': (1, 'start_date'),
     'first_line_outcome': (1, 'outcome'),
+    'first_line_mrd_status': (1, 'mrd_status'),
     'second_line_therapy': (2, 'therapy'),
     'second_line_date': (2, 'start_date'),
     'second_line_outcome': (2, 'outcome'),
+    'second_line_mrd_status': (2, 'mrd_status'),
     'later_therapy': (3, 'therapy'),
     'later_date': (3, 'start_date'),
     'later_outcome': (3, 'outcome'),
+    'later_mrd_status': (3, 'mrd_status'),
 }
 
 
@@ -117,6 +127,10 @@ def _same_line_value(name, value, current, disease=None):
             return False
         aliases = _outcome_aliases(disease)
         return aliases.get(value, value) == aliases.get(current, current)
+    if part == 'mrd_status':
+        if is_blank_mrd_status(value) and is_blank_mrd_status(current):
+            return True
+        return value == current
     if part == 'therapy':
         resolved = _regimen_concept_id(value)
         existing = _regimen_concept_id(current)
@@ -242,10 +256,19 @@ def author_lines_from_form(person, changes, *, disease=None):
             # derivation reads the line as having no recorded outcome.
             if value in (None, ''):
                 kwargs['outcome'] = ''
+            elif retired_mrd_outcome_error(value) is not None:
+                refusal = (names, MRD_OUTCOME_RETIRED)
             elif not isinstance(value, str) or value not in aliases:
                 refusal = (names, 'Select an outcome for this disease.')
             else:
                 kwargs['outcome'] = aliases[value]
+
+        if refusal is None and 'mrd_status' in parts:
+            name, value = parts['mrd_status']
+            try:
+                kwargs['mrd_status'] = normalize_mrd_status(value)
+            except ValueError:
+                refusal = (names, MRD_STATUS_INVALID)
 
         if refusal is not None:
             for name in refusal[0]:

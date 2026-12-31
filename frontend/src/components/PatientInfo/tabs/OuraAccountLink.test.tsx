@@ -26,7 +26,7 @@ const status = (over: Record<string, unknown> = {}) => ({
 });
 /** Connected, and synced an hour ago, so nothing is read when the tab opens. */
 const connected = (over: Record<string, unknown> = {}) => status({
-  connected: true, connected_at: '2026-11-20T10:00:00+00:00', last_sync_at: hoursAgo(1),
+  connected: true, connected_at: '2026-11-20T10:00:00+00:00', last_sync_at: hoursAgo(0.5),
   synced_through: '2026-11-26', ...over,
 });
 const synced = (over: Record<string, unknown> = {}) => ({
@@ -167,6 +167,14 @@ describe('OuraAccountLink', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Sync now' }));
     const text = await screen.findByText(/Oura did not share blood oxygen, VO₂ max/);
     expect(text).toHaveTextContent('only part of the range was read');
+  });
+
+  it('asks for a reconnect when workouts need permissions the connection lacks', async () => {
+    mockGet.mockResolvedValue(connected());
+    mockPost.mockResolvedValue(synced({ optional_refused: ['workout'] }));
+    render(<OuraAccountLink />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Sync now' }));
+    expect(await screen.findByText(/Workouts need more permissions from Oura/)).toBeInTheDocument();
   });
 
   it('reads the days when the tab opens and the last sync is old', async () => {

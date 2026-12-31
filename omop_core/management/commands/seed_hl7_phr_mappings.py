@@ -7,15 +7,18 @@ table is where each code's association with a metric comes from:
 
 - ``HL7-PHR``: the HL7 PHR code value (``stepCount``),
 - ``Apple``: the HealthKit identifier (``HKQuantityTypeIdentifierStepCount``),
-  except the codes ``seed_wearable_device_mappings`` seeds as approved, which
-  this command never writes,
-- ``HealthConnect``: the Health Connect record type (``StepsRecord``).
+  except every code ``seed_wearable_device_mappings`` holds (approved or proposed),
+  which this command leaves to it,
+- ``HealthConnect``: the Health Connect record type (``StepsRecord``), likewise.
+
+Each source code has one owner (#3338): this command runs last and holds only what the
+other seeders do not, and every row it writes is proposed.
 
 ``HL7_PHR_METRICS`` is the first list of HL7 PHR codes, for metrics no device
 vocabulary carried. ``PHR_SOURCE_METRICS`` is the wearable metrics of the
 mapping proposal, one row per metric with its code in each vocabulary. A row's
 destination is the proposal's target for the metric where it names one that is
-loaded here, standard (or a local HK-Wearable concept) and not retired; the
+loaded here, standard (or a local phrame-wearable concept) and not retired; the
 rest are left for curator review. Nothing is approved.
 
 Only wearable metrics are seeded for HealthKit and Health Connect: the
@@ -35,7 +38,7 @@ from omop_core.management.commands.seed_openwearables_mappings import (
     Command as WearableSeedCommand,
     by_code,
 )
-from omop_core.management.commands.seed_wearable_device_mappings import APPLE_METRIC_KEYS
+from omop_core.management.commands.seed_wearable_device_mappings import device_seed_sets
 
 VOCABULARY_ID = 'HL7-PHR'
 APPLE_VOCABULARY_ID = 'Apple'
@@ -121,6 +124,39 @@ HL7_PHR_METRIC_KEYS = {
 }
 
 
+# The symptom codes of the HL7 PHR table, which maps each to a SNOMED CT finding
+# (a Condition-domain concept for most, which a wearable reading is not). They are
+# seeded with no destination: Suggest proposes the Observation or Measurement
+# concept, so a symptom report is never filed as a diagnosis. Two of the table's
+# codes name one SNOMED concept (80313002), as the table does.
+HL7_PHR_SYMPTOMS = (
+    'abdominalCramps', 'acne', 'appetiteChanges', 'bladderIncontinence', 'bloating',
+    'breastPain', 'chestTightnessOrPain', 'chills', 'constipation', 'coughing', 'diarrhea',
+    'dizziness', 'drySkin', 'fainting', 'fatigue', 'fever', 'generalizedBodyAche', 'hairLoss',
+    'headache', 'heartburn', 'hotFlashes', 'lossOfSmell', 'lossOfTaste', 'lowerBackPain',
+    'memoryLapse', 'moodChanges', 'nausea', 'nightSweats', 'pelvicPain',
+    'rapidPoundingOrFlutteringHeartbeat', 'runnyNose', 'shortnessOfBreath', 'sinusCongestion',
+    'skippedHeartbeat', 'sleepChanges', 'soreThroat', 'vaginalDryness', 'vomiting', 'wheezing',
+)
+
+
+def _snake(code: str) -> str:
+    """``lowerBackPain`` -> ``lower_back_pain``."""
+    return ''.join(f'_{c.lower()}' if c.isupper() else c for c in code)
+
+
+def _words(code: str) -> str:
+    """``lowerBackPain`` -> ``Lower back pain``."""
+    text = ''.join(f' {c.lower()}' if c.isupper() else c for c in code)
+    return text[:1].upper() + text[1:]
+
+
+HL7_PHR_METRICS += [(code, _words(code), '', 'Observation', None, None) for code in HL7_PHR_SYMPTOMS]
+HL7_PHR_CATEGORIES.update({code: 'Symptoms' for code in HL7_PHR_SYMPTOMS})
+HL7_PHR_MEASURE_CLASSES.update({code: 'User-entered or device log' for code in HL7_PHR_SYMPTOMS})
+HL7_PHR_METRIC_KEYS.update({code: _snake(code) for code in HL7_PHR_SYMPTOMS})
+
+
 # The wearable metrics of the mapping proposal that the HL7 PHR table gives a
 # code in at least one of the three vocabularies, in the proposal's order.
 # (metric_key, display_name, unit, domain, target_vocab, target_code,
@@ -152,17 +188,17 @@ PHR_SOURCE_METRICS = [
      'activeEnergyBurned', 'HKQuantityTypeIdentifierActiveEnergyBurned', 'ActiveCaloriesBurnedRecord'),
     ('sleep_duration', 'Sleep duration', 'h', 'Observation', 'LOINC', '93832-4',
      'sleepAnalysis', 'HKCategoryTypeIdentifierSleepAnalysis', 'SleepSessionRecord'),
-    ('basal_energy', 'Basal energy expenditure', 'kcal', 'Measurement', 'HK-Wearable', 'HK-WEAR-BASAL-ENERGY',
+    ('basal_energy', 'Basal energy expenditure', 'kcal', 'Measurement', 'phrame-wearable', 'phrame-wear-basal-energy',
      'basalEnergyBurned', 'HKQuantityTypeIdentifierBasalEnergyBurned', 'BasalMetabolicRateRecord'),
     ('hrv_sdnn', 'Heart rate variability (SDNN)', 'ms', 'Measurement', 'LOINC', '80404-7',
      'heartRateVariabilitySDNN', 'HKQuantityTypeIdentifierHeartRateVariabilitySDNN', None),
     ('walking_speed', 'Walking speed', 'm/s', 'Measurement', 'LOINC', '41957-2',
      'walkingSpeed', 'HKQuantityTypeIdentifierWalkingSpeed', None),
-    ('walking_step_length', 'Walking step length', 'cm', 'Measurement', 'HK-Wearable', 'HK-WEAR-STEP-LENGTH',
+    ('walking_step_length', 'Walking step length', 'cm', 'Measurement', 'phrame-wearable', 'phrame-wear-step-length',
      'walkingStepLength', 'HKQuantityTypeIdentifierWalkingStepLength', None),
-    ('walking_double_support_pct', 'Walking double support percentage', '%', 'Measurement', 'HK-Wearable', 'HK-WEAR-DBL-SUPPORT',
+    ('walking_double_support_pct', 'Walking double support percentage', '%', 'Measurement', 'phrame-wearable', 'phrame-wear-dbl-support',
      'walkingDoubleSupportPercentage', 'HKQuantityTypeIdentifierWalkingDoubleSupportPercentage', None),
-    ('walking_hr_avg', 'Walking heart rate average', 'bpm', 'Measurement', 'HK-Wearable', 'HK-WEAR-WALK-HR',
+    ('walking_hr_avg', 'Walking heart rate average', 'bpm', 'Measurement', 'phrame-wearable', 'phrame-wear-walk-hr',
      'walkingHeartRateAverage', 'HKQuantityTypeIdentifierWalkingHeartRateAverage', None),
     ('flights_climbed', 'Flights of stairs climbed', 'count', 'Observation', 'LOINC', '100304-5',
      'flightsClimbed', 'HKQuantityTypeIdentifierFlightsClimbed', 'FloorsClimbedRecord'),
@@ -207,7 +243,7 @@ PHR_SOURCE_METRICS = [
     # HL7's generic 'distance' is this metric; the key 'distance' is walking + running.
     ('distance_other', 'Other activity distance', 'm', 'Measurement', 'LOINC', '103208-5',
      'distance', None, 'DistanceRecord'),
-    ('estimated_workout_effort_score', 'Estimated workout effort score', 'score', 'Observation', 'HK-Wearable', 'HK-WEAR-OW-WORKOUT-EFFORT',
+    ('estimated_workout_effort_score', 'Estimated workout effort score', 'score', 'Observation', 'phrame-wearable', 'phrame-wear-ow-workout-effort',
      'estimatedWorkoutEffortScore', None, None),
     # The proposal names SNOMED 16821004 for average MET and marks it unverified;
     # like the OpenWearables code it stays unmapped until an expert has reviewed it.
@@ -536,11 +572,18 @@ def _vocabulary_lists(column, seeded_elsewhere=()):
     )
 
 
+def _device_codes(vocabulary):
+    """The source codes the device seed holds in *vocabulary*, whichever of its lists they sit in."""
+    return {metric[0] for vocab, metrics, *_rest in device_seed_sets() if vocab == vocabulary
+            for metric in metrics}
+
+
+# One owner per source code (#3338): the device seed owns the HealthKit and Health Connect codes it
+# holds (approved or proposed, with its own destinations and units), so none of them is
+# seeded again here. This command runs after it, and holds only the rest of the HL7 PHR table.
 _HL7_PHR_ADDED = _vocabulary_lists(6, seeded_elsewhere=HL7_PHR_METRIC_KEYS)
-# The HealthKit identifiers the device seed owns are approved mappings the
-# Apple adapter resolves through; they are not this command's to seed.
-_APPLE = _vocabulary_lists(7, seeded_elsewhere=APPLE_METRIC_KEYS)
-_HEALTH_CONNECT = _vocabulary_lists(8)
+_APPLE = _vocabulary_lists(7, seeded_elsewhere=_device_codes(APPLE_VOCABULARY_ID))
+_HEALTH_CONNECT = _vocabulary_lists(8, seeded_elsewhere=_device_codes(HEALTH_CONNECT_VOCABULARY_ID))
 
 # (vocabulary_id, metrics, categories, measure_classes, metric_keys) for each
 # vocabulary a run seeds, in the order it reports them.

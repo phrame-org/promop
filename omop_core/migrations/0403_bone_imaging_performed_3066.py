@@ -50,6 +50,9 @@ ACTOR = 'migration:0403'
 
 FIELD = 'bone_imaging_result'
 OLD_PAIR = ('LOINC', '24646-7')
+# dev's 0385 cleared that seed (24646-7 is in no LOINC release); a blank recipe
+# names nothing a curator chose.
+CLEARED_PAIR = ('', '')
 NEW_PAIR = ('SNOMED', '1343575007')
 SPEC = {
     'omop_table': 'Procedure',
@@ -102,7 +105,7 @@ def correct_mapping(apps, schema_editor):
         (mapping.concept.vocabulary_id, mapping.concept.concept_code)
         if mapping.concept_id and mapping.concept is not None else None
     )
-    known = {OLD_PAIR, NEW_PAIR}
+    known = {OLD_PAIR, CLEARED_PAIR, NEW_PAIR}
     # The FK is authoritative: a curator may PATCH `concept` without the text.
     foreign = next((pair for pair in (text_pair, fk_pair)
                     if pair is not None and pair not in known), None)

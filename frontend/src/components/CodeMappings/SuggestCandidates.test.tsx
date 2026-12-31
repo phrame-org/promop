@@ -217,7 +217,7 @@ describe("standard concept badge", () => {
 });
 
 
-const hkVocabs = [{ vocabulary_id: "HK-Labs", vocabulary_name: "Labs" }];
+const hkVocabs = [{ vocabulary_id: "phrame-labs", vocabulary_name: "Labs" }];
 const domains = [{ domain_id: "Measurement", label: "Measurement" }];
 
 describe("mint new concept from suggest results", () => {
@@ -248,8 +248,8 @@ describe("mint new concept from suggest results", () => {
     fireEvent.click(screen.getByRole("button", { name: "Mint new concept for LOCAL" }));
     const dialog = screen.getByRole("dialog", { name: "Mint new concept" });
     expect(dialog).toBeInTheDocument();
-    // Vocabulary pre-filled to HK-Labs
-    expect(screen.getByLabelText(/Custom vocabulary group/)).toHaveValue("HK-Labs");
+    // Vocabulary pre-filled to phrame-labs
+    expect(screen.getByLabelText(/Custom vocabulary group/)).toHaveValue("phrame-labs");
     // Domain pre-filled to Measurement
     expect(screen.getByLabelText(/Concept domain/)).toHaveValue("Measurement");
     // Concept code pre-filled to source_code
@@ -263,7 +263,7 @@ describe("mint new concept from suggest results", () => {
     render(<SuggestCandidates activity={results} finished vocabularies={hkVocabs} domains={domains} onSaved={onSaved} />);
     fireEvent.click(screen.getByRole("button", { name: "Mint new concept for LOCAL" }));
     // Fill out the mint form
-    fireEvent.change(screen.getByLabelText(/Custom vocabulary group/), { target: { value: "HK-Labs" } });
+    fireEvent.change(screen.getByLabelText(/Custom vocabulary group/), { target: { value: "phrame-labs" } });
     fireEvent.change(screen.getByLabelText(/Concept code/), { target: { value: "TEST-001" } });
     fireEvent.change(screen.getByLabelText(/Concept domain/), { target: { value: "Measurement" } });
     // Submit review step
@@ -271,7 +271,7 @@ describe("mint new concept from suggest results", () => {
     await waitFor(() => expect(post).toHaveBeenCalledOnce());
     // Confirm none match and mint
     fireEvent.click(screen.getByLabelText(/None of these match/));
-    post.mockResolvedValue({ data: { concept_id: 999, concept_name: "LOCAL", concept_code: "TEST-001", vocabulary_id: "HK-Labs", domain_id: "Measurement", concept_class_id: "Observation", standard_concept: null } });
+    post.mockResolvedValue({ data: { concept_id: 999, concept_name: "LOCAL", concept_code: "TEST-001", vocabulary_id: "phrame-labs", domain_id: "Measurement", concept_class_id: "Observation", standard_concept: null } });
     fireEvent.click(screen.getByRole("button", { name: /Mint concept/ }));
     await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
     expect(patch).toHaveBeenCalledWith("/v1/code-mappings/7/", { destination_concept_id: 999, status: "proposed" });

@@ -73,10 +73,29 @@ KIND_DIRECT = 'direct'          # write to PatientRecord; no OMOP fact required 
 
 #: Bumped only when a client-visible MEANING changes: a new kind, a renamed
 #: capability key, different `writable`/`answerable` semantics, or a new write
-#: or readback path. Adding a field, an option or a binding does NOT bump it.
-#: A client that does not know this version must not guess: see
-#: docs/writable-field-descriptor.md.
+#: or readback path. Adding a field, an option, a binding or an optional
+#: descriptive key such as `patient_copy` does NOT bump it; removing or
+#: redefining one does. A client that does not know this version must not
+#: guess: see docs/writable-field-descriptor.md.
 DESCRIPTOR_SCHEMA_VERSION = 1
+
+#: Patient-facing wording for a computed value with no editable inputs
+#: (`_COMPUTED_INPUTS[field] == []`). Source-neutral by default because the
+#: no-source entries are not all diagnosis-derived (pregnancy_test_result_value
+#: is a lab result); a field with a more specific source overrides the pair
+#: through the same descriptor key. The descriptor's `reason` is integrator
+#: copy and only a fallback.
+COMPUTED_NO_INPUTS_PATIENT_COPY = {
+    'known': 'Based on your health record. This is not edited here.',
+    'unknown': 'Not recorded in your health record yet',
+}
+COMPUTED_NO_INPUTS_PATIENT_COPY_BY_FIELD = {
+    # Diagnosis-derived, matching the CB host's patient copy (#6162).
+    'plasma_cell_leukemia': {
+        'known': 'Based on your diagnosis record. This is not edited here.',
+        'unknown': 'Not recorded in your diagnosis yet',
+    },
+}
 
 #: Reserved key for the descriptor's own envelope. It is not a field: clients
 #: look fields up by name, so it never collides with one, and iterators must
@@ -147,12 +166,15 @@ _AUTHORABLE_LINE_FIELDS = {
     'first_line_therapy': (1, 'string', 'therapy'),
     'first_line_date': (1, 'date', 'start_date'),
     'first_line_outcome': (1, 'string', 'outcome'),
+    'first_line_mrd_status': (1, 'string', 'mrd_status'),
     'second_line_therapy': (2, 'string', 'therapy'),
     'second_line_date': (2, 'date', 'start_date'),
     'second_line_outcome': (2, 'string', 'outcome'),
+    'second_line_mrd_status': (2, 'string', 'mrd_status'),
     'later_therapy': (3, 'string', 'therapy'),
     'later_date': (3, 'date', 'start_date'),
     'later_outcome': (3, 'string', 'outcome'),
+    'later_mrd_status': (3, 'string', 'mrd_status'),
 }
 
 
@@ -189,6 +211,10 @@ def _therapy_line_options():
         ],
         'outcome': [
             {'value': value, 'label': label} for _key, value, label in OUTCOMES
+        ],
+        'mrd_status': [
+            {'value': 'negative', 'label': 'Negative'},
+            {'value': 'positive', 'label': 'Positive'},
         ],
     }
 
@@ -236,21 +262,30 @@ def _unmapped_group(field):
     return GROUP_NEEDS_CONCEPT
 
 
-def _field_choice_options() -> dict[str, list[tuple[str, str | None, str]]]:
+def _field_choice_options(field_names=None) -> dict[str, list[tuple[str, str | None, str]]]:
     """Return curator-managed answers as ``(stored value, preferred code, label)`` per field.
 
     A save stores the answer's value, which is its label until one is set and
     stays what it was when the label is renamed (#1225), so a rename changes
     what a person reads and not what is stored.
+
+    Passing *field_names* narrows the query before prefetching ``codes``, so a
+    field-scoped caller never loads unrelated answers or their codes.
     """
+    names = None if field_names is None else set(field_names)
+    if names is not None and not names:
+        return {}
+    choices = (
+        FieldChoice.objects
+        .filter(retired_at__isnull=True)
+        .exclude(context_key__startswith='lookup:')
+    )
+    if names is not None:
+        choices = choices.filter(field_name__in=names)
     result: dict[str, list[tuple[str, str | None, str]]] = {}
     seen: set[tuple[str, str]] = set()
     # A row holding decisions about a lookup's entries is not offered (option_sources).
-    for choice in (
-        FieldChoice.objects.prefetch_related('codes')
-        .filter(retired_at__isnull=True)
-        .exclude(context_key__startswith='lookup:')
-    ):
+    for choice in choices.prefetch_related('codes'):
         # One answer offered in several contexts (stage I in two staging
         # systems) is one text to accept here; which meaning a record means
         # is the scope's business, not this list's.
@@ -275,10 +310,7 @@ def answer_options(field_names) -> dict[str, list[dict]]:
     ``label``), so the two cannot disagree.
     """
     names = set(field_names)
-    choices = {
-        name: options for name, options in _field_choice_options().items()
-        if name in names and name not in _TAB_OWNED_ANSWER_SETS
-    }
+    choices = _field_choice_options(names - _TAB_OWNED_ANSWER_SETS)
     from omop_core.models import FieldConceptMapping
     from omop_core.services.breast_mapping_safety import wrong_breast_field_mappings
 
@@ -443,6 +475,26 @@ _WEARABLE_METRIC = {
     'active_energy_per_day_30d': 'active_energy',
     'basal_energy_per_day_30d': 'basal_energy',
     'body_mass_avg_30d': 'body_mass',
+    'deep_sleep_hours_avg_30d': 'sleep_deep_duration',
+    'light_sleep_hours_avg_30d': 'sleep_light_duration',
+    'rem_sleep_hours_avg_30d': 'sleep_rem_duration',
+    'awake_hours_avg_30d': 'sleep_awake',
+    'heart_rate_mean_avg_30d': 'hr_24h_mean',
+    'heart_rate_max_avg_30d': 'hr_24h_max',
+    'heart_rate_min_avg_30d': 'hr_24h_min',
+    'sedentary_hours_per_day_30d': 'sedentary_time',
+    'body_bmi_avg_30d': 'body_bmi',
+    'body_fat_pct_avg_30d': 'body_fat_pct',
+    'systolic_bp_avg_30d': 'bp_systolic',
+    'diastolic_bp_avg_30d': 'bp_diastolic',
+    'time_in_bed_hours_avg_30d': 'sleep_time_in_bed',
+    'body_water_pct_avg_30d': 'body_water_pct',
+    'muscle_mass_kg_avg_30d': 'body_muscle_mass',
+    'bone_mass_kg_avg_30d': 'body_bone_mass',
+    'workout_minutes_per_day_30d': 'workout_minutes',
+    'sleep_efficiency_pct_avg_30d': 'sleep_efficiency',
+    'total_energy_per_day_30d': 'total_energy',
+    'skin_temp_deviation_avg_30d': 'skin_temperature_deviation',
 }
 
 #: `inputs` that name a RESOURCE, not a PatientRecord field.
@@ -1019,6 +1071,8 @@ def _curated_writes(choice_options=None, genomics_recipes=None, clinical_mapping
         # back to a single select and wrote a scalar over the list.
         if row.multiple:
             entry['multiple'] = True
+            if entry.get('projection') is not None:
+                entry['projection']['multiple'] = True
         if (row.field_name == 'cytogenetic_markers' and row.multiple
                 and row.vocabulary_id == 'SNOMED' and row.concept_code == '107675007'):
             from omop_core.services.cytogenetics import descriptor as cytogenetic_descriptor
@@ -1460,6 +1514,10 @@ def build_writable_field_descriptor():
                     'Computed from OMOP facts; there is no record field to edit.'
                 ),
             }
+            if not inputs:
+                descriptor[field]['patient_copy'] = dict(
+                    COMPUTED_NO_INPUTS_PATIENT_COPY_BY_FIELD.get(
+                        field, COMPUTED_NO_INPUTS_PATIENT_COPY))
             if field in _TRI_STATE_VERDICTS:
                 descriptor[field]['tri_state'] = True
                 # The column is the truth: a computed verdict's model type is
@@ -2240,6 +2298,8 @@ def build_writable_field_descriptor():
         'height_units': [('cm', 'cm'), ('in', 'in')],
         'albumin_level_units': [('G/DL', 'g/dL'), ('G/L', 'g/L')],
         'serum_calcium_level_units': [('MG/DL', 'mg/dL'), ('MMOL/L', 'mmol/L')],
+        'ionized_calcium_level_units': [('MG/DL', 'mg/dL'), ('MMOL/L', 'mmol/L')],
+        'albumin_corrected_serum_calcium_level_units': [('MG/DL', 'mg/dL'), ('MMOL/L', 'mmol/L')],
         'serum_creatinine_level_units': [('MG/DL', 'mg/dL'), ('UMOL/L', 'umol/L')],
         'serum_bilirubin_level_total_units': [('MG/DL', 'mg/dL'), ('UMOL/L', 'umol/L')],
         'serum_bilirubin_level_direct_units': [('MG/DL', 'mg/dL'), ('UMOL/L', 'umol/L')],
@@ -2257,8 +2317,8 @@ def build_writable_field_descriptor():
     # Hemoglobin's slice (#2318) offers the two scales it can convert today.
     # The value is the stored code (`G/L`), the label the display text — the
     # model's `TextChoices`, not the curated display strings, because the
-    # write side validates against the column's choices. mmol/L waits for a
-    # reviewed factor.
+    # write side validates against the column's choices. mmol/L is read on
+    # import only (hemoglobin_units.imported_pair): the column cannot store it.
     hemoglobin_units = [
         {'value': 'G/DL', 'label': 'g/dL'},
         {'value': 'G/L', 'label': 'g/L'},
@@ -2380,4 +2440,27 @@ def build_writable_field_descriptor():
         'documentation': 'docs/writable-field-descriptor.md',
     }
 
+    return _apply_read_only(descriptor)
+
+
+def _apply_read_only(descriptor):
+    """Report a field a curator set read-only as not writable.
+
+    Editable is what a mapping gives a field; ``FieldConceptMapping.read_only`` takes
+    it back for one field, for the other columns of the same lab result and for a
+    column's second API name. Only a field that took an edit is changed, and the entry
+    keeps its kind and projection, so everything that reads how the field is stored
+    still works. A canonical lab value takes an edit through ``normalised_read_model``,
+    so a locked one loses it.
+    """
+    from omop_core.services.provisional_record import read_only_fields
+    for field in read_only_fields(descriptor):
+        entry = descriptor[field]
+        if entry.get('writable') or entry.get('normalised_read_model'):
+            descriptor[field] = {
+                **{key: value for key, value in entry.items()
+                   if key != 'normalised_read_model'},
+                'writable': False, 'read_only': True,
+                'reason': 'Set read-only in Field Mappings; values arrive from the record\'s source data.',
+            }
     return descriptor

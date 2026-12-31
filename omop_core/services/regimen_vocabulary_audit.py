@@ -5,11 +5,11 @@ abbreviated regimen name, maps to a hard-coded HemOnc concept_id. Nothing ties
 those ids to the vocabulary a deployment has installed. When one is missing,
 retired, or the wrong kind of concept, the patient-record derivation can drop
 it, keep it as an id with no concept behind it, or name the line after the
-wrong concept. When a regimen has no component edges of the kinds the
-derivation reads, its lines get no regimen-side component drugs.
+wrong concept. When the derivation takes no component from a regimen's
+edges, its lines get no regimen-side component drugs.
 
-That is a vocabulary or table defect, to be fixed at the source, so this only
-reports. It checks each id the resolvers can return
+That is usually a vocabulary or table defect, to be fixed at the source, so
+this only reports. It checks each id the resolvers can return
 (``MYELOMA_REGIMEN_CONCEPT_IDS``, ``REGIMEN_CONCEPT_IDS``,
 ``_GENERATOR_ALIASES``), not only the ones a patient has reached so far. It
 does not check the synthetic generator's ``FL_LOT_WEIGHTS``, and it cannot tell
@@ -89,7 +89,7 @@ def _problem_with(concept, has_components):
         # to require more than the checks above.
         return 'would not count as an asserted HemOnc regimen'
     if not has_components:
-        return 'has no component edge the derivation reads (' + ', '.join(_COMPONENT_RELATIONSHIP_IDS) + ')'
+        return 'has no component the derivation takes from its edges (' + ', '.join(_COMPONENT_RELATIONSHIP_IDS) + ')'
     return None
 
 

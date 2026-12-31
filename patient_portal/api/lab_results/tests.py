@@ -29,7 +29,7 @@ def _setup_vocab():
         defaults={'vocabulary_name': 'UCUM', 'vocabulary_concept_id': 0},
     )
     Vocabulary.objects.get_or_create(
-        vocabulary_id='HK-Labs',
+        vocabulary_id='phrame-labs',
         defaults={'vocabulary_name': 'HealthKey Labs', 'vocabulary_concept_id': 0},
     )
     Domain.objects.get_or_create(
@@ -164,7 +164,7 @@ class SyncViewTest(TestCase):
         # No local concept is created (#2922): the row has no source concept and the
         # name waits in the code-mapping queue for a curator.
         self.assertIsNone(m.measurement_source_concept_id)
-        self.assertFalse(Concept.objects.filter(vocabulary_id='HK-Labs').exists())
+        self.assertFalse(Concept.objects.filter(vocabulary_id='phrame-labs').exists())
         queued = SourceCodeConceptMapping.objects.get(source_code='Obscure Regional Panel')
         self.assertEqual((queued.status, queued.omop_table, queued.target_concept_id),
                          ('proposed', 'measurement', None))

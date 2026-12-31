@@ -93,8 +93,8 @@ class TherapyLineViewSet(viewsets.ViewSet):
 
         submitted = {key: data[key] for key in (
             'drugs', 'start_date', 'end_date', 'regimen_concept_id',
-            'outcome', 'intent', 'discontinuation_reason', 'progression_date',
-            'source_value',
+            'outcome', 'mrd_status', 'intent', 'discontinuation_reason',
+            'progression_date', 'source_value',
         ) if key in data}
         try:
             from omop_core.services.client_timezone import use_request_timezone
@@ -146,7 +146,19 @@ class TherapyLineViewSet(viewsets.ViewSet):
         )
 
     def create(self, request):
+        from omop_core.models import Person
         from omop_core.services.client_timezone import use_request_timezone
+        data = request.data if isinstance(request.data, dict) else {}
+        raw_person = data.get('person')
+        if raw_person is not None and not isinstance(raw_person, bool):
+            try:
+                person = Person.objects.filter(pk=int(raw_person)).first()
+            except (TypeError, ValueError):
+                person = None
+            if person is not None:
+                denied = self.patient_write_denied(request, person)
+                if denied is not None:
+                    return denied
         serializer = TherapyLineWriteSerializer(data=request.data)
         with use_request_timezone(request):
             serializer.is_valid(raise_exception=True)
@@ -302,7 +314,9 @@ class TherapyLineViewSet(viewsets.ViewSet):
                     {'disease': 'A therapy line cannot change its cancer.'},
                     status=status.HTTP_400_BAD_REQUEST)
         from omop_core.services.client_timezone import use_request_timezone
-        context = {'disease': line_disease} if line_disease is not None else {}
+        context = {'episode': episode}
+        if line_disease is not None:
+            context['disease'] = line_disease
         serializer = TherapyLineWriteSerializer(data=payload, partial=True, context=context)
         with use_request_timezone(request):
             serializer.is_valid(raise_exception=True)

@@ -2,7 +2,7 @@
 
 ## Context
 
-The ETL pipeline sends FHIR bundles that create clinical rows (Measurement, ConditionOccurrence, etc.) via `resolve_source_code()`. Unmapped source codes land as HK-\* quarantine concepts or concept_id=0 in clinical rows, with `proposed` entries in `SourceCodeConceptMapping` (SCCM). Today, curators must navigate to the global Code Mappings page to find and map these codes — there is no patient-centric view.
+The ETL pipeline sends FHIR bundles that create clinical rows (Measurement, ConditionOccurrence, etc.) via `resolve_source_code()`. Unmapped source codes land as phrame-\* quarantine concepts or concept_id=0 in clinical rows, with `proposed` entries in `SourceCodeConceptMapping` (SCCM). Today, curators must navigate to the global Code Mappings page to find and map these codes — there is no patient-centric view.
 
 This feature adds a **Source Codes tab** to the patient detail page, letting curators see which source codes a patient has, map them in place, and **Generate OMOP** (re-resolve clinical rows to approved concepts). The same operation is available as a bulk action on the patient list.
 
@@ -61,7 +61,7 @@ FHIR sync already creates both clinical rows and SCCM entries. The Source Codes 
 
 `POST /api/v1/patient-records/{person_id}/resolve-source-codes/`
 
-Re-resolves clinical rows where `concept_id = 0` or `concept_id` is an HK-\* quarantine concept, using current approved SCCM mappings. Follows the same resolution logic as `repoint_resolvable_zeros` (`omop_core/management/commands/repoint_resolvable_zeros.py`) but scoped to one person.
+Re-resolves clinical rows where `concept_id = 0` or `concept_id` is an phrame-\* quarantine concept, using current approved SCCM mappings. Follows the same resolution logic as `repoint_resolvable_zeros` (`omop_core/management/commands/repoint_resolvable_zeros.py`) but scoped to one person.
 
 **Request body (optional):**
 ```json
@@ -83,7 +83,7 @@ Synchronous for single patient (fast — O(distinct source values) queries, not 
 
 **Tests:**
 - `test_resolve_updates_zero_concept` — concept_id=0 row updated to approved mapping's target
-- `test_resolve_updates_quarantine_concept` — HK-\* concept row updated
+- `test_resolve_updates_quarantine_concept` — phrame-\* concept row updated
 - `test_resolve_skips_already_resolved` — row with correct approved concept unchanged
 - `test_resolve_skips_no_mapping` — no approved mapping → row left at 0
 - `test_resolve_idempotent` — calling twice produces same result, no duplicates
@@ -205,7 +205,7 @@ Add "Generate OMOP" button to `PatientList.tsx` bulk actions bar, alongside exis
 | What | Where | Used for |
 |------|-------|----------|
 | `CLINICAL_TABLES` | `omop_core/mapping/code_resolution.py:73` | Iterating all 5 clinical tables |
-| `_QUARANTINE_VOCABULARIES` | `code_resolution.py:90` | Identifying HK-\* concepts |
+| `_QUARANTINE_VOCABULARIES` | `code_resolution.py:90` | Identifying phrame-\* concepts |
 | `approved_mapping_for()` | `code_resolution.py:155` | Looking up approved SCCM mapping |
 | `resolve_historical_value()` | `repoint_resolvable_zeros.py:37` | Safe resolution with domain validation |
 | `repoint_clinical_rows()` | `code_resolution.py:588` | Global repoint on mapping approval |

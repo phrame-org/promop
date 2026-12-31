@@ -7,8 +7,8 @@ time.
 Sources:
   - HealthTree One / Next (HT-One) — CPT4→SNOMED, ICD10→SNOMED,
     SNOMED→RxNorm, MedDRA→SNOMED
-  - HK-Labs — uncoded lab text → LOINC
-  - Apple HealthKit / Garmin Connect wearable device types → LOINC / HK-Wearable
+  - phrame-labs — uncoded lab text → LOINC
+  - Apple HealthKit / Garmin Connect wearable device types → LOINC / phrame-wearable
 """
 import json
 import re
@@ -56,12 +56,12 @@ APPLE_METRICS = [
     ('HKQuantityTypeIdentifierVO2Max', 'VO2 max', 'mL/kg/min', 'Measurement', 'LOINC', '94122-9'),
     ('HKQuantityTypeIdentifierDistanceWalkingRunning', 'Walking + running distance', 'km', 'Measurement', 'LOINC', '41953-1'),
     ('HKQuantityTypeIdentifierWalkingSpeed', 'Walking speed', 'km/hr', 'Measurement', 'LOINC', '41957-2'),
-    ('HKQuantityTypeIdentifierWalkingStepLength', 'Walking step length', 'cm', 'Measurement', 'HK-Wearable', 'HK-WEAR-STEP-LENGTH'),
-    ('HKQuantityTypeIdentifierWalkingDoubleSupportPercentage', 'Walking double support percentage', '%', 'Measurement', 'HK-Wearable', 'HK-WEAR-DBL-SUPPORT'),
-    ('HKQuantityTypeIdentifierWalkingHeartRateAverage', 'Walking heart rate average', 'bpm', 'Measurement', 'HK-Wearable', 'HK-WEAR-WALK-HR'),
+    ('HKQuantityTypeIdentifierWalkingStepLength', 'Walking step length', 'cm', 'Measurement', 'phrame-wearable', 'phrame-wear-step-length'),
+    ('HKQuantityTypeIdentifierWalkingDoubleSupportPercentage', 'Walking double support percentage', '%', 'Measurement', 'phrame-wearable', 'phrame-wear-dbl-support'),
+    ('HKQuantityTypeIdentifierWalkingHeartRateAverage', 'Walking heart rate average', 'bpm', 'Measurement', 'phrame-wearable', 'phrame-wear-walk-hr'),
     ('HKQuantityTypeIdentifierFlightsClimbed', 'Flights of stairs climbed', 'count', 'Observation', 'LOINC', '100304-5'),
     ('HKQuantityTypeIdentifierActiveEnergyBurned', 'Active energy burned', 'kcal', 'Measurement', 'LOINC', '93819-1'),
-    ('HKQuantityTypeIdentifierBasalEnergyBurned', 'Basal energy expenditure', 'kcal', 'Measurement', 'HK-Wearable', 'HK-WEAR-BASAL-ENERGY'),
+    ('HKQuantityTypeIdentifierBasalEnergyBurned', 'Basal energy expenditure', 'kcal', 'Measurement', 'phrame-wearable', 'phrame-wear-basal-energy'),
     ('HKQuantityTypeIdentifierBodyMass', 'Body weight', 'kg', 'Measurement', 'LOINC', '29463-7'),
     ('HKCategoryTypeIdentifierSleepAnalysis', 'Sleep duration', 'h', 'Observation', 'LOINC', '93832-4'),
 ]
@@ -71,14 +71,14 @@ GARMIN_METRICS = [
     ('steps', 'Step count', 'count', 'Observation', 'LOINC', '55423-8'),
     ('active_minutes', 'Active minutes', 'min', 'Observation', 'LOINC', '55411-3'),
     ('resting_hr', 'Resting heart rate', 'bpm', 'Measurement', 'LOINC', '40443-4'),
-    ('hrv_rmssd', 'Heart rate variability (RMSSD)', 'ms', 'Measurement', 'HK-Wearable', 'HK-WEAR-HRV-RMSSD'),
+    ('hrv_rmssd', 'Heart rate variability (RMSSD)', 'ms', 'Measurement', 'phrame-wearable', 'phrame-wear-hrv-rmssd'),
     ('spo2', 'Oxygen saturation (SpO2)', '%', 'Measurement', 'LOINC', '59408-5'),
     ('respiratory_rate', 'Respiratory rate', 'breaths/min', 'Measurement', 'LOINC', '9279-1'),
     ('sleep_duration', 'Sleep duration', 'h', 'Observation', 'LOINC', '93832-4'),
     ('vo2_max', 'VO2 max', 'mL/kg/min', 'Measurement', 'LOINC', '94122-9'),
     ('distance', 'Walking + running distance', 'km', 'Measurement', 'LOINC', '41953-1'),
     ('active_energy', 'Active energy burned', 'kcal', 'Measurement', 'LOINC', '93819-1'),
-    ('basal_energy', 'Basal energy expenditure', 'kcal', 'Measurement', 'HK-Wearable', 'HK-WEAR-BASAL-ENERGY'),
+    ('basal_energy', 'Basal energy expenditure', 'kcal', 'Measurement', 'phrame-wearable', 'phrame-wear-basal-energy'),
 ]
 
 
@@ -122,13 +122,13 @@ class Command(BaseCommand):
             for row in self._read_project(root / FHIR_ROOT):
                 self._add_candidate(candidates, source_metadata, row, origin)
 
-        # --- HK-Labs ---
+        # --- phrame-labs ---
         hklabs_count = 0
         for row in self._read_hklabs(hklabs_root):
-            self._add_candidate(candidates, source_metadata, row, 'HK-Labs')
+            self._add_candidate(candidates, source_metadata, row, 'phrame-labs')
             hklabs_count += 1
         if hklabs_count:
-            self.stdout.write(f'Read {hklabs_count} HK-Labs mappings.')
+            self.stdout.write(f'Read {hklabs_count} phrame-labs mappings.')
 
         # --- Apple / Garmin wearables ---
         wearable_count = 0
@@ -179,7 +179,7 @@ class Command(BaseCommand):
             'selection_policy': (
                 'For HT-One mappings, select the target with the greatest occurrence count '
                 'across HealthTree One and Next; break ties by contributing-project count, '
-                'then target vocabulary/code/domain. HK-Labs and wearable mappings are '
+                'then target vocabulary/code/domain. phrame-labs and wearable mappings are '
                 'curated one-to-one and always approved.'
             ),
             'mappings': mappings,
@@ -238,11 +238,11 @@ class Command(BaseCommand):
                 yield self._row('MedDRA', entry['mdr_code'], 'SNOMED', entry['snomed_code'], 'Condition', entry.get('mdr_name', ''))
 
     # ------------------------------------------------------------------
-    # HK-Labs reader
+    # phrame-labs reader
     # ------------------------------------------------------------------
 
     def _read_hklabs(self, root):
-        """Read HK-Labs mapping data from the three JSON sources."""
+        """Read phrame-labs mapping data from the three JSON sources."""
         seen = set()  # dedup by normalized source_code
 
         # 1. loinc_common.json — LOINC short names
@@ -305,12 +305,12 @@ class Command(BaseCommand):
         for src_code, display, unit, domain, d_vocab, d_code in APPLE_METRICS:
             desc = f'{display} ({unit})' if unit else display
             row = Command._row('Apple', src_code, d_vocab, d_code, domain, desc)
-            row['_origin'] = 'HK-Wearable-Apple'
+            row['_origin'] = 'phrame-wearable-apple'
             yield row
         for src_code, display, unit, domain, d_vocab, d_code in GARMIN_METRICS:
             desc = f'{display} ({unit})' if unit else display
             row = Command._row('Garmin', src_code, d_vocab, d_code, domain, desc)
-            row['_origin'] = 'HK-Wearable-Garmin'
+            row['_origin'] = 'phrame-wearable-garmin'
             yield row
 
     # ------------------------------------------------------------------

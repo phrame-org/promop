@@ -4,6 +4,10 @@ The clinical owner confirmed on 2026-12-08: MRD, a received line without an
 outcome, or no line at all leaves the status Unknown; an explicit "no prior
 therapy" is Not Refractory.
 
+Multi-Refractory is retired as an exclusive overall status (#6152): three or
+more SD/PD lines clamp to Secondary Refractory, while legacy stored values stay
+readable through explicit overrides.
+
 The invariants iterate over every input combination inside a few tests (not as
 parametrized items, which would add thousands of CI items).
 """
@@ -12,6 +16,7 @@ from datetime import date
 
 import pytest
 
+from omop_core.services.mrd_status import LEGACY_MRD_OUTCOMES
 from omop_core.services.refractory_status import (
     LEVELS,
     NO_RESPONSE_OUTCOMES,
@@ -30,7 +35,8 @@ from tests.test_episode_service import _seed_episode_writer_concepts
 # spelling cross-product would be ~2M inputs per test. Spellings themselves are
 # covered by test_catalog_spellings_are_all_recognised.
 OUTCOME_VALUES = [None, '', *(code for code, _, _ in CATALOG),
-                  *(value for code, value, _ in CATALOG if code in {'SD', 'PD', 'MRD', 'CR'})]
+                  *(value for code, value, _ in CATALOG if code in {'SD', 'PD', 'CR'}),
+                  *sorted(LEGACY_MRD_OUTCOMES)]
 THERAPIES = [None, 'VRd']
 COUNTS = [None, 0, 1, 2, 3, 5]
 SLOT = list(itertools.product(THERAPIES, OUTCOME_VALUES))
@@ -53,11 +59,29 @@ def _received(count, slots):
 
 
 def test_catalog_spellings_are_all_recognised():
-    # The refractory and MRD sets must cover every catalog spelling of SD, PD
-    # and MRD, or a stored value/label would silently count as a response.
+    # SD and PD must be recognised in every catalog spelling, and the retired
+    # MRD outcome spellings must remain non-response markers. MRD is no longer
+    # a catalog outcome.
     by_code = {code: {code, value, label} for code, value, label in CATALOG}
+    assert 'MRD' not in by_code
     assert by_code['SD'] | by_code['PD'] <= REFRACTORY_OUTCOMES
-    assert by_code['MRD'] <= NO_RESPONSE_OUTCOMES
+    assert LEGACY_MRD_OUTCOMES <= NO_RESPONSE_OUTCOMES
+
+
+def test_levels_drop_multi_refractory():
+    assert LEVELS == ('Not Refractory', 'Primary Refractory', 'Secondary Refractory')
+    assert 'Multi-Refractory' not in LEVELS
+
+
+def test_minimal_response_is_a_conventional_non_refractory_response():
+    # CancerBot #6150: MR is a response, not a refractory outcome and not an
+    # ambiguous no-response marker like MRD.
+    assert 'MR' not in REFRACTORY_OUTCOMES
+    assert 'MR' not in NO_RESPONSE_OUTCOMES
+    assert refractory_status_from_lines(
+        1, (('VRd', 'MR'), (None, None), (None, None))) == 'Not Refractory'
+    assert refractory_status_from_lines(
+        2, (('VRd', 'SD'), ('KRd', 'MR'), (None, None))) == 'Primary Refractory'
 
 
 def test_explicit_no_prior_therapy_is_not_refractory():
@@ -93,7 +117,7 @@ def test_known_status_counts_sd_and_pd_lines():
         if count == 0 or status == UNKNOWN:
             continue
         negatives = sum(1 for _, o in slots if o in REFRACTORY_OUTCOMES)
-        if status != LEVELS[negatives]:
+        if status != LEVELS[min(negatives, len(LEVELS) - 1)]:
             failures.append((count, slots, status))
     assert failures == []
 
@@ -179,7 +203,9 @@ def test_a_recorded_later_line_is_the_same_as_naming_the_earlier_ones():
     # Every received line has an outcome: counted as before.
     (1, (('VRd', 'Complete Response'), (None, None), (None, None)), 'Not Refractory'),
     (2, (('VRd', 'Stable Disease (SD)'), ('KRd', 'PD'), (None, None)), 'Secondary Refractory'),
-    (5, (('VRd', 'SD'), ('KRd', 'PD'), ('DRd', 'Progressive Disease')), 'Multi-Refractory'),
+    # Multi-Refractory is retired (#6152): 3+ refractory lines clamp to Secondary.
+    (3, (('VRd', 'SD'), ('KRd', 'PD'), ('DRd', 'Progressive Disease')), 'Secondary Refractory'),
+    (5, (('VRd', 'SD'), ('KRd', 'PD'), ('DRd', 'Progressive Disease')), 'Secondary Refractory'),
     # A whitespace-only value is blank: not an outcome, and not a line.
     (None, (('VRd', '  '), (None, None), (None, None)), UNKNOWN),
     (None, (('VRd', 'PD'), (' ', '\t'), (None, None)), 'Primary Refractory'),
@@ -230,6 +256,22 @@ class TestPatientRecordSave:
                               therapy_overrides={'treatment_refractory_status': 'Secondary Refractory'})
         record.refresh_from_db()
         assert record.treatment_refractory_status == 'Secondary Refractory'
+
+    def test_three_refractory_lines_derive_secondary(self):
+        record = self._record(first_line_therapy='VRd', first_line_outcome='SD',
+                              second_line_therapy='KRd', second_line_outcome='PD',
+                              later_therapy='DRd', later_outcome='PD')
+        record.refresh_from_db()
+        assert record.treatment_refractory_status == 'Secondary Refractory'
+
+    def test_a_legacy_multi_refractory_override_is_kept(self):
+        record = self._record(first_line_therapy='VRd', first_line_outcome='SD',
+                              second_line_therapy='KRd', second_line_outcome='PD',
+                              later_therapy='DRd', later_outcome='PD',
+                              therapy_overrides={'treatment_refractory_status': 'Multi-Refractory'})
+        record.refresh_from_db()
+        assert record.treatment_refractory_status == 'Multi-Refractory'
+        assert record.therapy_overrides['treatment_refractory_status'] == 'Multi-Refractory'
 
 
 @pytest.mark.django_db
@@ -351,3 +393,20 @@ class TestRefreshFromLines:
         record = refresh_patient_record(person)
         assert record.second_line_outcome == 'Progressive Disease'
         assert record.treatment_refractory_status == 'Primary Refractory'
+
+    def test_three_refractory_lines_refresh_to_secondary_and_replace_a_legacy_display(self, person):
+        self._line(person, 1, outcome='Stable Disease')
+        self._line(person, 2, outcome='Progressive Disease')
+        self._line(person, 3, outcome='Progressive Disease')
+        record = refresh_patient_record(person)
+        assert record.treatment_refractory_status == 'Secondary Refractory'
+
+        # A legacy derived display value (no explicit override) moves on refresh
+        # to the current formula's Secondary level.
+        from omop_core.models import PatientRecord
+        PatientRecord.objects.filter(pk=record.pk).update(
+            treatment_refractory_status='Multi-Refractory',
+        )
+        refreshed = refresh_patient_record(person)
+        assert refreshed.treatment_refractory_status == 'Secondary Refractory'
+        assert 'treatment_refractory_status' not in (refreshed.therapy_overrides or {})

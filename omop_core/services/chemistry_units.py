@@ -33,7 +33,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 #: The canonical columns this module normalises, by stored pair shape. All three
 #: canonical columns are `DecimalField(max_digits=5, decimal_places=1)`; the
-#: source pair values are `(10, 2)`.
+#: source pair values are `(13, 5)` (migration 0425, #2430).
 PAIRS = {
     'albumin_g_dl': {
         'value': 'albumin_level',
@@ -51,6 +51,24 @@ PAIRS = {
         'canonical_unit': 'MG/DL',
         'label': 'Serum calcium',
         # mg/dL = mmol/L / 0.2495, the matcher's SerumCalciumConvertor factor.
+        'divisors': {'MG/DL': Decimal('1'), 'MMOL/L': Decimal('0.2495')},
+        'units': {'MG/DL': 'mg/dL', 'MMOL/L': 'mmol/L'},
+    },
+    'ionized_calcium_mg_dl': {
+        'value': 'ionized_calcium_level',
+        'unit': 'ionized_calcium_level_units',
+        'default_unit': 'MG/DL',
+        'canonical_unit': 'MG/DL',
+        'label': 'Ionized calcium',
+        'divisors': {'MG/DL': Decimal('1'), 'MMOL/L': Decimal('0.2495')},
+        'units': {'MG/DL': 'mg/dL', 'MMOL/L': 'mmol/L'},
+    },
+    'albumin_corrected_serum_calcium_mg_dl': {
+        'value': 'albumin_corrected_serum_calcium_level',
+        'unit': 'albumin_corrected_serum_calcium_level_units',
+        'default_unit': 'MG/DL',
+        'canonical_unit': 'MG/DL',
+        'label': 'Albumin-corrected serum calcium',
         'divisors': {'MG/DL': Decimal('1'), 'MMOL/L': Decimal('0.2495')},
         'units': {'MG/DL': 'mg/dL', 'MMOL/L': 'mmol/L'},
     },
@@ -98,19 +116,22 @@ def normalize_unit(canonical_field, unit):
     return code
 
 
-def canonical_from_pair(canonical_field, value, unit):
-    """Return ``(recognised, canonical)`` for a stored source pair.
+def converted_from_pair(canonical_field, value, unit):
+    """Return ``(recognised, converted)`` for a source pair, **unrounded**.
+
+    Threshold comparisons read this, not the one-decimal canonical column: a
+    value the column cannot hold must still decide its threshold (30.9 umol/L
+    bilirubin is 1.807 mg/dL and not within a 1.8 limit; 2.745 mmol/L calcium
+    is 11.002 mg/dL and above 11). Storage and display use
+    ``canonical_from_pair``, which quantises this result to the column.
 
     ``recognised`` is False when the unit is unknown or the value is not
     numeric. Callers must not invent a canonical value then: the pair is
     preserved as a legacy fact but cannot satisfy a threshold.
 
     A missing unit means the canonical unit, the scale every unqualified import
-    is recorded in. A clear (``value is None``) is recognised and normalises to
+    is recorded in. A clear (``value is None``) is recognised and converts to
     ``None`` whatever the unit says.
-
-    The result is quantised to the canonical column's one decimal with half-up
-    rounding, the same rounding the database applies.
     """
     spec = PAIRS.get(canonical_field)
     if spec is None:
@@ -124,10 +145,28 @@ def canonical_from_pair(canonical_field, value, unit):
     if divisor is None:
         return False, None
     try:
-        canonical = (Decimal(str(value)) / divisor).quantize(
-            CANONICAL_QUANTUM, rounding=ROUND_HALF_UP,
-        )
+        converted = Decimal(str(value)) / divisor
     except (InvalidOperation, TypeError, ValueError):
+        return False, None
+    if not converted.is_finite():
+        return False, None
+    return True, converted
+
+
+def canonical_from_pair(canonical_field, value, unit):
+    """Return ``(recognised, canonical)`` for a stored source pair.
+
+    The canonical read-model is quantised to the column's one decimal with
+    half-up rounding, the same rounding the database applies. Clinical
+    thresholds use ``converted_from_pair`` instead, so this rounding cannot
+    move a boundary result.
+    """
+    recognised, converted = converted_from_pair(canonical_field, value, unit)
+    if not recognised or converted is None:
+        return recognised, None
+    try:
+        canonical = converted.quantize(CANONICAL_QUANTUM, rounding=ROUND_HALF_UP)
+    except InvalidOperation:
         return False, None
     if not canonical.is_finite():
         return False, None
@@ -160,28 +199,16 @@ def unit_hint(canonical_field):
 
 
 def bound_from_pair(canonical_field, value, unit):
-    """Return ``(recognised, canonical)`` for a **reference bound**, unrounded.
+    """Return ``(recognised, bound)`` for a **reference bound**, unrounded.
 
     A bound is not stored in the canonical column, so the value column's one
     decimal would throw away the precision a strict delta needs. The unit is
     read the same way as the value's.
     """
-    spec = PAIRS.get(canonical_field)
-    if spec is None:
-        return False, None
-    if value is None:
-        return True, None
-    code = normalize_unit(canonical_field, unit)
-    if code is None and (unit is None or _normalise(unit) == ''):
-        code = spec['default_unit']
-    divisor = spec['divisors'].get(code or '')
-    if divisor is None:
-        return False, None
-    try:
-        bound = Decimal(str(value)) / divisor
-    except (InvalidOperation, TypeError, ValueError):
-        return False, None
-    if not bound.is_finite() or bound <= 0:
+    recognised, bound = converted_from_pair(canonical_field, value, unit)
+    if not recognised or bound is None:
+        return recognised, None
+    if bound <= 0:
         # A 0 is a "not given" placeholder in OMOP loads, and a zero ULN
         # would make every result hypercalcaemic (#3101 review).
         return False, None

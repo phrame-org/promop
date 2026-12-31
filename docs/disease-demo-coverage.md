@@ -79,7 +79,7 @@ facts from newly synthetic values. No full OMOP refresh runs during backfill.
 Import-time derivation can recover the local assessments later.
 
 The FL, MM, and BC generators now emit missing source assessments. Local
-assessment codes use the HealthKey demo code-system URI, not fabricated LOINC
+assessment codes use the PHRAME demo code-system URI, not fabricated LOINC
 identifiers. The FL generator previously used `21912-1` for a nodal count, but
 [LOINC identifies it as a categorical regional-node staging field](https://loinc.org/21912-1).
 Those old keys are read only by the explicit sample repair path. Each disease's

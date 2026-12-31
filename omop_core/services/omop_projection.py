@@ -4,13 +4,16 @@ import logging
 from datetime import date
 
 from django.core.exceptions import ValidationError
+from django.contrib.postgres.expressions import ArraySubquery
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import CharField, OuterRef, Q, Value
+from django.db.models.functions import Cast, Coalesce, Concat, NullIf
 from django.utils import timezone
 
 from omop_core.models import (
-    Concept, ConditionOccurrence, DrugExposure, FieldConceptMapping, Measurement,
-    Observation, PatientRecord, Person, ProcedureOccurrence,
+    Concept, ConditionOccurrence, DrugExposure, FieldConceptMapping,
+    FieldConceptMappingConcept, Measurement, Observation,
+    PatientRecord, Person, ProcedureOccurrence,
 )
 from omop_core.services.breast_mapping_safety import wrong_breast_field_mappings
 from omop_core.services.mappings import CONCEPT_PATIENT_REPORTED_TYPE
@@ -121,22 +124,28 @@ def projection_for_descriptor(entry):
     what the reader writes, and this entry is what reaches OMOP. Such an entry
     states its projection explicitly and is never a client write target, so the
     writable check does not apply to it.
+
+    A curator's ``read_only`` lock closes the editor, not the record: a
+    questionnaire answer is still saved to a locked field, so its fact is too.
     """
     if (not entry or entry.get('clinical_input_contract')
             or entry.get('read_only_for_caller')):
         return None
     normalised_read_model = bool(entry.get('normalised_read_model'))
     if (not normalised_read_model
-            and (not entry.get('writable')
+            and (not (entry.get('writable') or entry.get('read_only'))
                  or entry.get('target') != 'patient_record')):
         return None
     if not entry.get('projection'):
         return None
-    return {
+    projection = {
         **entry['projection'],
         'value_kind': entry.get('value_kind'),
         'unit': entry.get('unit') or entry['projection'].get('unit'),
     }
+    if entry.get('multiple'):
+        projection['multiple'] = True
+    return projection
 
 
 def _pdl1_mapping_clear_key(snapshot, mapping):
@@ -205,6 +214,68 @@ def _pdl1_unlinked_mapping_row(snapshot, target, mapping, source_value):
     return best[1] if best else None
 
 
+def _fact_order(row):
+    """Newest-first ordering key of a measurement or observation row."""
+    return (getattr(row, 'measurement_date', None) or getattr(row, 'observation_date', None) or date.min,
+            row.pk)
+
+
+def curated_readable_fields() -> dict:
+    """``{name: model field}`` of the columns an approved mapping may be read into."""
+    from omop_core.services.condition_codes import CONDITION_WRITER_FIELDS
+    from omop_core.services.patient_record_service import (
+        PATIENT_RECORD_OMOP_MAPPED_FIELDS, PERFORMED_PROCEDURE_ROOT_CODES,
+        RECORD_ONLY_ANSWER_FIELDS,
+    )
+    from omop_core.services.write_descriptor import (
+        PINNED_PROJECTION_FIELDS, _LIFECYCLE_FIELDS, _WRITE_RECIPE_INCOMPLETE,
+        get_serializer_read_only_fields,
+    )
+    read_only = get_serializer_read_only_fields()
+    return {
+        field.name: field for field in PatientRecord._meta.concrete_fields
+        if field.name in PATIENT_RECORD_OMOP_MAPPED_FIELDS
+        and field.name not in RECORD_ONLY_ANSWER_FIELDS
+        and field.name not in CONDITION_WRITER_FIELDS
+        and field.name not in read_only
+        and field.name not in _LIFECYCLE_FIELDS
+        and field.name not in _WRITE_RECIPE_INCOMPLETE
+        and field.name not in PINNED_PROJECTION_FIELDS
+        # Procedure evidence or the patient's own answer decides these (#3066);
+        # a scalar fact under a curator's other mapping must not override them.
+        and field.name not in PERFORMED_PROCEDURE_ROOT_CODES
+        and field.get_internal_type() != 'JSONField'
+    }
+
+
+def curated_read_mappings(field_names):
+    """The approved scalar mappings derivation reads for *field_names*.
+
+    One joined mapping lookup is sufficient. The editor descriptor also loads
+    choices, units, and unrelated vocabulary recipes that readers do not need
+    and that would exceed the full-refresh query budget.
+    """
+    from omop_core.services.write_descriptor import _DIRECT_MULTI_FIELDS
+    return FieldConceptMapping.objects.filter(
+        status='approved', field_name__in=field_names,
+    ).exclude(wrong_breast_field_mappings()).exclude(value_kind='json').exclude(field_name='cytogenetic_markers', vocabulary_id='SNOMED', concept_code='107675007').exclude(field_name__in=_DIRECT_MULTI_FIELDS).annotate(
+        # The field's approved additional concepts (#3008) as "concept|source value"
+        # strings, read in this same query so a refresh costs no more of them.
+        extra_keys=ArraySubquery(
+            FieldConceptMappingConcept.objects.filter(
+                mapping=OuterRef('pk'), status='approved',
+            ).annotate(key=Concat(
+                Cast('concept_id', CharField()), Value('|'),
+                Coalesce(NullIf('source_value', Value('')), 'concept__concept_code'),
+                output_field=CharField(),
+            )).values('key')
+        ),
+    ).values(
+        'field_name', 'omop_table', 'concept_id', 'concept__concept_code', 'source_value',
+        'value_kind', 'extra_keys', 'unit', 'concept__vocabulary_id',
+    )
+
+
 def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
                                  ecog_reference=None, pair_ecog=False, dates_out=None,
                                  rows_out=None):
@@ -229,39 +300,19 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
     another rule (the toxicity clear).
     """
     from omop_core.services.patient_record_service import (
-        PATIENT_RECORD_OMOP_MAPPED_FIELDS, RECORD_ONLY_ANSWER_FIELDS,
-        _ASSERTION_DETAIL_FIELDS, _latest_assertion_rows,
-        _latest_blood_count_measurements,
-        _latest_loinc_measurement,
+        _ASSERTION_DETAIL_FIELDS, _CRAB_LAB_FIELDS,
+        _latest_assertion_rows, _latest_blood_count_measurements,
+        _lab_routing, _latest_loinc_measurement, _measurement_code, _trace,
         _PDL1_ASSAY_BY_LOINC,
         _pdl1_assay_winner,
     )
-    from omop_core.services.condition_codes import CONDITION_WRITER_FIELDS
     from omop_core.services.clinical_units import (
         BLOOD_COUNT_FIELDS, LEGACY_COUNT_ALIASES, blood_count_projection,
     )
     from omop_core.services.field_write_service import _invert_inverse_assertion
-    from omop_core.services.patient_record_service import PERFORMED_PROCEDURE_ROOT_CODES
-    from omop_core.services.write_descriptor import (
-        PINNED_PROJECTION_FIELDS, _DIRECT_MULTI_FIELDS, _LIFECYCLE_FIELDS,
-        _WRITE_RECIPE_INCOMPLETE, get_serializer_read_only_fields,
-        mapping_target_for,
-    )
+    from omop_core.services.write_descriptor import mapping_target_for
 
-    readable_fields = {
-        field.name: field for field in PatientRecord._meta.concrete_fields
-        if field.name in PATIENT_RECORD_OMOP_MAPPED_FIELDS
-        and field.name not in RECORD_ONLY_ANSWER_FIELDS
-        and field.name not in CONDITION_WRITER_FIELDS
-        and field.name not in get_serializer_read_only_fields()
-        and field.name not in _LIFECYCLE_FIELDS
-        and field.name not in _WRITE_RECIPE_INCOMPLETE
-        and field.name not in PINNED_PROJECTION_FIELDS
-        # Procedure evidence or the patient's own answer decides these (#3066);
-        # a scalar fact under a curator's other mapping must not override them.
-        and field.name not in PERFORMED_PROCEDURE_ROOT_CODES
-        and field.get_internal_type() != 'JSONField'
-    }
+    readable_fields = curated_readable_fields()
 
     indexed = {}
     for target, rows in (('measurement', snapshot.measurements), ('observation', snapshot.observations)):
@@ -291,19 +342,12 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
         field: (row.measurement_date, row.pk)
         for field, row in _latest_blood_count_measurements(snapshot).items()
     }
-    # One joined mapping lookup is sufficient. The editor descriptor also
-    # loads choices, units, and unrelated vocabulary recipes that readers do
-    # not need and that would exceed the full-refresh query budget.
-    mappings = FieldConceptMapping.objects.filter(
-        status='approved', field_name__in=readable_fields,
-    ).exclude(wrong_breast_field_mappings()).exclude(value_kind='json').exclude(field_name='cytogenetic_markers', vocabulary_id='SNOMED', concept_code='107675007').exclude(field_name__in=_DIRECT_MULTI_FIELDS).values(
-        'field_name', 'omop_table', 'concept_id', 'concept__concept_code', 'source_value',
-        'value_kind', 'unit', 'concept__vocabulary_id',
-    )
+    mappings = curated_read_mappings(readable_fields)
     sct_mapping = None
     answers_by_concept = None   # read once, and only when a fact needs it
     ecog_mapped_score = False   # an approved mapping's row answered the score
     ecog_mapped_date = None     # ... and its own day, the pair's date
+    ecog_mapped_row = None
     for mapping in mappings:
         name = mapping['field_name']
         if name == 'sct_date':
@@ -314,6 +358,9 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
             # Dedicated decoder owns units, tombstones and invalid latest facts;
             # generic conversion must not resurrect an older mapped result.
             continue
+        # The code the winning row states its answer under; an additional concept
+        # below can win with another one, whose answer may read the other way round.
+        concept_code = mapping['concept__concept_code']
         target = mapping_target_for(mapping['omop_table'])
         if target not in indexed:
             continue
@@ -329,6 +376,7 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
             winner = _pdl1_assay_winner(snapshot)
             if winner is not None:
                 values['pd_l1_assay'] = winner[1]
+                _trace(snapshot, 'pd_l1_assay', winner[2])
             continue
         if name == 'pd_l1_assay':
             # The extractor has already selected the newest imported or
@@ -353,13 +401,31 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
                     values['pd_l1_assay'] = None
                 elif winner is not None:
                     values['pd_l1_assay'] = winner[1]
+                    _trace(snapshot, 'pd_l1_assay', winner[2])
                 continue
             mapped_key = (row_date or date.min, 1, row.pk)
             if winner is not None and winner[0] > mapped_key:
                 values['pd_l1_assay'] = winner[1]
+                _trace(snapshot, 'pd_l1_assay', winner[2])
                 continue
         else:
             row = indexed[target].get((mapping['concept_id'], source_value))
+            for key in mapping['extra_keys'] or ():
+                # An approved additional concept feeds the field too (#3008): the
+                # latest fact across the primary and these is the field's value.
+                extra_id, _, extra_source = key.partition('|')
+                extra = indexed[target].get((int(extra_id), extra_source))
+                if (extra is not None and name in _CRAB_LAB_FIELDS
+                        and target == 'measurement'
+                        and _lab_routing(snapshot).get(
+                            _measurement_code(extra), (None,))[0] == name):
+                    # The lab pass routes it, and reads its unit. Here a
+                    # text-only "80" umol/L would become 80 mg/dL (#3423 review).
+                    continue
+                if extra is not None and (row is None or _fact_order(extra) > _fact_order(row)):
+                    row = extra
+                    source_value = extra_source
+                    concept_code = getattr(extra, f'{target}_concept').concept_code
             row_date = None
             if row is not None:
                 row_date = (getattr(row, 'measurement_date', None)
@@ -399,11 +465,13 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
         count_field = LEGACY_COUNT_ALIASES.get(name, name)
         if count_field in BLOOD_COUNT_FIELDS:
             # Approved question mappings still carry source-scale results.
-            row_date = getattr(row, 'measurement_date', None) or row.observation_date
             if count_dates.get(count_field, (row_date, row.pk)) > (row_date, row.pk):
                 continue
             count_dates[count_field] = (row_date, row.pk)
-            values.update(blood_count_projection(count_field, row))
+            projected = blood_count_projection(count_field, row)
+            values.update(projected)
+            for projected_name in projected:
+                _trace(snapshot, projected_name, row)
             continue
         value = row.value_as_number if row.value_as_number is not None else row.value_as_string
         # A reviewed assertion code reads through the same strict boolean
@@ -416,7 +484,7 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
                 _ASSERTION_FIELDS, _assertion_value,
             )
             spec = (_ASSERTION_FIELDS.get(source_value)
-                    or _ASSERTION_FIELDS.get(mapping['concept__concept_code']))
+                    or _ASSERTION_FIELDS.get(concept_code))
             if spec is not None and spec[0] == name:
                 is_assertion = True
                 assertion = _assertion_value(row, spec[1])
@@ -457,7 +525,7 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
             # approved concept already describes the field directly.
             if not is_assertion:
                 value = _invert_inverse_assertion(
-                    name, value, source_value, mapping['concept__concept_code'])
+                    name, value, source_value, concept_code)
                 value = readable_fields[name].to_python(value)
             if name in RECEPTOR_FIELDS:
                 value = normalize_receptor_status(value, RECEPTOR_FIELDS[name])
@@ -476,10 +544,12 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
             if name == 'ecog_performance_status':
                 ecog_mapped_score = True
                 ecog_mapped_date = row_date
+                ecog_mapped_row = row
             if name == 'sct_date' and confirmed_clinical_fields is not None:
                 # A valid custom source is the final curated winner. Its source
                 # evidence, not an older invalid SDK row, resolves pending intent.
                 confirmed_clinical_fields.add(name)
+            _trace(snapshot, name, row)
         except (ValidationError, ValueError, TypeError):
             continue
     if pair_ecog:
@@ -492,10 +562,12 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
             values.pop('ecog_assessment_date', None)
             if ecog_mapped_date:
                 values['ecog_assessment_date'] = ecog_mapped_date
+                _trace(snapshot, 'ecog_assessment_date', ecog_mapped_row)
         elif ecog_reference is not None:
             values.pop('ecog_assessment_date', None)
             if ecog_reference[0]:
                 values['ecog_assessment_date'] = ecog_reference[0]
+                _trace(snapshot, 'ecog_assessment_date', *ecog_reference[2:])
 
     sct = select_sct_source(snapshot, sct_mapping)
     if sct.has_value:
@@ -585,6 +657,29 @@ def _projection_unit_for_person(person, projection):
     return choice['label'], choice.get('concept_id')
 
 
+def string_fact_value(value, projection):
+    """The text a string-valued fact stores for *value*.
+
+    A ``multiple`` mapping stores several answers in one string column, and
+    every reader splits that column on commas. Passing a list through ``str()``
+    wrote its Python repr (``"['a', 'b']"``), which no reader can split back
+    into the selected labels. Strip, drop blanks, preserve order and dedupe so
+    the stored text is the canonical comma-splittable answer.
+    """
+    if (projection.get('multiple')
+            and isinstance(value, (list, tuple, set, frozenset))):
+        items = sorted(value, key=str) if isinstance(value, (set, frozenset)) else value
+        labels = []
+        for item in items:
+            if item is None:
+                continue
+            text = str(item).strip()
+            if text and text not in labels:
+                labels.append(text)
+        return ', '.join(labels)
+    return str(value)
+
+
 def project_single_value(person, field_name, value, projection, *, acknowledge_existing=False,
                          after_pk=None, type_concept_id=None, patient_user_id=None,
                          fact_date=None, as_of=None, as_of_datetime=None, fresh=False):
@@ -672,6 +767,9 @@ def project_single_value(person, field_name, value, projection, *, acknowledge_e
     from omop_core.services.field_write_service import _invert_inverse_assertion
     value = _invert_inverse_assertion(
         field_name, value, source_value, projection.get('concept_code'))
+    if (projection.get('multiple')
+            and isinstance(value, (list, tuple, set, frozenset))):
+        value = string_fact_value(value, projection)
     model, pk_field, concept_field, date_field, type_field, src_field, val_num, val_str = _TARGET_CONFIG[target]
     # Occurrence tables cannot encode a null/negative answer. Leave that edit
     # pending on PatientRecord instead of inventing an affirmative occurrence.
@@ -685,8 +783,8 @@ def project_single_value(person, field_name, value, projection, *, acknowledge_e
         unit_source, unit_concept_id = _projection_unit_for_person(person, projection)
         if unit_source is None:
             logger.warning(
-                'OMOP projection skipped for %s: the source unit is missing or '
-                'unsupported; edit remains pending', field_name,
+                'OMOP projection skipped: the source unit in %s is missing or '
+                'unsupported; edit remains pending', projection['unit_from'],
             )
             return False
     else:
@@ -758,6 +856,18 @@ def project_single_value(person, field_name, value, projection, *, acknowledge_e
                 })
             answer_fields = ('value_as_number', 'value_as_string', 'value_as_concept_id',
                              'value_source_value', 'unit_source_value', 'unit_concept_id')
+            # An import's `>` was about the number this replaces; `=` states no bound.
+            replaces_bound = False
+            if target == 'measurement':
+                from omop_core.services.patient_record_service import (
+                    _operator_is_bounded, reference_range_in_unit,
+                )
+                replaces_bound = _operator_is_bounded(instance)
+                # Read before the unit below changes what the bounds are in.
+                moved_range = reference_range_in_unit(
+                    instance, field_name, unit_source)
+            if replaces_bound:
+                answer_fields += ('operator_concept_id',)
             previous = {f: getattr(instance, f) for f in answer_fields} if val_num else {}
             note_changed = False
             if val_num is not None:
@@ -765,6 +875,8 @@ def project_single_value(person, field_name, value, projection, *, acknowledge_e
                 instance.value_as_number = None
                 instance.value_as_string = None
                 instance.value_as_concept_id = None
+                if replaces_bound:
+                    instance.operator_concept_id = None
                 instance.value_source_value = CLEAR_VALUE if _is_empty(value) else None
                 if not _is_empty(value):
                     kind = projection.get('value_kind')
@@ -773,7 +885,7 @@ def project_single_value(person, field_name, value, projection, *, acknowledge_e
                             from omop_core.services.cytogenetics import store_cytogenetic_summary
                             instance.value_as_string, note_changed = store_cytogenetic_summary(instance, str(value))
                         else:
-                            instance.value_as_string = str(value)
+                            instance.value_as_string = string_fact_value(value, projection)
                     elif kind == 'concept':
                         instance.value_as_string = str(value)
                         concept_pk = projection.get('value_concept_map', {}).get(str(value))
@@ -784,6 +896,8 @@ def project_single_value(person, field_name, value, projection, *, acknowledge_e
                             instance.value_as_number = float(value)
                         except (ValueError, TypeError):
                             instance.value_as_string = str(value)
+                if target == 'measurement':
+                    instance.range_low, instance.range_high = moved_range
                 instance.unit_source_value = unit_source or None
                 instance.unit_concept_id = unit_concept_id or None
             datetime_field = date_field.replace('_date', '_datetime')
@@ -1177,14 +1291,14 @@ def _projection_owned(instance):
     ).exists()
 
 
-def _same_projection_value(row, value, val_num, val_str):
+def _same_projection_value(row, value, val_num, val_str, projection):
     if val_num is not None:
         try:
             return float(getattr(row, val_num)) == float(value)
         except (TypeError, ValueError):
             return False
     if val_str is not None:
-        return str(getattr(row, val_str) or '') == str(value)
+        return str(getattr(row, val_str) or '') == string_fact_value(value, projection)
     return False
 
 
@@ -1241,9 +1355,9 @@ def move_owned_fact_date(person, field_name, value, projection, fact_date, *,
                 projection.get('type_concept_id') or 32817) != PATIENT_SELF_REPORT_TYPE:
             return False
         return (_projection_owned(candidate)
-                and _same_projection_value(candidate, value, val_num, val_str))
+                and _same_projection_value(candidate, value, val_num, val_str, projection))
 
-    if _same_projection_value(newest, value, val_num, val_str):
+    if _same_projection_value(newest, value, val_num, val_str, projection):
         # The value on screen is the newest fact: correct that one or, when it
         # is not ours, let the projection record a new result. An older owned
         # result with the same value is not what the user is dating (#2454).

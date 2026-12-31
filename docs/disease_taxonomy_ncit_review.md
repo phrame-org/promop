@@ -62,5 +62,24 @@ the existing row is compatible.
    approved by the clinical owner.
 3. The four `LOCAL-*` rows stay local; no NCIt equivalence is asserted.
 
+## Clinical review applied (#3097, 2026-12-21)
+
+The clinical owner approved the 25 names and codes with these corrections;
+the reviewed tables are encoded in `docs/disease_taxonomy_crosswalk.csv`,
+`docs/disease_taxonomy_codes.csv` and migration `0436_seed_disease_taxonomy_phase2`:
+
+- `Plasma Cell Neoplasm, Unspecified` uses `C4665` (Plasma Cell Neoplasm),
+  not `LOCAL-PCN-NOS`.
+- `B-Cell Lymphoma, Unspecified` uses `C3457` (B-Cell Non-Hodgkin Lymphoma),
+  not `LOCAL-BCL-NOS`.
+- `Large B-Cell Lymphoma, Unspecified` (`LOCAL-LBCL-NOS`) and
+  `Other Specified B-Cell Lymphoma` (`LOCAL-BCL-OTHER`) keep local identifiers.
+- The existing **internal** keys `C2987` (CLL), `C4872` (Lung Cancer) and
+  `C5105` (Colorectal Cancer) stay on the `Disease` rows for migration
+  compatibility, but are **not** valid clinical terminology mappings. Phase 2
+  seeds `DiseaseAlias(namespace='terminology')` with the corrected codes
+  `C3163`, `C7377` and `C2955`; `C2987`/`C4872`/`C5105` are not seeded there
+  and the audit rejects them as clinical terminology aliases.
+
 This file changes no `Disease.code` and no seed. The allocation remains
 `docs/disease_taxonomy_codes.csv`.

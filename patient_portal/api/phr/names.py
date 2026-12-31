@@ -5,7 +5,9 @@ A mapped row shows its concept's name. An import can leave a row unmapped
 "85025", and a patient can't read a code. Then the row's source concept names
 it, or the vocabularies we hold do, the way the code-mapping queue names its
 codes (``describe_source_code``: Athena, then the source catalogue, then
-UMLS). Read-only: nothing is mapped or recorded here, so the queue and its
+UMLS), except that a UMLS name too long to show whole gives way to one that
+fits: CPT's preferred term for a pathology code lists every specimen it covers
+(#2947). Read-only: nothing is mapped or recorded here, so the queue and its
 curators stay the only way a row gets its concept.
 
 The row does not say which code system its code is from. The patient's own
@@ -77,7 +79,7 @@ def _memoized(memo: dict | None, key, compute):
 def _vocabulary_name(vocabulary_id: str, code: str, memo: dict | None) -> str:
     """The code's name in one vocabulary we hold, or ``''``."""
     def compute():
-        found = describe_source_code(vocabulary_id, code)
+        found = describe_source_code(vocabulary_id, code, whole=True)
         return found if found and found != code else ''
     return _memoized(memo, ('vocabulary', vocabulary_id, code), compute)
 
@@ -201,6 +203,26 @@ def drug_name(row, memo: dict | None = None) -> str:
                                      VACCINE_VOCABULARIES if vaccine else DRUG_VOCABULARIES, memo,
                                      person_id=row.person_id, tables=DRUG_TABLES)
     return row._phr_name
+
+
+def procedure_codes(row, memo: dict | None = None) -> list[tuple[str, str]]:
+    """The ``(vocabulary_id, code)`` pairs the row is coded in: its concept, its
+    source concept, and its bare code in the best system the patient's source
+    codes record it in, else the first usual vocabulary that names it."""
+    if not hasattr(row, '_phr_codes'):
+        codes = [(concept.vocabulary_id, concept.concept_code)
+                 for concept_id, concept in ((row.procedure_concept_id, row.procedure_concept),
+                                             (row.procedure_source_concept_id, row.procedure_source_concept))
+                 if concept_id and concept is not None]
+        value = (row.procedure_source_value or '').strip()
+        if CODE.match(value):
+            systems = _recorded_systems(row.person_id, PROCEDURE_TABLES, value, memo)
+            vocabulary_id = (_vocabulary(systems[0]) if systems else
+                             next((v for v in PROCEDURE_VOCABULARIES if _vocabulary_name(v, value, memo)), ''))
+            if vocabulary_id:
+                codes.append((vocabulary_id, value))
+        row._phr_codes = codes
+    return row._phr_codes
 
 
 def procedure_name(row, memo: dict | None = None) -> str:

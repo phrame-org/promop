@@ -10,9 +10,15 @@ or Docker Engine + Docker Compose v2 (Linux). No other dependencies required.
 
 ## Quick start (5 minutes)
 
+Some data files are stored with [Git LFS](https://git-lfs.com). Install it before cloning
+(`brew install git-lfs`, or `sudo apt install git-lfs` on Ubuntu). Without it those files are
+small text pointers and tests that read them fail. In an existing clone, run
+`git lfs install` and then `git lfs pull`.
+
 ```bash
 # 1. Clone the repo
-git clone https://github.com/healthkey-ai/promop.git
+git lfs install
+git clone https://github.com/phrame-org/promop.git
 cd promop
 
 # 2. Create your environment file
@@ -64,7 +70,12 @@ Then open `http://localhost:8000/admin/` → **Omop Core → Patient infos** to 
 or query the API:
 
 ```bash
-curl -s -u admin@example.com:changeme \
+# Sign in once (saves the session cookie), then query
+curl -s -c cookies.txt -H 'Content-Type: application/json' \
+  -d '{"username": "admin@example.com", "password": "changeme"}' \
+  http://localhost:8000/api/v1/auth/login/
+
+curl -s -b cookies.txt \
   http://localhost:8000/api/v1/patient-records/ | python3 -m json.tool | head -40
 ```
 
@@ -88,10 +99,10 @@ docker compose -f docker-compose.dev.yml up --build
 ```bash
 cd frontend
 npm ci
-npm run dev      # proxies API calls to http://localhost:8000
+VITE_API_PROXY_TARGET=http://localhost:8000 npm run dev   # the default target is port 9200
 ```
 
-The React dev server is at `http://localhost:5173`.
+The React dev server is at `http://localhost:3000`.
 
 ---
 

@@ -45,9 +45,9 @@ _OMOP_DERIVED_FIELDS = [
     # Treatment assertions and summaries. These are set from dated OMOP rows
     # below; clearing them prevents legacy PatientRecord patches surviving a
     # source deletion.
-    'first_line_outcome', 'first_line_intent', 'first_line_discontinuation_reason',
-    'second_line_outcome', 'second_line_intent', 'second_line_discontinuation_reason',
-    'later_outcome', 'later_intent', 'later_discontinuation_reason',
+    'first_line_outcome', 'first_line_mrd_status', 'first_line_intent', 'first_line_discontinuation_reason',
+    'second_line_outcome', 'second_line_mrd_status', 'second_line_intent', 'second_line_discontinuation_reason',
+    'later_outcome', 'later_mrd_status', 'later_intent', 'later_discontinuation_reason',
     'first_line_progression_date', 'second_line_progression_date', 'later_progression_date', 'pod24',
     'therapy_intent', 'reason_for_discontinuation', 'relapse_count',
     'treatment_refractory_status', 'washout_period_duration',
@@ -59,6 +59,8 @@ _OMOP_DERIVED_FIELDS = [
     'serum_creatinine_level', 'serum_creatinine_level_units',
     'platelet_count', 'platelet_count_units',
     'serum_calcium_level', 'serum_calcium_level_units',
+    'ionized_calcium_level', 'ionized_calcium_level_units',
+    'albumin_corrected_serum_calcium_level', 'albumin_corrected_serum_calcium_level_units',
     'serum_bilirubin_level_total', 'serum_bilirubin_level_total_units',
     'albumin_level', 'albumin_level_units',
     # CBC (LOINC-derived)
@@ -66,7 +68,9 @@ _OMOP_DERIVED_FIELDS = [
     'rbc_million_per_ul', 'platelet_count_thousand_per_ul',
     'anc_thousand_per_ul', 'alc_thousand_per_ul', 'amc_thousand_per_ul',
     # CMP (LOINC-derived)
-    'serum_calcium_mg_dl', 'serum_creatinine_mg_dl', 'creatinine_clearance_ml_min',
+    'serum_calcium_mg_dl', 'ionized_calcium_mg_dl',
+    'albumin_corrected_serum_calcium_mg_dl',
+    'serum_creatinine_mg_dl', 'creatinine_clearance_ml_min',
     'egfr_ml_min_173m2', 'bun_mg_dl', 'sodium_meq_l', 'potassium_meq_l', 'magnesium_mg_dl',
     # LFT / cardiac (LOINC-derived)
     'bilirubin_total_mg_dl', 'serum_bilirubin_level_direct', 'alt_u_l', 'ast_u_l', 'alkaline_phosphatase_u_l',
@@ -187,6 +191,9 @@ _OMOP_DERIVED_FIELDS = [
     'walking_double_support_pct_avg_30d', 'walking_hr_avg_30d',
     'flights_climbed_per_day_30d', 'active_energy_per_day_30d', 'basal_energy_per_day_30d',
     'body_mass_avg_30d',
+    'deep_sleep_hours_avg_30d', 'light_sleep_hours_avg_30d', 'rem_sleep_hours_avg_30d', 'awake_hours_avg_30d', 'heart_rate_mean_avg_30d', 'heart_rate_max_avg_30d', 'heart_rate_min_avg_30d', 'sedentary_hours_per_day_30d', 'body_bmi_avg_30d', 'body_fat_pct_avg_30d', 'systolic_bp_avg_30d', 'diastolic_bp_avg_30d',
+    'time_in_bed_hours_avg_30d', 'body_water_pct_avg_30d', 'muscle_mass_kg_avg_30d', 'bone_mass_kg_avg_30d', 'workout_minutes_per_day_30d',
+    'sleep_efficiency_pct_avg_30d', 'total_energy_per_day_30d', 'skin_temp_deviation_avg_30d',
 ]
 
 # Genomic markers are catalogue data; they are derived the same way.

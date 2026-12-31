@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   addedMark, addedMarks, attestationBlockers, createdFieldShown, diseaseTypeOf, diseaseTypeOfCategory, marksOf,
-  rejectedProposals, settledAddedMarks, withoutMarks,
+  patientFieldsOf, rejectedProposals, settledAddedMarks, withoutMarks, withPatientFields,
 } from './provisional';
 import createdFieldCases from './createdFieldAttestationCases.json';
 import patientVisibleFields from './patientVisibleFields.json';
@@ -273,5 +273,19 @@ describe('rejecting a proposal on a created field (#2857)', () => {
   it('settles a mark by a value and keeps it for a blank, which the save rejects', () => {
     expect(settledAddedMarks({ a: 'x', b: null, c: '', d: false }, ['a', 'b', 'c', 'd']))
       .toEqual(['custom_fields.a', 'custom_fields.d']);
+  });
+});
+
+describe('patient-contributed fields (#3009)', () => {
+  it('reads the names and ignores anything else', () => {
+    expect(patientFieldsOf({ patient_contributed_fields: ['city', 3] })).toEqual(['city']);
+    expect(patientFieldsOf({})).toEqual([]);
+    expect(patientFieldsOf(null)).toEqual([]);
+  });
+
+  it('adds a field once and leaves an unchanged record as it was', () => {
+    const info = { patient_contributed_fields: ['city'] };
+    expect(withPatientFields(info, ['region', 'city']).patient_contributed_fields).toEqual(['city', 'region']);
+    expect(withPatientFields(info, ['city'])).toBe(info);
   });
 });

@@ -47,5 +47,6 @@ def test_workflow_runs_gate_even_when_dependencies_are_skipped_or_fail():
     workflow = yaml.safe_load((SCRIPT.parents[2] / '.github/workflows/ci.yml').read_text())
     job = workflow['jobs']['application_ci']
     assert job['if'] == 'always()'
-    assert set(job['needs']) == {'changes', 'backend', 'frontend'}
+    assert set(job['needs']) == {
+        'changes', 'backend_suites', 'athena_browser', 'fresh_migrate', 'frontend'}
     assert job['steps'][-1]['run'] == 'python3 .github/scripts/application_ci_gate.py'

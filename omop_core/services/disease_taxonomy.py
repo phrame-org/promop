@@ -1,243 +1,329 @@
-"""The reviewed per-name targets behind the exact disease resolvers (#3098).
+"""Reviewed Phase 2 disease taxonomy and crosswalk resolution (#3097/#2968).
 
-The Phase 1 crosswalk (``docs/disease_taxonomy_crosswalk.csv``, #3064, with the
-dispositions in ``docs/disease_taxonomy_code_dispositions.md``, #3133) gives
-every seeded spelling a disposition. Until Phase 2 seeds ``DiseaseAlias`` rows,
-a legacy ``DiseaseCategoryMapping`` row may promote a name only when the
-crosswalk names an explicit target for it:
+The checked-in reviewed crosswalk (`docs/disease_taxonomy_crosswalk.csv`) and
+code allocation (`docs/disease_taxonomy_codes.csv`) are mirrored into
+`omop_core/data/disease_taxonomy_v1.json` for runtime lookups. The data
+migration carries its own frozen copy; tests keep the three in sync.
 
-* therapy and outcomes resolve a reviewed diagnosis target (``dx-*``) to its
-  proposed ``Disease.code``;
-* relevance and explicit ``writable-fields/?disease=`` reads resolve a
-  reviewed category target: the legacy category for the six existing diseases,
-  the taxonomy category for a new diagnosis, or an installation category
-  (``PC``, ``LEU``) from the crosswalk.
+Resolution is exact and namespace-aware:
 
-Context-only history/risk names, ``needs_review`` names and unreviewed
-spellings have no target and never promote. This table records the reviewed
-Phase 1 disposition; it is not a clinical sign-off (#3097 owns approval of the
-crosswalk rows), and Phase 2 replaces it with the seeded aliases.
+* ``diagnosis`` aliases are reviewed diagnosis spellings, ``dx-*`` keys and
+  approved acronyms. Context-only, other and needs-review rows are never
+  diagnosis aliases.
+* ``terminology`` aliases are valid clinical terminology codes. Legacy internal
+  codes kept for migration compatibility (C2987, C4872, C5105) are not seeded
+  or accepted as clinical terminology mappings.
+* An unknown diagnosis is not dropped: callers preserve the original string
+  and treat it as the ``Other`` fallback. Installation categories (PC, LEU)
+  remain supported through their category rows.
 """
 from __future__ import annotations
 
+import json
+from functools import lru_cache
+from pathlib import Path
+
+from omop_core.models import normalize_disease_alias
+
+OTHER_DISEASE_CODE = 'other'
+OTHER_DISPOSITION = 'other'
+CONTEXT_ONLY = 'context_only'
+NEEDS_REVIEW = 'needs_review'
+DIAGNOSIS = 'diagnosis'
+DIAGNOSIS_NAMESPACE = 'diagnosis'
+TERMINOLOGY_NAMESPACE = 'terminology'
+CROSSWALK_PROVENANCE = 'crosswalk-3097-v1'
+
+
+@lru_cache(maxsize=1)
+def taxonomy_data() -> dict:
+    path = Path(__file__).resolve().parent.parent / 'data/disease_taxonomy_v1.json'
+    return json.loads(path.read_text())
+
+
+def normalize_name(value) -> str:
+    return normalize_disease_alias(value)
+
+
+def diseases() -> list[dict]:
+    return taxonomy_data()['diseases']
+
+
+def disease_metadata(taxonomy_code: str) -> dict | None:
+    if not taxonomy_code:
+        return None
+    return next((row for row in diseases() if row.get('taxonomy_code') == taxonomy_code), None)
+
+
+def disease_metadata_by_code(code: str) -> dict | None:
+    return next((row for row in diseases() if row.get('code') == code), None)
+
+
+def taxonomy_codes() -> list[str]:
+    return [row['taxonomy_code'] for row in diseases() if row.get('taxonomy_code')]
+
+
+def diagnosis_aliases() -> list[dict]:
+    return taxonomy_data()['diagnosis_aliases']
+
+
+def terminology_aliases() -> dict[str, str]:
+    return taxonomy_data()['terminology_aliases']
+
+
+def source_row(value) -> dict | None:
+    normalized = normalize_name(value)
+    return next((row for row in taxonomy_data()['sources']
+                 if row['normalized'] == normalized), None)
+
+
+def _canonical_disease(value) -> dict | None:
+    normalized = normalize_name(value)
+    if not normalized:
+        return None
+    return next(
+        (meta for meta in diseases()
+         if normalize_name(meta.get('display_title')) == normalized
+         or normalize_name(meta.get('stored_title')) == normalized),
+        None,
+    )
+
+
+def disposition(value) -> str:
+    """Reviewed disposition for a name/code; unknown values fall back to other."""
+    row = source_row(value)
+    if row is not None:
+        return row['disposition']
+    meta = _canonical_disease(value)
+    if meta is not None and meta.get('taxonomy_code'):
+        return DIAGNOSIS
+    normalized = normalize_name(value)
+    if any((alias.get('normalized') or normalize_name(alias['name'])) == normalized
+           for alias in diagnosis_aliases()):
+        return DIAGNOSIS
+    return OTHER_DISPOSITION
+
+
+def target_taxonomy_code(value) -> str | None:
+    row = source_row(value)
+    if row is not None:
+        return row.get('target_code') or None
+    meta = _canonical_disease(value)
+    if meta is not None and meta.get('taxonomy_code'):
+        return meta['taxonomy_code']
+    normalized = normalize_name(value)
+    for alias in diagnosis_aliases():
+        if normalize_name(alias['name']) == normalized:
+            return alias['target']
+    return None
+
+
+def fallback_target(value) -> str | None:
+    """Context-only rows that may establish a disease when explicitly supported."""
+    row = source_row(value)
+    if row is None or row['disposition'] != CONTEXT_ONLY:
+        return None
+    return row.get('fallback_target') or None
+
+
+def installation_category(value) -> str | None:
+    row = source_row(value)
+    if row is None:
+        return None
+    return row.get('installation_category') or None
+
+
+def resolve_alias(value, namespace: str = DIAGNOSIS_NAMESPACE):
+    """Resolve a DiseaseAlias row by namespace and normalized name."""
+    from omop_core.models import DiseaseAlias
+
+    normalized = normalize_name(value)
+    if not normalized:
+        return None
+    alias = (DiseaseAlias.objects.filter(namespace=namespace, normalized_name=normalized)
+             .select_related('disease').first())
+    return alias.disease if alias else None
+
+
+def resolve_diagnosis(value):
+    """Resolve an approved diagnosis to its Disease, or None.
+
+    Exact ``dx-*`` codes win, then seeded diagnosis aliases, then an exact
+    Disease code/title for legacy compatibility. Context-only, other,
+    needs-review and unknown names return None so the caller preserves the
+    original diagnosis and does not invent a disease.
+    """
+    from omop_core.models import Disease
+
+    text = str(value or '').strip()
+    if not text:
+        return None
+    normalized = normalize_name(text)
+    if normalized.startswith('dx-'):
+        row = Disease.objects.filter(taxonomy_code=normalized).first()
+        if row is not None:
+            return row
+    row = resolve_alias(text, DIAGNOSIS_NAMESPACE)
+    if row is not None:
+        return row
+    # Reviewed canonical display/stored titles (and the five unchanged titles)
+    # resolve even when they are not a source spelling in the crosswalk.
+    meta = _canonical_disease(text)
+    if meta is not None and meta.get('taxonomy_code'):
+        return Disease.objects.filter(taxonomy_code=meta['taxonomy_code']).first()
+    if disposition(text) in (CONTEXT_ONLY, NEEDS_REVIEW):
+        return None
+    if disposition(text) == OTHER_DISPOSITION and source_row(text) is not None:
+        return None
+    # Legacy compatibility: exact stored code or title.
+    legacy = Disease.objects.filter(code__iexact=text).first()
+    if legacy is None:
+        legacy = Disease.objects.filter(title__iexact=text).first()
+    if legacy is not None and legacy.code != OTHER_DISEASE_CODE:
+        return legacy
+    return None
+
+
+def resolve_terminology_code(value):
+    """Resolve a clinically valid terminology code; legacy wrong codes are rejected."""
+    text = str(value or '').strip()
+    if not text:
+        return None
+    return resolve_alias(text, TERMINOLOGY_NAMESPACE)
+
+
+def valid_clinical_codes() -> set[str]:
+    return set(terminology_aliases())
+
+
+def seed() -> None:
+    """Write the Phase 2 taxonomy for test databases built without migrations.
+
+    The migrations carry their own frozen copy; production and CI fresh-migrate
+    use those. Pytest runs with ``--no-migrations``, so this mirrors the seed
+    idempotently for tests that need the reviewed taxonomy.
+    """
+    from omop_core.models import Disease, DiseaseAlias, DiseaseCategoryChoice
+
+    data = taxonomy_data()
+    for code, meta in {**data['legacy_categories'], **data['categories']}.items():
+        DiseaseCategoryChoice.objects.get_or_create(
+            code=code,
+            defaults={
+                'label': meta['label'],
+                'selectable': meta['selectable'],
+                'published': meta['published'],
+            },
+        )
+    for meta in data['diseases']:
+        disease, _ = Disease.objects.get_or_create(
+            code=meta['code'],
+            defaults={'title': meta['stored_title']},
+        )
+        disease.taxonomy_code = meta['taxonomy_code']
+        disease.category = (DiseaseCategoryChoice.objects.filter(
+            code=meta['category']).first() if meta['category'] else None)
+        disease.acronym = meta['acronym']
+        disease.active = False
+        disease.source_name = meta['source_name']
+        disease.source_url = meta['source_url']
+        disease.save()
+    diseases_by_taxonomy = {
+        row.taxonomy_code: row
+        for row in Disease.objects.exclude(taxonomy_code__isnull=True)
+    }
+    by_code = {row.code: row for row in Disease.objects.all()}
+
+    def add(namespace, name, disease):
+        normalized = normalize_name(name)
+        DiseaseAlias.objects.get_or_create(
+            namespace=namespace,
+            normalized_name=normalized,
+            defaults={
+                'name': name,
+                'disease': disease,
+                'provenance': CROSSWALK_PROVENANCE,
+            },
+        )
+
+    for item in data['diagnosis_aliases']:
+        disease = diseases_by_taxonomy.get(item['target'])
+        if disease is not None:
+            add(DIAGNOSIS_NAMESPACE, item['name'], disease)
+    for code, target_code in data['terminology_aliases'].items():
+        disease = by_code.get(target_code)
+        if disease is not None:
+            add(TERMINOLOGY_NAMESPACE, code, disease)
+
+
+# ---------------------------------------------------------------------------
+# Reviewed per-name targets behind the exact disease resolvers (#3098)
+# ---------------------------------------------------------------------------
 
 def normalise_name(value) -> str:
-    return ' '.join(str(value or '').strip().casefold().split())
+    """Backward-compatible spelling of :func:`normalize_name`."""
+    return normalize_name(value)
+
+
+def _build_diagnosis_targets() -> dict[str, str]:
+    targets: dict[str, str] = {}
+    for row in taxonomy_data()['sources']:
+        if row.get('disposition') != 'diagnosis':
+            continue
+        target = (row.get('target_code') or '').strip()
+        if not target:
+            continue
+        name = row.get('normalized') or normalize_name(row.get('source'))
+        if name:
+            targets[name] = target
+        target_disease = normalize_name(row.get('target_disease'))
+        if target_disease:
+            targets[target_disease] = target
+    for meta in diseases():
+        code = meta.get('taxonomy_code')
+        if not code:
+            continue
+        targets.setdefault(code, code)
+        for name in (meta.get('display_title'), meta.get('stored_title')):
+            normalized = normalize_name(name)
+            if normalized:
+                targets.setdefault(normalized, code)
+    return targets
 
 
 #: Reviewed source spelling (normalised) -> diagnosis target (dx-*).
-DIAGNOSIS_TARGETS = {
-    'al amyloidosis': 'dx-al',
-    'asymptomatic multiple myeloma': 'dx-smm',
-    'b-cell chronic lymphocytic leukemia variant': 'dx-cll',
-    'b-cell lymphoma (clinical)': 'dx-bcl-nos',
-    'b-cell lymphoma, unspecified': 'dx-bcl-nos',
-    'bc': 'dx-breast',
-    'bl': 'dx-bl',
-    'breast cancer': 'dx-breast',
-    'breast cancer (disorder)': 'dx-breast',
-    'burkitt lymphoma': 'dx-bl',
-    'carcinoma of breast': 'dx-breast',
-    'carcinoma of breast (disorder)': 'dx-breast',
-    'chronic lymphocytic leukemia': 'dx-cll',
-    'chronic lymphocytic leukemia (disorder)': 'dx-cll',
-    'chronic lymphocytic leukemia of b-cell type not having achieved remission': 'dx-cll',
-    'chronic lymphoid leukemia in remission': 'dx-cll',
-    'chronic lymphoid leukemia, disease': 'dx-cll',
-    'cll': 'dx-cll',
-    'diffuse large b-cell lymphoma': 'dx-dlbcl',
-    'dlbcl': 'dx-dlbcl',
-    'ductal carcinoma in situ of breast': 'dx-breast',
-    'ductal carcinoma in situ of left breast': 'dx-breast',
-    'ductal carcinoma in situ of right breast': 'dx-breast',
-    'dx-al': 'dx-al',
-    'dx-bcl-nos': 'dx-bcl-nos',
-    'dx-bcl-oth': 'dx-bcl-oth',
-    'dx-bl': 'dx-bl',
-    'dx-breast': 'dx-breast',
-    'dx-cll': 'dx-cll',
-    'dx-dlbcl': 'dx-dlbcl',
-    'dx-emp': 'dx-emp',
-    'dx-fl': 'dx-fl',
-    'dx-flbcl': 'dx-flbcl',
-    'dx-hgbl': 'dx-hgbl',
-    'dx-lbcl': 'dx-lbcl',
-    'dx-lpl': 'dx-lpl',
-    'dx-mbl': 'dx-mbl',
-    'dx-mcl': 'dx-mcl',
-    'dx-mgus': 'dx-mgus',
-    'dx-mm': 'dx-mm',
-    'dx-mzl': 'dx-mzl',
-    'dx-pcl': 'dx-pcl',
-    'dx-pcn': 'dx-pcn',
-    'dx-pmbcl': 'dx-pmbcl',
-    'dx-poems': 'dx-poems',
-    'dx-sbp': 'dx-sbp',
-    'dx-sll': 'dx-sll',
-    'dx-smm': 'dx-smm',
-    'er|erbb2 breast cancer': 'dx-breast',
-    'er|erbb2 breast cancer (disorder)': 'dx-breast',
-    'extramedullary plasmacytoma': 'dx-emp',
-    'extranodal marginal zone b-cell lymphoma of mucosa-associated lymphoid tissue (malt-lymphoma)': 'dx-mzl',
-    'extranodal marginal zone b-cell lymphoma of mucosa-associated lymphoid tissue [malt-lymphoma] not having achieved remission': 'dx-mzl',
-    'fl': 'dx-fl',
-    'flbcl': 'dx-flbcl',
-    'follicular large b-cell lymphoma': 'dx-flbcl',
-    'follicular lymphoma': 'dx-fl',
-    'follicular lymphoma (disorder)': 'dx-fl',
-    'follicular lymphoma grade 3a': 'dx-fl',
-    'follicular lymphoma grade i, extranodal and solid organ sites': 'dx-fl',
-    'follicular lymphoma grade i, lymph nodes of head, face, and neck': 'dx-fl',
-    'follicular lymphoma grade iiia, lymph nodes of head, face, and neck': 'dx-fl',
-    'follicular lymphoma, unspecified, lymph nodes of inguinal region and lower limb': 'dx-fl',
-    "follicular non-hodgkin's lymphoma diffuse follicle center sub-type grade 1": 'dx-fl',
-    "follicular non-hodgkin's lymphoma of lymph nodes of multiple sites": 'dx-fl',
-    "follicular non-hodgkin's lymphoma, mixed small cleaved cell and large cell (clinical)": 'dx-fl',
-    "follicular non-hodgkin's lymphoma, small cleaved cell (clinical)": 'dx-fl',
-    'hgbl': 'dx-hgbl',
-    'high-grade b-cell lymphoma': 'dx-hgbl',
-    'iga myeloma': 'dx-mm',
-    'igg myeloma': 'dx-mm',
-    'immunoglobulin d myeloma': 'dx-mm',
-    'indolent multiple myeloma': 'dx-mm',
-    'infiltrating duct carcinoma of breast': 'dx-breast',
-    'infiltrating duct carcinoma of right breast': 'dx-breast',
-    'infiltrating lobular carcinoma of breast': 'dx-breast',
-    'inflammatory carcinoma of breast': 'dx-breast',
-    'kappa light chain myeloma': 'dx-mm',
-    'lambda light chain myeloma': 'dx-mm',
-    'large b-cell lymphoma, unspecified': 'dx-lbcl',
-    'lbcl': 'dx-lbcl',
-    'light chain myeloma': 'dx-mm',
-    'lobular carcinoma in situ of breast': 'dx-breast',
-    'lobular carcinoma in situ of left breast': 'dx-breast',
-    'lobular carcinoma in situ of right breast': 'dx-breast',
-    'lpl': 'dx-lpl',
-    'lymphoplasmacytic lymphoma': 'dx-lpl',
-    'malignant lymphoma - lymphoplasmacytic': 'dx-lpl',
-    'malignant lymphoma - small lymphocytic': 'dx-sll',
-    'malignant neoplasm of breast': 'dx-breast',
-    'malignant neoplasm of breast (disorder)': 'dx-breast',
-    'malignant neoplasm of female breast': 'dx-breast',
-    'malignant neoplasm of lower outer quadrant of breast': 'dx-breast',
-    'malignant neoplasm of overlapping sites of breast': 'dx-breast',
-    'malignant neoplasm of upper outer quadrant of breast': 'dx-breast',
-    'malignant tumor of breast': 'dx-breast',
-    'mantle cell lymphoma': 'dx-mcl',
-    'mantle cell lymphoma (disorder)': 'dx-mcl',
-    'mantle cell lymphoma of lymph nodes of multiple sites': 'dx-mcl',
-    'marginal zone lymphoma': 'dx-mzl',
-    'mbl': 'dx-mbl',
-    'mcl': 'dx-mcl',
-    'mgus': 'dx-mgus',
-    'mm': 'dx-mm',
-    'monoclonal b-cell lymphocytosis chronic lymphocytic leukemia-type': 'dx-mbl',
-    'monoclonal b-cell lymphocytosis, cll-type': 'dx-mbl',
-    'monoclonal gammopathy of undetermined significance': 'dx-mgus',
-    'multiple myeloma': 'dx-mm',
-    'multiple myeloma (disorder)': 'dx-mm',
-    'multiple myeloma in relapse': 'dx-mm',
-    'multiple myeloma in remission': 'dx-mm',
-    'multiple myeloma not having achieved remission': 'dx-mm',
-    'myeloma': 'dx-mm',
-    'myeloma (disorder)': 'dx-mm',
-    'myeloma-associated amyloidosis': 'dx-al',
-    'mzl': 'dx-mzl',
-    'non-secretory myeloma': 'dx-mm',
-    'osteosclerotic myeloma': 'dx-poems',
-    'other specified b-cell lymphoma': 'dx-bcl-oth',
-    'pcl': 'dx-pcl',
-    'pediatric follicular lymphoma': 'dx-fl',
-    'plasma cell leukemia': 'dx-pcl',
-    'plasma cell leukemia in remission': 'dx-pcl',
-    'plasma cell myeloma': 'dx-mm',
-    'plasma cell myeloma/plasmacytoma': 'dx-mm',
-    'plasma cell neoplasm': 'dx-pcn',
-    'plasma cell neoplasm, unspecified': 'dx-pcn',
-    'pmbcl': 'dx-pmbcl',
-    'poems syndrome': 'dx-poems',
-    'primary malignant neoplasm of breast': 'dx-breast',
-    'primary malignant neoplasm of female left breast': 'dx-breast',
-    'primary malignant neoplasm of lower inner quadrant of breast': 'dx-breast',
-    'primary malignant neoplasm of upper inner quadrant of breast': 'dx-breast',
-    'primary malignant neoplasm of upper outer quadrant of breast': 'dx-breast',
-    'primary mediastinal large b-cell lymphoma': 'dx-pmbcl',
-    'relapse multiple myeloma': 'dx-mm',
-    'sll': 'dx-sll',
-    'small lymphocytic lymphoma': 'dx-sll',
-    'smm': 'dx-smm',
-    'smoldering multiple myeloma': 'dx-smm',
-    'smoldering myeloma': 'dx-smm',
-    'solitary bone plasmacytoma': 'dx-sbp',
-    'solitary osseous myeloma': 'dx-sbp',
-    'waldenstrom macroglobulinemia': 'dx-lpl',
+DIAGNOSIS_TARGETS = _build_diagnosis_targets()
+
+#: Reviewed Disease.code for each taxonomy diagnosis target.
+TAXONOMY_DISEASE_CODES = {
+    meta['taxonomy_code']: meta['code']
+    for meta in diseases()
+    if meta.get('taxonomy_code')
 }
 
-#: Proposed Disease.code for each taxonomy diagnosis target (docs/disease_taxonomy_codes.csv).
-TAXONOMY_DISEASE_CODES = {
-    'dx-al': 'C158963',
-    'dx-bcl-nos': 'LOCAL-BCL-NOS',
-    'dx-bcl-oth': 'LOCAL-BCL-OTHER',
-    'dx-bl': 'C2912',
-    'dx-breast': 'C9335',
-    'dx-cll': 'C2987',
+_LEGACY_TAXONOMY_CATEGORY = {
+    'dx-breast': 'BC',
+    'dx-mm': 'MM',
+    'dx-fl': 'FL',
+    'dx-cll': 'CLL',
     'dx-dlbcl': 'DLBCL',
-    'dx-emp': 'C4002',
-    'dx-fl': 'C3209',
-    'dx-flbcl': 'C7192',
-    'dx-hgbl': 'C138211',
-    'dx-lbcl': 'LOCAL-LBCL-NOS',
-    'dx-lpl': 'C3212',
-    'dx-mbl': 'C199373',
     'dx-mcl': 'MCL',
-    'dx-mgus': 'C3996',
-    'dx-mm': 'C3242',
-    'dx-mzl': 'C4341',
-    'dx-pcl': 'C3180',
-    'dx-pcn': 'LOCAL-PCN-NOS',
-    'dx-pmbcl': 'C9280',
-    'dx-poems': 'C80303',
-    'dx-sbp': 'C7812',
-    'dx-sll': 'C7540',
-    'dx-smm': 'C7149',
 }
 
 #: Relevance category target for each diagnosis target.
 TAXONOMY_CATEGORY_TARGETS = {
-    'dx-al': 'PCD',
-    'dx-bcl-nos': 'BCL',
-    'dx-bcl-oth': 'BCL',
-    'dx-bl': 'BCL',
-    'dx-breast': 'BC',
-    'dx-cll': 'CLL',
-    'dx-dlbcl': 'DLBCL',
-    'dx-emp': 'PCD',
-    'dx-fl': 'FL',
-    'dx-flbcl': 'BCL',
-    'dx-hgbl': 'BCL',
-    'dx-lbcl': 'BCL',
-    'dx-lpl': 'BCL',
-    'dx-mbl': 'CLLR',
-    'dx-mcl': 'MCL',
-    'dx-mgus': 'PCD',
-    'dx-mm': 'MM',
-    'dx-mzl': 'BCL',
-    'dx-pcl': 'PCD',
-    'dx-pcn': 'PCD',
-    'dx-pmbcl': 'BCL',
-    'dx-poems': 'PCD',
-    'dx-sbp': 'PCD',
-    'dx-sll': 'CLLR',
-    'dx-smm': 'PCD',
+    meta['taxonomy_code']: _LEGACY_TAXONOMY_CATEGORY.get(
+        meta['taxonomy_code'], meta.get('category'),
+    )
+    for meta in diseases()
+    if meta.get('taxonomy_code')
 }
 
 #: Reviewed installation-category names: relevance supports the category, no dx-* catalog.
 INSTALLATION_CATEGORY_TARGETS = {
-    'acute lymphoid leukemia': 'LEU',
-    'acute myeloid leukemia in remission': 'LEU',
-    'acute myeloid leukemia, disease': 'LEU',
-    'malignant neoplasm of prostate': 'PC',
-    'prostate cancer': 'PC',
+    row['normalized']: row['installation_category']
+    for row in taxonomy_data()['sources']
+    if row.get('installation_category')
 }
 
 #: The six category codes that existed before the taxonomy split.
@@ -250,7 +336,7 @@ def diagnosis_target(value) -> str | None:
 
 
 def target_disease_code(value) -> str | None:
-    """The proposed catalog code for a reviewed diagnosis spelling, or ``None``."""
+    """The catalog code for a reviewed diagnosis spelling, or ``None``."""
     target = diagnosis_target(value)
     return TAXONOMY_DISEASE_CODES.get(target) if target else None
 

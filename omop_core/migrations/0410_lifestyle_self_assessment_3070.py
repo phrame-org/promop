@@ -61,7 +61,7 @@ LOCAL_CONCEPT_ID_MIN = 2_000_000_000
 CONCOMITANT_CONCEPT_ID = 2_100_007_904
 CONCOMITANT_CONCEPT_CODE = 'hko:concomitant-medication'
 CONCOMITANT_CONCEPT_NAME = 'Takes concomitant medication'
-VOCABULARY_ID = 'HK-Observation'
+VOCABULARY_ID = 'phrame-observation'
 
 #: Curated, human-entered clinical assertion.
 _EHR_TYPE_CONCEPT_ID = 32817
@@ -72,7 +72,12 @@ FIELD_MAPPINGS = {
     'consent_capability': {
         'vocabulary_id': 'SNOMED',
         'concept_code': '405627000',
-        'old_seeds': {('SNOMED', '405193005'), ('LOINC', '75985-6')},
+        'old_seeds': {
+            ('SNOMED', '405193005'), ('LOINC', '75985-6'),
+            # What dev's 0385 repointed that seed to, before and after 0388.
+            ('HK-Observation', 'hko:consent-capability'),
+            ('phrame-observation', 'hko:consent-capability'),
+        },
         'notes': (
             'SNOMED 405627000 Self consent (#3070). Direct polarity: Yes = consent '
             'is the patient\'s own. Replaces invalid LOINC 75985-6 and the proposed '

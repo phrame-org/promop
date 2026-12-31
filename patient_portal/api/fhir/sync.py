@@ -273,7 +273,7 @@ def _reference_range(obs, value_units):
 _OPERATOR_CONCEPT_IDS = {'>': 4172704, '>=': 4171755, '<': 4171754, '<=': 4171756}
 
 
-def _operator_concept_id(comparator, cache):
+def operator_concept_id(comparator, cache):
     """The OMOP operator concept a FHIR ``valueQuantity.comparator`` names.
 
     ``None`` for no comparator, ``False`` for one this instance cannot
@@ -673,7 +673,7 @@ class FhirSyncView(APIView):
         carries no code at all, reaches the concept a curator mapped it to.
 
         When `omop_table` is given and nothing resolves, the code is minted
-        under an HK-* vocabulary and a *proposed* mapping is recorded, so the
+        under an phrame-* vocabulary and a *proposed* mapping is recorded, so the
         fact keeps a real concept and the code reaches the review queue instead
         of vanishing into concept 0 with nobody told. Results are written back
         into `cache`, so a code repeated across a bundle costs one mint, not
@@ -798,7 +798,7 @@ class FhirSyncView(APIView):
             # FHIR's comparator value set has no `=`; a producer that sends it
             # means an exact result, so keep the number and store no operator.
             comparator = ''
-        operator_id = _operator_concept_id(comparator, cache)
+        operator_id = operator_concept_id(comparator, cache)
         value = qty.get('value')
         if comparator and not operator_id:
             # An inequality this instance cannot represent is not an exact

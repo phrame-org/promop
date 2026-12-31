@@ -40,7 +40,7 @@ SITE_OF_DISTANT_METASTASIS = '44667-4'
 
 def _seed():
     migration.seed_bone_only_metastasis(django_apps, None)
-    return Concept.objects.get(vocabulary_id='HK-Observation', concept_code=CODE)
+    return Concept.objects.get(vocabulary_id='phrame-observation', concept_code=CODE)
 
 
 def _answer(person, concept, value, on, table='observation'):
@@ -115,7 +115,7 @@ def test_the_fixture_copy_matches_the_migration():
     from omop_core.concept_fixtures import _CONCEPTS
 
     rows = [r for r in _CONCEPTS
-            if (r['vocabulary_id'], r['concept_code']) == ('HK-Observation', CODE)]
+            if (r['vocabulary_id'], r['concept_code']) == ('phrame-observation', CODE)]
     assert len(rows) == 1
     row = rows[0]
     assert row['concept_id'] == migration.CONCEPT_ID
@@ -137,7 +137,7 @@ def test_the_curation_fixture_matches_the_migration():
     assert len(rows) == 1
     row = rows[0]
     assert (row['vocabulary_id'], row['concept_code'], row['concept_id']) == (
-        'HK-Observation', CODE, migration.CONCEPT_ID)
+        'phrame-observation', CODE, migration.CONCEPT_ID)
     assert (row['omop_table'], row['value_kind'], row['source_value'], row['status']) == (
         'observation', 'boolean', CODE, 'approved')
 

@@ -428,6 +428,29 @@ def test_the_phr_primary_cancer_carries_the_mark_of_the_spread_it_shows(world):
     assert cancer['spread'] == 'Bone marrow' and cancer['confidence'] == 76
 
 
+def test_the_phr_names_a_proposed_created_field_only_when_a_patient_can_reject_it(world):
+    # #137: proposed_fields lists a created field only where the PATCH would act on it:
+    # defined, approved and editable. Otherwise the client would offer "Not mine" for a
+    # rejection PRomop then ignores.
+    person, record = world
+    PatientRecord.objects.filter(pk=record.pk).update(
+        disease='Follicular lymphoma', disease_slug='follicular-lymphoma')
+    PatientRecordProvisional.objects.create(
+        person=person, disease='Follicular lymphoma', disease_slug='follicular-lymphoma',
+        custom_fields={'hematologic_spread': 'Bone marrow'})
+    PatientRecordConfidence.objects.create(person=person, custom_fields={'hematologic_spread': 76})
+    client = signed_in(person, record.organization)
+
+    def named():
+        return client.get('/api/v1/phr/diagnoses/').json()['cancer'][0].get('proposed_fields', [])
+
+    assert named() == []                                         # not defined at all
+    spread = field('hematologic_spread', mode='computed')
+    assert named() == []                                         # defined, but computed: not the patient's to write
+    CustomPatientField.objects.filter(pk=spread.pk).update(mode='editable')
+    assert named() == ['custom_fields.hematologic_spread']
+
+
 # --- writes: a typed value approves it ------------------------------------------------
 
 def test_entering_a_value_approves_it_and_drops_only_that_mark(world):
@@ -919,3 +942,55 @@ def test_a_disease_tab_count_ignores_a_field_the_page_never_lists(world):
     FieldConceptMapping.objects.filter(pk=hidden.mapping_id).update(status='approved')
     assert custom_field_values.shown_to_patient(['shown_note'], 'Diffuse large B-cell lymphoma') == ['shown_note']
     assert shown.pk
+
+
+# --- a reject-only PATCH of a created field (#3063) ---------------------------------------
+
+def reject_only(client, name='frailty_note'):
+    return client.patch(ME, {'custom_fields': {name: None}, 'rejected_proposals': [f'custom_fields.{name}'],
+                             'reject_only': True}, format='json')
+
+
+def test_a_reject_only_patch_rejects_a_proposed_created_field(world):
+    person, record = world
+    created = field('frailty_note')
+    with suppress_patient_record_refresh():
+        observed(person, created, 'frail')
+    derive(person)
+    client = signed_in(person, record.organization)
+
+    response = reject_only(client)
+
+    assert response.status_code == 200, response.content
+    assert response.json()['not_rejected'] == []
+    assert ProposalRejection.objects.filter(person=person, field_name=MARK).exists()
+    assert client.get(ME).json()['patient_info']['provisional_fields'] == {}
+
+
+def test_a_reject_only_patch_keeps_a_created_value_approved_since(world):
+    person, record = world
+    created = field('frailty_note')
+    with suppress_patient_record_refresh():
+        observed(person, created, 'frail')
+    derive(person)
+    PatientRecord.objects.filter(person=person).update(custom_fields={'frailty_note': 'approved'})
+    client = signed_in(person, record.organization)
+
+    response = reject_only(client)
+
+    assert response.status_code == 200, response.content
+    assert response.json()['not_rejected'] == [MARK]
+    assert PatientRecord.objects.get(person=person).custom_fields == {'frailty_note': 'approved'}
+    assert not ProposalRejection.objects.exists()
+
+
+def test_a_reject_only_patch_names_each_created_field_it_blanks(world):
+    person, record = world
+    field('frailty_note')
+    client = signed_in(person, record.organization)
+
+    response = client.patch(ME, {'custom_fields': {'frailty_note': None}, 'rejected_proposals': ['stage'],
+                                 'stage': None, 'reject_only': True}, format='json')
+
+    assert response.status_code == 400
+    assert 'custom_fields' in response.json()

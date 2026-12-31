@@ -705,10 +705,10 @@ The lookup lifecycle is:
    multi-strategy UMLS/vector/lexical work. Its highest-ranked candidate becomes
    the target of a `proposed` SCCM row only.
 6. If there is no suitable suggestion, mint an HK quarantine concept for the
-   requested table (`HK-Observation`, `HK-Condition`, `HK-Drug`, or
-   `HK-Procedure`) and create a proposed row pointing to it. The result is
+   requested table (`phrame-observation`, `phrame-condition`, `phrame-drug`, or
+   `phrame-procedure`) and create a proposed row pointing to it. The result is
    still unresolved until a curator approves it. **A lab (measurement) is the
-   exception (#2922):** no `HK-Labs` concept is created. The code is queued as a
+   exception (#2922):** no `phrame-labs` concept is created. The code is queued as a
    proposed row with no destination (the response has no concept), and its rows
    wait at concept 0 until a curator picks a standard concept or mints one
    through `code-mappings/mint-destination/`.

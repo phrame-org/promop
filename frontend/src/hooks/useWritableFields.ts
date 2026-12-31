@@ -57,6 +57,10 @@ export interface FieldDescriptor {
   canonical?: string;
   /** computed */
   inputs?: string[];
+  /** Patient-facing copy for a computed value with no editable inputs:
+   *  `known` accompanies a recorded value, `unknown` accompanies Unknown.
+   *  `reason` stays integrator copy and is only a fallback when this is absent. */
+  patient_copy?: { known?: string; unknown?: string };
   /** selectable */
   qualifies?: string;
   /** The curated unit choices for a field that stores its unit beside the
@@ -144,6 +148,8 @@ export const LIFECYCLE: ReadonlySet<string> = new Set([
   'provisional_fields',
   // Which items of a list field are proposals (#2534): read, never written.
   'provisional_items',
+  // Which fields hold the patient's own entry (#3009): read, never written.
+  'patient_contributed_fields',
   // What a professional may confirm on the record (#2870): read, never written.
   'provisional_confirm',
 ]);

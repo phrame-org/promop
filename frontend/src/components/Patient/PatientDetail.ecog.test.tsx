@@ -58,8 +58,8 @@ beforeEach(() => {
     return Promise.resolve({ data: [] });
   });
   (api.patch as ReturnType<typeof vi.fn>).mockImplementation(() => {
-    // The follow-up GET still holds the pre-save record: the editor must use
-    // the date the PATCH response carries, not a reload.
+    // There is no follow-up GET on this save, and the GET above keeps returning
+    // the pre-save record: the editor must take the date from the PATCH response.
     return Promise.resolve({ data: AFTER });
   });
 });

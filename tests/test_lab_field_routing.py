@@ -224,9 +224,11 @@ def test_migration_creates_missing_rows_and_approves_the_untouched_proposal():
     assert (hgb.status, hgb.concept_id, hgb.concept_code, hgb.source_value,
             hgb.omop_table, hgb.value_kind) == (
         'approved', 3000963, '718-7', '718-7', 'measurement', 'number')
+    # 0327 froze its field table; fields added later are seeded by their own
+    # migrations (0422 seeds the two calcium fields).
     assert FieldConceptMapping.objects.filter(
-        field_name__in=LAB_FIELDS, status='approved',
-    ).count() == len(LAB_FIELDS)
+        field_name__in=migration.LAB_FIELD_CONCEPTS, status='approved',
+    ).count() == len(migration.LAB_FIELD_CONCEPTS)
     assert resolve_lab_code_fields()['718-7'] == ('hemoglobin_g_dl', float)
 
 

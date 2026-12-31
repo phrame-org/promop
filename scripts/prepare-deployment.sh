@@ -71,6 +71,17 @@ python manage.py setup_admin
 echo "Ensuring the family auth sign-up organizations..."
 python manage.py ensure_signup_orgs
 
+# Load the wearable mapping rows this database is missing (#3317). The seeders'
+# lists are the single source of those rows and no migration loads them, so a row
+# added to a seed reaches this instance here. It creates only what is absent,
+# never changes a row that exists (a curator's edit, approval or status stays),
+# and leaves a row whose concept is not loaded for the next deploy. It does not
+# fail the deploy: a missing wearable mapping leaves a code unresolved until it is
+# added, which is not a reason to refuse to serve. A failure is loud in the log
+# and `manage.py ensure_wearable_mappings --check` shows what is missing.
+echo "Loading missing wearable mappings..."
+python manage.py ensure_wearable_mappings || echo "WARNING: ensure_wearable_mappings failed; the deploy continues. Run 'python manage.py ensure_wearable_mappings --check' to see what is missing." >&2
+
 # Check the LOINC release version and queue a load when it has moved. The check
 # is one small authenticated request; the archive is ~92MB and goes to a Celery
 # worker, so this does not hold up a deploy. It never fails the deploy either --

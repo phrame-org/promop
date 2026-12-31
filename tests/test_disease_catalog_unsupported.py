@@ -39,7 +39,6 @@ OWN_CODES = {
 
 NEEDS_REVIEW = (
     'Diffuse large B-cell lymphoma.activated B-cell subtype [Likelihood] in Tissue',
-    'Follicular lymphoma grade 3b',
 )
 
 PACKAGED = dict(ROOT_URLCONF='tests.urls_packaged_api')
@@ -174,7 +173,7 @@ def test_outcomes_follow_the_exact_disease(catalog):
 
 def test_other_and_an_absent_disease_keep_the_default_outcomes():
     """The sentinel and "no diagnosis yet" are not an unsupported diagnosis."""
-    all_codes = {'CR', 'sCR', 'VGPR', 'PR', 'MRD', 'SD', 'PD'}
+    all_codes = {'CR', 'sCR', 'VGPR', 'PR', 'SD', 'PD'}
     assert {row['code'] for row in outcomes_for_disease('Other')} == all_codes
     assert {row['code'] for row in outcomes_for_disease(None)} == all_codes
 
@@ -363,8 +362,8 @@ def test_the_per_name_targets_match_the_reviewed_crosswalk():
         normalise_name(row['source']): row['target_code']
         for row in rows if row['disposition'] == 'diagnosis'
     }
-    assert sum(1 for row in rows if row['disposition'] == 'diagnosis') == 133
-    assert len(diagnosis) == 128  # the five case-only pairs fold together
+    assert sum(1 for row in rows if row['disposition'] == 'diagnosis') == 132
+    assert len(diagnosis) == 127  # the five case-only pairs fold together
     assert set(diagnosis) <= set(DIAGNOSIS_TARGETS)
     assert {normalise_name(row['target_disease']) for row in rows
             if row['disposition'] == 'diagnosis'} <= set(DIAGNOSIS_TARGETS)

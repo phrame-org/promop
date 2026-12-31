@@ -4,7 +4,7 @@ The field stores which PD-L1 antibody clone or assay version was used
 (SP142, 22C3, SP263, 28-8, Other). LOINC 105302-4, the mapping proposed for
 it, is "Immune stain PD-L1 scoring method" — the scoring method, not the
 assay. No standard concept for the assay itself was identified, so the field
-gets a local HK-Observation concept and its five CancerBot answers.
+gets a local phrame-observation concept and its five CancerBot answers.
 
 Existing patient answers are left exactly as they are: the answers below use
 the same stored values ("SP142", "22C3", ...), so a record written before this
@@ -51,7 +51,7 @@ LOCAL_CONCEPT_ID_MIN = 2_000_000_000
 
 CONCEPT_ID = 2_100_007_902
 CONCEPT_CODE = 'hko:pd-l1-assay-clone-version'
-VOCABULARY_ID = 'HK-Observation'
+VOCABULARY_ID = 'phrame-observation'
 CONCEPT_NAME = 'PD-L1 Assay (Clone/Version)'
 
 #: Curated, human-entered clinical assertion.

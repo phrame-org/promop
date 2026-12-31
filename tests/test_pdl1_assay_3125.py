@@ -2,7 +2,7 @@
 
 LOINC 105302-4 (Immune stain PD-L1 scoring method) was the auto-proposed
 concept for a field that stores SP142 / 22C3 / SP263 / 28-8 / Other. The field
-gets a local HK-Observation concept and those five answers. Imported records
+gets a local phrame-observation concept and those five answers. Imported records
 are read from clone-specific LOINC questions whose names identify the clone.
 """
 import importlib
@@ -58,7 +58,7 @@ def _seed():
 
 def _concept():
     return Concept.objects.get(
-        vocabulary_id='HK-Observation', concept_code=CONCEPT_CODE)
+        vocabulary_id='phrame-observation', concept_code=CONCEPT_CODE)
 
 
 def _assay_facts(person):
@@ -99,7 +99,7 @@ def test_migration_mints_the_concept_and_maps_the_field():
 
     mapping = FieldConceptMapping.objects.get(field_name='pd_l1_assay')
     assert mapping.concept_id == concept.concept_id
-    assert mapping.vocabulary_id == 'HK-Observation'
+    assert mapping.vocabulary_id == 'phrame-observation'
     assert mapping.concept_code == CONCEPT_CODE
     assert mapping.source_value == CONCEPT_CODE
     assert mapping.omop_table == 'observation'
@@ -157,7 +157,7 @@ def test_the_seed_fixture_matches_the_migration():
     assert row['concept_id'] == migration.CONCEPT_ID
     assert row['concept_name'] == 'PD-L1 Assay (Clone/Version)'
     assert row['domain_id'] == 'Observation'
-    assert row['vocabulary_id'] == 'HK-Observation'
+    assert row['vocabulary_id'] == 'phrame-observation'
     assert row['concept_class_id'] == 'Clinical Observation'
     assert row['standard_concept'] is None
     assert row['source'] == 'HealthKey'
@@ -377,10 +377,10 @@ def test_a_clear_suppresses_older_imported_clone_evidence():
 
 def test_an_approved_different_mapping_is_preserved():
     other = ConceptFactory(
-        concept_code='existing-clone-recipe', vocabulary_id='HK-Observation')
+        concept_code='existing-clone-recipe', vocabulary_id='phrame-observation')
     FieldConceptMapping.objects.create(
         field_name='pd_l1_assay', concept=other,
-        vocabulary_id='HK-Observation', concept_code='existing-clone-recipe',
+        vocabulary_id='phrame-observation', concept_code='existing-clone-recipe',
         omop_table='observation', source_value='existing-clone-recipe',
         value_kind='string', type_concept_id=32817, status='approved',
         provenance='reviewer@example.com',
@@ -414,7 +414,7 @@ def test_the_populated_instance_branch_replaces_only_the_proposal():
     mapping = FieldConceptMapping.objects.get(field_name='pd_l1_assay')
     assert mapping.concept_id == _concept().concept_id
     assert mapping.status == 'approved'
-    assert mapping.vocabulary_id == 'HK-Observation'
+    assert mapping.vocabulary_id == 'phrame-observation'
 
     renamed.refresh_from_db()
     retired.refresh_from_db()
@@ -449,9 +449,9 @@ def test_a_scoped_or_retired_answer_is_not_relabelled():
 def _preserve_mapping_with_empty_source():
     """An approved curator recipe that stores under its concept code."""
     other = ConceptFactory(
-        concept_code='curator-assay-recipe', vocabulary_id='HK-Observation')
+        concept_code='curator-assay-recipe', vocabulary_id='phrame-observation')
     FieldConceptMapping.objects.filter(field_name='pd_l1_assay').update(
-        concept=other, vocabulary_id='HK-Observation',
+        concept=other, vocabulary_id='phrame-observation',
         concept_code='curator-assay-recipe', omop_table='observation',
         source_value='', value_kind='string', type_concept_id=32817,
         status='approved', provenance='reviewer@example.com',
@@ -714,10 +714,10 @@ def test_a_preserved_clone_code_mapping_stores_the_clone_not_the_report_text():
 
 def test_a_rejected_mapping_is_preserved():
     other = ConceptFactory(
-        concept_code='rejected-clone-recipe', vocabulary_id='HK-Observation')
+        concept_code='rejected-clone-recipe', vocabulary_id='phrame-observation')
     mapping = FieldConceptMapping.objects.create(
         field_name='pd_l1_assay', concept=other,
-        vocabulary_id='HK-Observation', concept_code='rejected-clone-recipe',
+        vocabulary_id='phrame-observation', concept_code='rejected-clone-recipe',
         omop_table='observation', source_value='rejected-clone-recipe',
         value_kind='string', type_concept_id=32817, status='rejected',
         provenance='reviewer@example.com')

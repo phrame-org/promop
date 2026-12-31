@@ -32,10 +32,19 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import close_old_connections, connection, connections, transaction
 from django.utils import timezone
 
+from omop_core.services.local_code_system import LOCAL_CODE_SYSTEM
+from omop_core.services.mappings import HK_OBSERVATION_SYSTEM, HK_OBSERVATION_VOCABULARY
+
 logger = logging.getLogger(__name__)
+
+# A locally minted (hko:) code arrives under either URL; the upload reads both too.
+HK_CODE_SYSTEMS = (HK_OBSERVATION_SYSTEM, LOCAL_CODE_SYSTEM)
 
 # Socket timeout for remote DB connections
 _SOCKET_TIMEOUT = 120  # seconds — more generous for bulk writes
+
+# OMOP operator concepts (CDM 5.4) for FHIR's ``Quantity.comparator`` values.
+_OPERATOR_IDS = {'>': 4172704, '>=': 4171755, '<': 4171754, '<=': 4171756}
 
 
 def _patch_db_timeouts():
@@ -203,6 +212,7 @@ class Command(BaseCommand):
         # Always include vital LOINCs needed for Patient extension → Measurement rows
         loinc_codes = {'29463-7', '8302-2', '8480-6', '8462-4', '8867-4'}
         snomed_codes = set()
+        hk_observation_codes = set()
         rxnorm_codes = set()
         hemonc_codes = set()
         visit_class_codes = set()
@@ -233,6 +243,8 @@ class Command(BaseCommand):
                         loinc_codes.add(code)
                     elif 'snomed' in system:
                         snomed_codes.add(code)
+                    elif system in HK_CODE_SYSTEMS:
+                        hk_observation_codes.add(code)
                     elif 'rxnorm' in system:
                         rxnorm_codes.add(code)
                     elif 'HemOnc' in system or 'hemonc' in system:
@@ -255,6 +267,7 @@ class Command(BaseCommand):
 
         _load_vocab('LOINC', loinc_codes)
         _load_vocab('SNOMED', snomed_codes)
+        _load_vocab(HK_OBSERVATION_VOCABULARY, hk_observation_codes)
         _load_vocab('RxNorm', rxnorm_codes)
         _load_vocab('HemOnc', hemonc_codes)
         _load_vocab('RxNorm Extension', rxnorm_codes)  # some drugs only in extension
@@ -266,7 +279,8 @@ class Command(BaseCommand):
                 cache[('FHIR', c.concept_code)] = c
 
         # Load system concepts by ID
-        system_ids = [32817, 32856, 32869, 32531, 1147094, 8507, 8532, 8551]
+        system_ids = [32817, 32856, 32869, 32531, 1147094, 8507, 8532, 8551,
+                      *_OPERATOR_IDS.values()]
         for c in Concept.objects.filter(concept_id__in=system_ids):
             cache[('_id', c.concept_id)] = c
 
@@ -374,21 +388,26 @@ class Command(BaseCommand):
         # ── LOINC codes that should go to Measurement (labs) ────────────
         # Everything else goes to Observation
         MEASUREMENT_LOINC = {
-            '718-7', '4544-3', '6690-2', '789-8', '777-3', '751-8', '731-0', '742-7',
-            '26499-4', '17861-6', '2000-8', '2160-0', '2164-2', '33914-3', '69405-9',
+            '718-7', '59260-0', '4544-3', '6690-2', '789-8', '777-3', '751-8', '731-0', '742-7',
+            '26499-4', '17861-6', '2000-8', '2160-0', '14682-9', '2164-2', '33914-3', '69405-9',
             '3094-0', '2951-2', '2823-3', '19123-9', '2601-3', '2777-1',
             '1975-2', '1968-7', '1742-6', '1920-8', '6768-6', '1751-7', '2885-2',
-            '1754-1', '48346-3', '1952-1', '1988-5', '4537-7', '30341-2',
+            '1754-1', '1952-1', '1988-5', '4537-7', '30341-2',  # 48346-3 was not a LOINC code
             '10839-9', '6598-7', '42637-9', '2345-7', '4548-4', '2532-0', '14804-9',
             '6301-6', '5902-2', '3173-2', '2039-6', '25390-6', '2857-1',
             '8806-2',  # EF
-            '51435-6', '33358-3', '32730-5',  # MM disease burden
+            '104803-2', '64882-4',  # therapy intent / reason stopped: the line reader reads Measurement
+            # Breast-cancer gene tests and PD-L1 scores the generators emit; the
+            # genetic-mutation and biomarker readers read Measurement
+            '21636-6', '79208-5', '103680-5', '60034-6', '105305-7', '105303-2',
+            '51435-6', '33358-3', '42482-0',  # MM disease burden (32730-5 retired by 0385)
             '36916-5', '80515-0', '33944-0', '80516-8',  # free light chains
             '48378-4', '80517-6', '104546-7',  # free light chain ratio
             '11118-7',  # marrow plasma cell %
+            '32525-8',  # CD19 cells/cells in Bone marrow (FL clonal B lymphocytes %)
             '8480-6', '8462-4',  # BP components
             '63640-7',  # pack years
-            '11286-7',  # drinks/week
+            '44940-5',  # drinks/week
             '89555-7',  # exercise minutes
             '63512-8',  # dependents
             # Behavioral / lifestyle (must be in Measurement for _get_behavior_data)
@@ -403,7 +422,7 @@ class Command(BaseCommand):
             '82589-3',  # education level
             '45404-1',  # marital status
             '76513-1',  # insurance type
-            '77243-3',  # annual household income
+            '63586-2',  # total family income, last year
             # Wearable metrics
             '55423-8', '55411-3', '40443-4', '80404-7', '59408-5', '9279-1', '93832-4',
         }
@@ -590,14 +609,17 @@ class Command(BaseCommand):
                 obs_codings = obs.get('code', {}).get('coding', [])
                 obs_loinc = None
                 obs_snomed = None
+                obs_hk = None
                 for coding in obs_codings:
                     sys = coding.get('system', '')
                     if 'loinc' in sys:
                         obs_loinc = coding.get('code')
                     elif 'snomed' in sys:
                         obs_snomed = coding.get('code')
+                    elif sys in HK_CODE_SYSTEMS:
+                        obs_hk = coding.get('code')
 
-                obs_code = obs_loinc or obs_snomed or ''
+                obs_code = obs_loinc or obs_snomed or obs_hk or ''
                 obs_text = obs.get('code', {}).get('text', '') or ''
 
                 # OMOP requires measurement_date / observation_date.  Do not
@@ -621,9 +643,17 @@ class Command(BaseCommand):
                     m_concept = self._get_concept(cache, 'LOINC', obs_loinc)
                     if m_concept is None:
                         m_concept = concept_0
+                    # `>5 mmol/L` is a bound, not a result of 5. The wording
+                    # says so where no operator concept is loaded.
+                    comparator = _obs_comparator(obs)
+                    operator = (self._get_concept_by_id(cache, _OPERATOR_IDS.get(comparator))
+                                if comparator else None)
+                    if comparator:
+                        val_str = f"{comparator}{obs['valueQuantity'].get('value')}"
                     measurements.append(Measurement(
                         measurement_id=m_pk,
                         person_id=person_id,
+                        operator_concept=operator,
                         measurement_concept=m_concept,
                         measurement_date=obs_date_val,
                         measurement_datetime=timezone.make_aware(obs_datetime)
@@ -643,6 +673,8 @@ class Command(BaseCommand):
                         o_concept = self._get_concept(cache, 'LOINC', obs_loinc)
                     elif obs_snomed:
                         o_concept = self._get_concept(cache, 'SNOMED', obs_snomed)
+                    elif obs_hk:
+                        o_concept = self._get_concept(cache, HK_OBSERVATION_VOCABULARY, obs_hk)
                     else:
                         o_concept = concept_0
                     if o_concept is None:
@@ -773,6 +805,11 @@ class Command(BaseCommand):
                         line_num = ext.get('valueInteger')
                     elif 'therapy-outcome' in url:
                         outcome = ext.get('valueString')
+                mrd_status = None
+                from omop_core.services.mrd_status import is_legacy_mrd_outcome
+                if is_legacy_mrd_outcome(outcome):
+                    mrd_status = 'negative'
+                    outcome = None
 
                 # Create Episode for this therapy line
                 if ep_pk is not None and line_num is not None and tx_regimen and ehr_type:
@@ -801,32 +838,40 @@ class Command(BaseCommand):
                             episode_event_field_concept=de_field,
                         ))
 
-                    # Store outcome as Observation
-                    if outcome:
-                        outcome_snomed = {
-                            'Complete Response': '182840001',
-                            'Very Good Partial Response': '182840001',
-                            'Partial Response': '182841002',
-                            'Stable Disease': '182843004',
-                            'Progressive Disease': '182842009',
-                        }.get(outcome)
+                    # Store outcome as Observation; legacy MRD outcomes become
+                    # line-local MRD status facts (#6151).
+                    if outcome or mrd_status:
                         o_pk = _next(_oi)
                         if o_pk is not None:
-                            outcome_concept = concept_0
-                            if outcome_snomed:
-                                c = self._get_concept(cache, 'SNOMED', outcome_snomed)
-                                if c:
-                                    outcome_concept = c
+                            if mrd_status:
+                                observation_concept = concept_0
+                                value = mrd_status
+                                source_value = f'LOT-{line_num}-mrd-status'[:50]
+                            else:
+                                outcome_snomed = {
+                                    'Complete Response': '182840001',
+                                    'Very Good Partial Response': '182840001',
+                                    'Partial Response': '182841002',
+                                    'Stable Disease': '182843004',
+                                    'Progressive Disease': '182842009',
+                                }.get(outcome)
+                                observation_concept = concept_0
+                                if outcome_snomed:
+                                    c = self._get_concept(cache, 'SNOMED', outcome_snomed)
+                                    if c:
+                                        observation_concept = c
+                                value = outcome[:60]
+                                source_value = f'LOT-{line_num}-outcome'[:50]
                             observations.append(Observation(
                                 observation_id=o_pk,
                                 person_id=person_id,
-                                observation_concept=outcome_concept,
+                                observation_concept=observation_concept,
                                 observation_date=de_end or de_start,
                                 observation_datetime=timezone.make_aware(
                                     datetime.combine(de_end or de_start, datetime.min.time())),
                                 observation_type_concept=ehr_type,
-                                value_as_string=outcome[:60],
-                                observation_source_value=f'LOT-{line_num}-outcome'[:50],
+                                value_as_string=value,
+                                observation_source_value=source_value,
                             ))
 
             # Process individual drug entries → DrugExposure
@@ -1198,6 +1243,12 @@ def _observation_effective_time(obs):
         return effective_date, None
 
 
+def _obs_comparator(obs):
+    """The FHIR ``valueQuantity.comparator``, or '' for an exact result."""
+    comparator = str((obs.get('valueQuantity') or {}).get('comparator') or '').strip()
+    return '' if comparator == '=' else comparator
+
+
 def _extract_obs_value(obs):
     """Extract numeric value, string value, and unit from a FHIR Observation."""
     val_num = None
@@ -1212,7 +1263,8 @@ def _extract_obs_value(obs):
                 val_num = Decimal(str(raw))
             except (InvalidOperation, TypeError, ValueError):
                 pass
-        unit = vq.get('unit', '')
+        # The display unit is optional in FHIR; the coded one names it too.
+        unit = vq.get('unit') or vq.get('code') or ''
     elif 'valueInteger' in obs:
         try:
             val_num = Decimal(obs['valueInteger'])

@@ -15,7 +15,7 @@ from omop_core.models import AthenaVocabularySync
 from omop_core.services import vocabulary_source as vs
 
 
-LFS = 'https://github.com/healthkey-ai/omop-vocabularies'
+LFS = 'https://github.com/phrame-org/omop-vocabularies'
 GDRIVE = 'https://drive.google.com/drive/folders/test'
 ATHENA_SHA = 'a' * 64
 LOINC_SHA = 'b' * 64
@@ -69,10 +69,10 @@ def _drive_selection(**overrides):
 # --- URLs -------------------------------------------------------------------
 
 @pytest.mark.parametrize('url, expected', [
-    (LFS, ('healthkey-ai', 'omop-vocabularies', 'main')),
-    (LFS + '.git', ('healthkey-ai', 'omop-vocabularies', 'main')),
-    (LFS + '/tree/athena-20260929', ('healthkey-ai', 'omop-vocabularies', 'athena-20260929')),
-    (LFS + '/tree/release/2026', ('healthkey-ai', 'omop-vocabularies', 'release/2026')),
+    (LFS, ('phrame-org', 'omop-vocabularies', 'main')),
+    (LFS + '.git', ('phrame-org', 'omop-vocabularies', 'main')),
+    (LFS + '/tree/athena-20260929', ('phrame-org', 'omop-vocabularies', 'athena-20260929')),
+    (LFS + '/tree/release/2026', ('phrame-org', 'omop-vocabularies', 'release/2026')),
 ])
 def test_github_repository_urls_resolve_to_owner_repo_and_ref(url, expected):
     assert vs.parse_lfs_url(url) == expected
@@ -86,10 +86,10 @@ def test_other_urls_are_not_lfs_sources(url):
 
 def test_manifest_and_media_urls_serve_content_not_pointers():
     assert vs.manifest_url(LFS + '/tree/v1') == (
-        'https://raw.githubusercontent.com/healthkey-ai/omop-vocabularies/v1/manifest.json'
+        'https://raw.githubusercontent.com/phrame-org/omop-vocabularies/v1/manifest.json'
     )
     assert vs.media_url(LFS, 'Loinc_2.83.zip') == (
-        'https://media.githubusercontent.com/media/healthkey-ai/omop-vocabularies/main/Loinc_2.83.zip'
+        'https://media.githubusercontent.com/media/phrame-org/omop-vocabularies/main/Loinc_2.83.zip'
     )
     # The Athena bundle's name carries braces; nothing in a name may become URL syntax.
     assert vs.media_url(LFS, 'vocabulary_download_v5_{uuid}_1.zip').endswith(

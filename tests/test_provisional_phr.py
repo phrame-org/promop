@@ -16,7 +16,7 @@ from omop_core.models import (
     DrugExposure, GroupAccess, PatientRecordConfidence, PatientRecordProvisional, ProcedureOccurrence,
 )
 from omop_core.signals import suppress_patient_record_refresh
-from patient_portal.models import Identity, LabMarker
+from patient_portal.models import Identity, LabMarker, PatientUser
 from tests.factories import (
     ConceptFactory, DrugExposureFactory, OrganizationFactory, PatientRecordFactory,
 )
@@ -185,6 +185,42 @@ def test_the_primary_cancer_carries_the_confidence_of_the_fields_a_proposal_fill
     assert her2['confidence'] == 91
     from omop_core.models import PatientRecord
     assert PatientRecord.objects.get(person=record.person).stage in (None, '')   # nothing was written
+
+
+def test_each_marked_value_names_the_fields_a_patient_can_reject(patient):
+    # #137: the PHR says which record fields stand behind a marked value, so the
+    # client can send them in rejected_proposals. A calculated field never is one.
+    record, client = patient
+    record.disease = 'Breast cancer'
+    record.disease_slug = 'breast-cancer'
+    record.save()
+    pair(record, her2_status=('Positive', 91), stage=('II', 74), metastatic_status=(True, 70))
+
+    cancer = client.get('/api/v1/phr/diagnoses/').json()['cancer'][0]
+    gender = next(f for f in client.get('/api/v1/phr/about/').json()['fields'] if f['key'] == 'gender')
+
+    assert cancer['stage']['proposed_fields'] == ['stage']
+    assert next(b for b in cancer['biomarkers'] if b['label'] == 'HER2')['proposed_fields'] == ['her2_status']
+    assert set(cancer['proposed_fields']) == {'stage', 'her2_status'}   # not metastatic_status
+    assert 'proposed_fields' not in gender and 'confidence' not in gender   # approved: no mark at all
+
+
+def test_a_rejection_sent_from_the_named_fields_takes_the_value_away(patient):
+    record, client = patient
+    record.disease = 'Breast cancer'
+    record.disease_slug = 'breast-cancer'
+    record.save()
+    pair(record, stage=('II', 74))
+    named = client.get('/api/v1/phr/diagnoses/').json()['cancer'][0]['stage']['proposed_fields']
+    editor = APIClient()
+    editor.force_login(PatientUser.objects.get(person=record.person).identity)   # the person's own session
+
+    response = editor.patch('/api/patient-info/me/', {**{f: None for f in named}, 'rejected_proposals': named},
+                            format='json')
+
+    assert response.status_code == 200
+    cancer = client.get('/api/v1/phr/diagnoses/').json()['cancer'][0]
+    assert 'stage' not in cancer and 'confidence' not in cancer and 'proposed_fields' not in cancer
 
 
 def test_the_share_options_never_offer_a_proposed_cancer(patient):

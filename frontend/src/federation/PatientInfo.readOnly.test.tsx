@@ -9,6 +9,7 @@ import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
 import type { AxiosInstance } from 'axios';
 import { QueryClient } from '@tanstack/react-query';
 import PatientInfo from './PatientInfo';
+import { SUB_TAB_LABELS } from '@/components/PatientInfo/tabs/subTabKeys';
 import { __resetWritableFieldsCache } from '@/hooks/useWritableFields';
 import { resetClinicalTransport } from '@/api/clinicalTransport';
 
@@ -84,6 +85,7 @@ beforeEach(() => {
         return Promise.resolve({ data: { results: [], next_cursor: null, legacy_summary: null } });
       }
       if (url.endsWith('/genomics/')) return Promise.resolve({ data: [FINDING] });
+      if (url.includes('ai-consent')) return Promise.resolve({ data: { available: true, granted: false } });
       if (url.includes('wearable-uploads')) return Promise.resolve({ data: [UPLOAD] });
       return Promise.resolve({ data: [] });
     }),
@@ -145,7 +147,16 @@ const NON_EDITING = [
   // The upload list's disclosure (#2861): it only opens the list.
   /^Uploads ?\(\d+\)$/,
   /^Apple ?export\.zip/,
+  // The Wearable sub-tabs, which only choose the panel shown.
+  new RegExp(`^(${Object.values(SUB_TAB_LABELS).join('|')})$`),
 ];
+
+function expectNothingEditable(tab: string) {
+  const editable = operableControls()
+    .map(controlName)
+    .filter((label) => !NON_EDITING.some((pattern) => pattern.test(label)));
+  expect({ tab, editable }).toEqual({ tab, editable: [] });
+}
 
 async function visit(label: string) {
   const nav = screen.getByRole('navigation', { name: 'Patient info tabs' });
@@ -177,7 +188,10 @@ describe('read-only federated PatientInfo controls', () => {
     const expand = await screen.findByRole('button', { name: /^Apple ?export\.zip/ });
     expect(expand).toBeEnabled();
     fireEvent.click(expand);
-    expect(await screen.findByRole('columnheader', { name: 'Metric' })).toBeInTheDocument();
+    // The upload opens to its days; a day opens the metric rows (#2861).
+    const day = await screen.findByRole('button', { name: /2026-08-01/ });
+    fireEvent.click(day);
+    expect(await screen.findByText('Steps')).toBeInTheDocument();
 
     await visit('History');
     const labsLink = await screen.findByRole('button', { name: 'Labs tab' });
@@ -202,10 +216,17 @@ describe('read-only federated PatientInfo controls', () => {
       await visit(tab);
       // Let each tab's own descriptor/data reads settle before sweeping.
       await waitFor(() => expect(screen.queryByText(/Loading/)).not.toBeInTheDocument());
-      const editable = operableControls()
-        .map(controlName)
-        .filter((label) => !NON_EDITING.some((pattern) => pattern.test(label)));
-      expect({ tab, editable }).toEqual({ tab, editable: [] });
+      expectNothingEditable(tab);
+      if (tab !== 'Wearable') continue;
+      // One panel is mounted at a time, so sweep each sub-tab.
+      const panel = document.querySelector<HTMLElement>('[data-patient-info-panel]')!;
+      const subTabs = Object.values(SUB_TAB_LABELS).filter((label) => within(panel).queryByText(label, { selector: 'button' }));
+      expect(subTabs.length).toBeGreaterThan(1);
+      for (const label of subTabs) {
+        fireEvent.click(within(panel).getByText(label, { selector: 'button' }));
+        await waitFor(() => expect(screen.queryByText(/Loading/)).not.toBeInTheDocument());
+        expectNothingEditable(`${tab} / ${label}`);
+      }
     }
   });
 });

@@ -34,7 +34,7 @@ from django.core.management.base import CommandError
 
 LFS_ENV = 'ATHENA_VOCABULARY_LFS_URL'
 GDRIVE_ENV = 'ATHENA_VOCABULARY_GDRIVE_URL'
-DEFAULT_LFS_URL = 'https://github.com/healthkey-ai/omop-vocabularies'
+DEFAULT_LFS_URL = 'https://github.com/phrame-org/omop-vocabularies'
 MANIFEST_NAME = 'manifest.json'
 LOINC_ZIP_RE = re.compile(r'(?i)loinc.*\.zip$')
 _LOINC_RE = LOINC_ZIP_RE

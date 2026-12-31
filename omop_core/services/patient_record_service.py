@@ -8,6 +8,7 @@ Usage:
 
 import contextlib
 import contextvars
+import copy
 import dataclasses
 import logging
 import math
@@ -18,6 +19,7 @@ from collections.abc import Callable, Iterable, Mapping
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from datetime import date, datetime, timedelta
 from functools import lru_cache
+from itertools import groupby
 from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist
 from django.db import DatabaseError, models, transaction
@@ -37,8 +39,14 @@ from omop_core.services.mappings import (
     CONCEPT_DISEASE_FIRST_OCCURRENCE,
     CONCEPT_DRUG_EXPOSURE_FIELD,
     SUGGESTED_FIELD_CODES,
-    WEARABLE_CONCEPT_CODE, WEARABLE_ARTIFACT_BOUNDS, WEARABLE_MIN_VALID_DAYS,
+    WEARABLE_CONCEPT_CODE, WEARABLE_FIELD_CODES, WEARABLE_ARTIFACT_BOUNDS, WEARABLE_MIN_VALID_DAYS,
+    WEARABLE_TYPE_CONCEPT_ID,
     WEARABLE_TREND_IMPROVING_PCT, WEARABLE_TREND_DECLINING_PCT,
+)
+from omop_core.services.source_vocabularies import (
+    WEARABLE_DIRECT_DEVICE_VOCABULARIES, WEARABLE_HEALTH_STORE_VOCABULARIES,
+    WEARABLE_ENERGY_GROUP, WEARABLE_SLEEP_GROUP, preferred_wearable_devices,
+    WEARABLE_MIN_NIGHT_HOURS,
 )
 from omop_core.services.clinical_units import (
     BLOOD_COUNT_FIELDS,
@@ -46,10 +54,12 @@ from omop_core.services.clinical_units import (
     count_in_cells_per_ul, measurement_count_unit, unit_presence,
 )
 from omop_core.services.lot_regimens import (
+    HEMONC_COMPONENT_RELATIONSHIP_IDS,
     get_regimen_concept_id,
     get_regimen_name,
     get_regimen_concept_id_by_name,
     normalize_drug_name,
+    regimen_components,
 )
 from omop_core.services.hemoglobin_units import (
     CANONICAL_FIELD as HEMOGLOBIN_CANONICAL,
@@ -58,9 +68,13 @@ from omop_core.services.hemoglobin_units import (
     UNIT_FIELD as HEMOGLOBIN_UNIT,
     SOURCE_PAIRS as _SOURCE_PAIRS,
     canonical_from_pair as hemoglobin_canonical_from_pair,
+    converted_from_pair as hemoglobin_converted_from_pair,
     canonical_in_range as hemoglobin_canonical_in_range,
     bound_from_pair as hemoglobin_bound_from_pair,
-    normalize_unit as normalize_hemoglobin_unit,
+    IMPORT_MOLAR_UNIT as HEMOGLOBIN_MOLAR_UNIT,
+    imported_pair as hemoglobin_imported_pair,
+    normalize_import_unit as normalize_hemoglobin_import_unit,
+    stored_pair_value as hemoglobin_stored_pair_value,
     same_number,
 )
 from omop_core.services.creatinine_units import (
@@ -69,6 +83,7 @@ from omop_core.services.creatinine_units import (
     PAIR_FIELD as CREATININE_PAIR,
     UNIT_FIELD as CREATININE_UNIT,
     canonical_from_pair as creatinine_canonical_from_pair,
+    converted_from_pair as creatinine_converted_from_pair,
     canonical_in_range as creatinine_canonical_in_range,
     normalize_unit as creatinine_normalize_unit,
     DEFAULT_UNIT as CREATININE_DEFAULT_UNIT,
@@ -79,7 +94,7 @@ from omop_core.services.blood_count_source_pairs import (
     source_fields as count_source_fields,
     source_from_canonical as count_source_from_canonical,
 )
-from omop_core.services import direct_bilirubin_units, egfr_units
+from omop_core.services import clearance_units, direct_bilirubin_units, egfr_units
 from omop_core.services.receptor_status import (
     HER2 as _RECEPTOR_HER2,
     ER as _RECEPTOR_ER,
@@ -89,9 +104,13 @@ from omop_core.services.receptor_status import (
     legacy_derive_hr_status as _legacy_derive_hr_status,
     normalize_receptor_status as _normalize_receptor_status,
 )
+from omop_core.services.receptor_status_legacy import (
+    legacy_pre_contract_derive_hr_status as _legacy_pre_contract_derive_hr_status,
+)
 from omop_core.services.patient_record_revisions import write_record_revisions
 from omop_core.services.source_pair_dates import (
     SOURCE_PAIR_CANONICALS as _SOURCE_PAIR_CANONICALS,
+    entry_default_sources as _entry_default_pair_sources,
     forget_unedited_dates as _forget_unedited_pair_dates,
     fields_for as _source_pair_fields,
     stored_dates as _stored_pair_dates,
@@ -100,6 +119,7 @@ from omop_core.services.source_pair_dates import (
 from omop_core.services.chemistry_units import (
     PAIRS as _CHEMISTRY_PAIRS,
     canonical_from_pair as chemistry_canonical_from_pair,
+    converted_from_pair as chemistry_converted_from_pair,
     canonical_in_range as chemistry_canonical_in_range,
     bound_from_pair as chemistry_bound_from_pair,
     normalize_unit as normalize_chemistry_unit,
@@ -127,6 +147,69 @@ _CHEMISTRY_SELECTED_FIELDS = _CHEMISTRY_CANONICAL_FIELDS | {_DIRECT_PAIR_FIELD}
 _UNIT_PAIR_SELECTED_FIELDS = _CHEMISTRY_SELECTED_FIELDS | {
     HEMOGLOBIN_CANONICAL, CREATININE_CANONICAL,
 }
+
+#: Corrected calcium is reported by some labs and otherwise computed from the
+#: total calcium and albumin of the SAME collection day. This is the only
+#: fallback: a patient with total calcium but no albumin stays Unknown.
+_CORRECTED_CALCIUM_FIELD = 'albumin_corrected_serum_calcium_mg_dl'
+_CORRECTED_CALCIUM_PAIR = 'albumin_corrected_serum_calcium_level'
+_SERUM_CALCIUM_FIELD = 'serum_calcium_mg_dl'
+_IONIZED_CALCIUM_FIELD = 'ionized_calcium_mg_dl'
+_ALBUMIN_FIELD = 'albumin_g_dl'
+_MOLAR_CALCIUM_LOINC_CODES = frozenset({'1995-0', '29265-6'})
+#: The moles/volume codes routed into a mass column that CRAB reads (#3423,
+#: #2538): hemoglobin, total calcium, creatinine. A row under one of them that
+#: states no unit is no evidence. The column's mass default would read 8.5
+#: mmol/L hemoglobin as anemia, and a molar default would read a mass result
+#: filed under the code (9.4 mg/dL calcium) as hypercalcaemia.
+_UNIT_REQUIRED_LOINC_CODES = frozenset({'59260-0', '2000-8', '14682-9'})
+_CLEARANCE_FIELD = 'creatinine_clearance_ml_min'
+_EGFR_FIELD = 'egfr_ml_min_173m2'
+#: The lab columns ``derive_meets_crab`` reads. For these (#3423):
+#:
+#: - the newest *stated* result, under any of the field's codes, owns the field.
+#:   It is a number, or it is unreadable: a unit that cannot be shown, or a
+#:   bound. Unreadable leaves the field unknown; an older number does not stand
+#:   in for it. A row that states no result (a comment) owns nothing;
+#: - within a day, a readable result comes before one in an unreadable unit;
+#: - an approved additional concept (#3008) is read by the lab pass, which
+#:   converts units, and never by the generic curated reader, which does not.
+_CRAB_LAB_FIELDS = frozenset({
+    HEMOGLOBIN_CANONICAL, _SERUM_CALCIUM_FIELD, CREATININE_CANONICAL,
+    _CLEARANCE_FIELD, _EGFR_FIELD,
+})
+#: A comparison as an import words it, ``>5``: ``(comparator, number)``. It is all
+#: that says so when no operator concept is loaded.
+_TEXT_BOUND = re.compile(r'^\s*=?([<>\u2264\u2265])=?\s*(\.?[0-9][0-9.]*)')
+#: A text that is a number and nothing else ("6.2", "=6,2", "6.2e0"), not "2nd
+#: sample".
+_TEXT_NUMBER = re.compile(r'^\s*=?\s*[+-]?[.,]?[0-9][0-9.,]*([eE][+-]?[0-9]+)?\s*$')
+#: IMWG's filtration threshold, mL/min.
+_CRAB_FILTRATION_FLOOR = Decimal('40')
+
+
+def corrected_calcium_from_pair(total_mg_dl, albumin_g_dl):
+    """Corrected calcium (mg/dL) = total + 0.8 * (4 - albumin), or None.
+
+    Missing or non-finite inputs stay unknown: there is deliberately no
+    fallback to uncorrected total calcium.
+    """
+    if total_mg_dl is None or albumin_g_dl is None:
+        return None
+    try:
+        total = Decimal(str(total_mg_dl))
+        albumin = Decimal(str(albumin_g_dl))
+        if total <= 0 or albumin <= 0:
+            return None
+        corrected = total + Decimal('0.8') * (Decimal('4') - albumin)
+    except (InvalidOperation, TypeError, ValueError):
+        return None
+    if not corrected.is_finite():
+        return None
+    corrected = corrected.quantize(Decimal('0.1'), rounding=ROUND_HALF_UP)
+    if not chemistry_canonical_in_range(_CORRECTED_CALCIUM_FIELD, corrected):
+        return None
+    return corrected
 
 
 def _unit_skip_reason(unit_code, recognised):
@@ -164,33 +247,163 @@ def _concept_unit_code(measurement):
     return concept.concept_code or 'unknown'
 
 
-def _resolve_reported_unit(measurement, normalize, default):
+def _names_unit_required_code(measurement) -> bool:
+    """Whether the row was reported under a molar code with no default unit.
+
+    Either identifier counts: where a curator aliases the code to the mass
+    concept, the row carries that concept and only its source value still names
+    the lab's own code.
+    """
+    if measurement.measurement_source_value in _UNIT_REQUIRED_LOINC_CODES:
+        return True
+    concept = (measurement.measurement_concept
+               if measurement.measurement_concept_id else None)
+    return getattr(concept, 'concept_code', None) in _UNIT_REQUIRED_LOINC_CODES
+
+
+def _states_unreadable_result(measurement) -> bool:
+    """A row with no usable number that still says a result exists.
+
+    A plain number kept as text counts for the molar codes only: under a mass
+    code the generic curated reader reads it, when no numeric row does.
+    """
+    if measurement.value_as_number is not None:
+        return False
+    if getattr(measurement, 'value_unproven', False):
+        return True
+    text = measurement.value_as_string or ''
+    return _TEXT_BOUND.match(text) is not None or (
+        _TEXT_NUMBER.match(text) is not None and _names_unit_required_code(measurement))
+
+
+def _excludes_low_clearance(measurement) -> bool:
+    """Whether a clearance states a lower bound that rules CRAB's < 40 out."""
+    text = _TEXT_BOUND.match(measurement.value_as_string or '')
+    comparator = _measurement_operator(measurement) or (text and text.group(1))
+    if comparator not in ('>', '>=', '\u2265'):
+        return False
+    value = measurement.value_as_number
+    if value is None and text is not None:
+        value = text.group(2)
+    _reported, unit_code = _resolve_reported_unit(
+        measurement, clearance_units.normalize_unit, clearance_units.DEFAULT_UNIT,
+        needs_proof=clearance_units.UNIT_FACTORS)
+    factor = clearance_units.UNIT_FACTORS.get(unit_code)
+    number = _decimal_or_none(value)
+    if factor is None or number is None:
+        return False
+    # Unrounded: >39.98 is not >= 40.
+    return number * factor >= _CRAB_FILTRATION_FLOOR
+
+
+def _filtration_field(measurement, code_fields):
+    """The filtration column a row answers, by its routed code or its name."""
+    for field in (code_fields.get(_measurement_code(measurement), (None,))[0],
+                  _SOURCE_VALUE_LAB_FIELDS.get(measurement.measurement_source_value)):
+        if field in _FILTRATION_READERS:
+            return field
+    return None
+
+
+def _pair_field(measurement, code_fields):
+    """``(field, representation)`` for the unit-pair column a row answers.
+
+    By its routed code, else its display name, else its historical concept name.
+    """
+    for field, representation in (
+        (code_fields.get(_measurement_code(measurement), (None,))[0], 'coded'),
+        (_SOURCE_VALUE_LAB_FIELDS.get(measurement.measurement_source_value), 'display'),
+    ):
+        if field in _UNIT_PAIR_SELECTED_FIELDS:
+            return field, representation
+    concept = measurement.measurement_concept
+    name = ((concept.concept_name if concept else '') or '').casefold().strip()
+    legacy = _LEGACY_LAB_CONCEPT_FIELDS.get(name)
+    field = _CHEMISTRY_PAIR_CANONICAL.get(legacy)
+    if field is None and legacy == HEMOGLOBIN_CANONICAL:
+        field = HEMOGLOBIN_CANONICAL
+    if field is None and legacy == CREATININE_PAIR:
+        field = CREATININE_CANONICAL
+    return field, 'legacy' if field is not None else None
+
+
+def _crab_lab_field(measurement, code_fields):
+    """The CRAB lab column a row answers, or None."""
+    field = (_filtration_field(measurement, code_fields)
+             or _pair_field(measurement, code_fields)[0])
+    return field if field in _CRAB_LAB_FIELDS else None
+
+
+def _uninformative_last_in_day(measurements, code_fields):
+    """Newest-first rows, with each day's unreadable CRAB labs put last.
+
+    A result in no unit its column is read in must not hide a usable one of
+    the same day (#2482): a lab may report an absolute and an indexed clearance
+    together. Between days it keeps its place, and so does a bound: ``<15`` is
+    evidence, and a number beside it does not cancel it.
+    """
+    def uninformative(row):
+        field = _crab_lab_field(row, code_fields)
+        if field is None:
+            return False
+        if _operator_is_bounded(row):
+            return False
+        if row.value_as_number is None:
+            return True
+        if field in _FILTRATION_READERS:
+            return _FILTRATION_READERS[field](row) is None
+        return _CRAB_UNIT_READERS[field](row)[1] is None
+
+    ordered = []
+    for _day, group in groupby(measurements, key=lambda row: row.measurement_date):
+        ordered.extend(sorted(group, key=uninformative))
+    return ordered
+
+
+def _resolve_reported_unit(measurement, normalize, default, needs_proof=()):
     """``(reported_unit, unit_code)`` for a lab row, preferring a readable unit.
 
     The source text wins when the converter reads it. A spelling it does not
     read ("gm/dL", a lab's local form) defers to the unit concept, where the
     ETL puts the cleaned UCUM unit (#2248): dropping a 13.2 g/dL hemoglobin
     because its text said "gm/dL" lost real results (#2418 regression review).
-    With neither, the field's default unit applies; an unreadable unit gives
-    ``unit_code=None`` and the caller blocks the field.
+    With neither, the field's default unit applies, except under a code that
+    has none (``_UNIT_REQUIRED_LOINC_CODES``); an unreadable or missing unit
+    gives ``unit_code=None`` and the caller blocks the field.
+
+    Text and a unit concept that name two units (mmol/L and mg/L) may mean the
+    load converted the number and kept the text; the snapshot relates only units
+    of one property. For a molar code, and for a unit in ``needs_proof``, the
+    text is then believed only when the number as sent is the stored one: 8.1
+    g/dL would otherwise be multiplied again into a normal 13.1 (#3423 review).
     """
-    from omop_core.services.canonical_units import is_known_unit, unit_code
+    from omop_core.services.canonical_units import (
+        is_known_unit, number_is_as_sent, unit_code,
+    )
     text = (measurement.unit_source_value or '').strip()
     concept_unit = _concept_unit_code(measurement)
     if not text and concept_unit is None:
-        return None, default
+        return None, None if _names_unit_required_code(measurement) else default
     if text:
         # The lab's own spelling, then the UCUM unit it names ("gm/dL").
         code = normalize(text)
         if code is None:
             code = normalize(unit_code(text))
+        molar = _names_unit_required_code(measurement)
+        if (concept_unit is not None and (molar or code in needs_proof)
+                and unit_code(concept_unit) != unit_code(text)
+                and (code is None or normalize(concept_unit) != code)
+                # As sent, the number is in the text's unit: the concept cannot
+                # name it for a text that is unreadable ("mEq/L" calcium).
+                and (code is None or not number_is_as_sent(measurement))):
+            return text, None
         if code is not None or concept_unit is None:
             return text, code
         # Invariant: when the text names a unit promop knows, the snapshot
         # holds value_as_number in THAT unit (#2249 restores proven
         # conversions; a cross-property pair is left as sent). The concept then
         # does not describe the number, so a known text the converter cannot
-        # read blocks the field: mg/L calcium is not mg/dL, mmol/L hemoglobin
+        # read blocks the field: mg/L calcium is not mg/dL, umol/L hemoglobin
         # is not g/dL. Only a text promop cannot read at all defers to the
         # concept, where the ETL puts the cleaned UCUM unit (#2248).
         if unit_code(text) != unit_code(concept_unit) and is_known_unit(text):
@@ -200,6 +413,33 @@ def _resolve_reported_unit(measurement, normalize, default):
         # Neither is readable: keep the lab's own text as the reported unit.
         return text, None
     return concept_unit, code
+
+
+def _clearance_canonical(measurement):
+    """The clearance in mL/min, or None when the result cannot state it.
+
+    `CrCl < 40` says CRAB's renal criterion may be met; read as 40 it would
+    answer the arm negative (#3101 review). A unit that is not a clearance's
+    leaves the field unknown rather than copying the raw number (#3423).
+    """
+    if _operator_is_bounded(measurement):
+        return None
+    _reported, unit_code = _resolve_reported_unit(
+        measurement, clearance_units.normalize_unit, clearance_units.DEFAULT_UNIT,
+        needs_proof=clearance_units.UNIT_FACTORS)
+    recognised, canonical = clearance_units.canonical_from_source(
+        measurement.value_as_number, unit_code)
+    if unit_code is None or not recognised:
+        return None
+    return canonical
+
+
+def _resolve_hemoglobin_unit(measurement):
+    """``_resolve_reported_unit`` for hemoglobin, whose import may state mmol/L."""
+    return _resolve_reported_unit(
+        measurement, normalize_hemoglobin_import_unit, HEMOGLOBIN_DEFAULT_UNIT,
+        needs_proof=(HEMOGLOBIN_MOLAR_UNIT,))
+
 
 def _egfr_canonical(measurement):
     """The eGFR in mL/min/1.73 m2, or None when the result cannot state it.
@@ -221,12 +461,46 @@ def _egfr_canonical(measurement):
     return canonical
 
 
+#: The filtration columns, each with the reader that converts its unit.
+_FILTRATION_READERS = {
+    _EGFR_FIELD: _egfr_canonical,
+    _CLEARANCE_FIELD: _clearance_canonical,
+}
+
+#: The other CRAB lab columns, each with the reader of its reported unit.
+_CRAB_UNIT_READERS = {
+    HEMOGLOBIN_CANONICAL: _resolve_hemoglobin_unit,
+    CREATININE_CANONICAL: lambda measurement: _resolve_reported_unit(
+        measurement, creatinine_normalize_unit, CREATININE_DEFAULT_UNIT),
+    _SERUM_CALCIUM_FIELD: lambda measurement: _resolve_reported_unit(
+        measurement,
+        lambda unit: normalize_chemistry_unit(_SERUM_CALCIUM_FIELD, unit),
+        _CHEMISTRY_PAIRS[_SERUM_CALCIUM_FIELD]['canonical_unit']),
+}
+
+
 #: The IMWG relative arms (#3101), per canonical field: the result is positive
 #: when it is more than this delta below its own LLN (low) or above its own ULN
 #: (high). Without a usable bound the fixed threshold decides and the relative
 #: half is not asserted negative.
 _CRAB_RELATIVE_LOW = {'hemoglobin_g_dl': Decimal('2')}
 _CRAB_RELATIVE_HIGH = {'serum_calcium_mg_dl': Decimal('1')}
+#: The source pairs whose unrounded conversion decides a CRAB threshold. Their
+#: exact winning value is kept in crab_reference_bounds even when the pair
+#: column's precision or the canonical column's rounding would lose it.
+_CRAB_PAIR_FIELDS = {
+    HEMOGLOBIN_CANONICAL: (HEMOGLOBIN_PAIR, HEMOGLOBIN_UNIT),
+    CREATININE_CANONICAL: (CREATININE_PAIR, CREATININE_UNIT),
+    'serum_calcium_mg_dl': (
+        _CHEMISTRY_PAIRS['serum_calcium_mg_dl']['value'],
+        _CHEMISTRY_PAIRS['serum_calcium_mg_dl']['unit'],
+    ),
+}
+_CRAB_PAIR_TRIGGER_FIELDS = {
+    field: canonical
+    for canonical, fields in _CRAB_PAIR_FIELDS.items()
+    for field in fields
+}
 
 
 def _crab_bound(field, raw, unit_code):
@@ -238,36 +512,141 @@ def _crab_bound(field, raw, unit_code):
     if raw is None:
         return None
     if field == HEMOGLOBIN_CANONICAL:
-        recognised, bound = hemoglobin_bound_from_pair(raw, unit_code)
+        recognised, bound = hemoglobin_bound_from_pair(
+            *hemoglobin_imported_pair(raw, unit_code))
     else:
         recognised, bound = chemistry_bound_from_pair(field, raw, unit_code)
     return bound if recognised else None
 
 
+def reference_range_in_unit(measurement, field, unit):
+    """The row's ``(range_low, range_high)`` for a number about to be in *unit*.
+
+    For a writer that replaces a result's number and unit in place: a range left
+    in the old unit is compared with the new number (12.5 g/dL against an LLN of
+    120 g/L is anemia, #3443). Call it before changing the row.
+
+    Hemoglobin and calcium decide CRAB by their range, so a bound means after
+    the edit what it meant to that reader before it; one whose unit it cannot
+    read is None, and the fixed threshold decides alone. For any other lab the
+    range moves between two units ``UNIT_GROUPS`` relates and is dropped between
+    two it knows and does not (umol/L and mg/dL). It stays when promop does not
+    know one of them: that is often one unit spelled two ways ("IU/L" and "U/L",
+    "x10E3/uL" and "10*3/uL"), and the range is then right.
+    """
+    from omop_core.services.canonical_units import (
+        convert_bound, is_known_unit, is_unproven, measurement_range_in_source_unit,
+        measurement_stored_unit, unit_code, units_are_related, value_in_source_unit,
+    )
+    bounds = measurement.range_low, measurement.range_high
+    if bounds == (None, None):
+        return bounds
+    if is_unproven(measurement):
+        return None, None
+    stored = measurement_stored_unit(measurement)
+    if stored and unit and unit_code(stored) == unit_code(unit):
+        return bounds
+    if field not in _CRAB_RELATIVE_LOW and field not in _CRAB_RELATIVE_HIGH:
+        if units_are_related(stored, unit):
+            return tuple(convert_bound(bound, stored, unit) for bound in bounds)
+        differ = is_known_unit(stored) and is_known_unit(unit)
+        return (None, None) if differ else bounds
+    # Read them as the CRAB reader does: same unit rules, same factors.
+    read = copy.copy(measurement)
+    read.range_low, read.range_high = measurement_range_in_source_unit(measurement)
+    read.value_as_number = value_in_source_unit(measurement)
+    old_code = _CRAB_UNIT_READERS[field](read)[1]
+    new_code = _CRAB_UNIT_READERS[field](Measurement(unit_source_value=unit))[1]
+    one = _crab_bound(field, 1, new_code) if new_code else None
+    if not old_code or not one:
+        return None, None
+
+    def moved(bound):
+        bound = _crab_bound(field, bound, old_code)
+        return None if bound is None else convert_bound(bound / one, unit, unit)
+
+    return moved(read.range_low), moved(read.range_high)
+
+
 def _operator_is_bounded(measurement):
-    """True when the row states a comparison other than exact equality."""
-    return _measurement_operator(measurement) not in (None, '=')
+    """True when the row states a comparison other than exact equality.
+
+    By its operator concept, else by its wording: an import that finds no
+    operator concept loaded keeps the number and says ``>5`` in the text. Read
+    here rather than decided by each import, which cannot tell what lab a local
+    code or a display name will turn out to be (#3423 review).
+    """
+    operator = _measurement_operator(measurement)
+    if operator is not None:
+        return operator != '='
+    return _TEXT_BOUND.match(getattr(measurement, 'value_as_string', None) or '') is not None
 
 
-def _remember_crab_bounds(ranges_out, field, measurement, value, unit_code):
-    """Keep the winning result's own reference bounds beside its canonical value.
+def replaced_result_columns(measurement, columns):
+    """``columns`` to write on a result, with the bound of its old number gone.
 
-    Only a field with an IMWG relative arm is kept. A row that states an
-    inequality is not a result: its number is a bound, so the reference range
-    is not paired with it. A bound the converter cannot read or that is
-    negative is dropped, leaving that side unknown rather than a universal
-    value.
+    ``columns`` maps ``value_as_number`` and ``value_as_string`` to what the
+    caller sent, where it sent them. A `>` was about the number it came with:
+    left behind, it makes the reader take the correction for a bound and drop
+    it. A client may send the stored text back unseen, so only a text it changed
+    says anything about the new number; a bound stated there is kept, and its
+    operator with it.
+    """
+    columns = dict(columns)
+    stored = (measurement.value_as_string or '').strip()
+    text = (columns.get('value_as_string') or '').strip()
+    number = columns.get('value_as_number')
+    new_number = number is not None and number != measurement.value_as_number
+    new_text = 'value_as_string' in columns and text != stored
+    stated = _TEXT_BOUND.match(text) if new_text else None
+    if new_number and not new_text and _TEXT_BOUND.match(stored):
+        columns['value_as_string'] = None
+    if stated or (new_number and _operator_is_bounded(measurement)):
+        columns['operator_concept'] = _stated_operator(stated)
+    return columns
+
+
+def _stated_operator(bound):
+    """The operator concept a ``_TEXT_BOUND`` match names, None if not loaded."""
+    if bound is None:
+        return None
+    symbol = {'\u2264': '<=', '\u2265': '>='}.get(bound.group(1), bound.group(1))
+    if '=' in bound.group(0) and len(symbol) == 1:
+        symbol += '='
+    pk = next(key for key, value in _OPERATOR_SYMBOLS.items()
+              if value == symbol and key.isdigit())
+    return Concept.objects.filter(
+        pk=pk, standard_concept='S', invalid_reason__isnull=True).first()
+
+
+def _remember_crab_bounds(ranges_out, field, measurement, value, unit_code,
+                          exact_value=None):
+    """Keep the winning result's own reference bounds beside its exact value.
+
+    Kept for the CRAB threshold inputs: the IMWG relative arms and creatinine.
+    A row that states an inequality is not a result: its number is a bound, so
+    the reference range is not paired with it. A bound the converter cannot
+    read or that is negative is dropped, leaving that side unknown rather than
+    a universal value. ``value`` is the stored canonical for backward
+    compatibility when no unrounded converted value is supplied.
     """
     if ranges_out is None or value is None:
         return
-    if field not in _CRAB_RELATIVE_LOW and field not in _CRAB_RELATIVE_HIGH:
+    if (field not in _CRAB_RELATIVE_LOW
+            and field not in _CRAB_RELATIVE_HIGH
+            and field not in _CRAB_PAIR_FIELDS):
         return
     if _operator_is_bounded(measurement):
         return
+    if field in _CRAB_RELATIVE_LOW or field in _CRAB_RELATIVE_HIGH:
+        low = _crab_bound(field, measurement.range_low, unit_code)
+        high = _crab_bound(field, measurement.range_high, unit_code)
+    else:
+        low = high = None
     ranges_out[field] = (
-        Decimal(str(value)),
-        _crab_bound(field, measurement.range_low, unit_code),
-        _crab_bound(field, measurement.range_high, unit_code),
+        Decimal(str(exact_value if exact_value is not None else value)),
+        low,
+        high,
     )
 
 
@@ -309,13 +688,17 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 69
+DERIVATION_VERSION = 79
 
 # Sentinels for "no projection provided this refresh". Direct callers of
 # _compute_derived_fields (unit tests, legacy call sites) and recompute did not
 # have a chance to attach the FLC pair/component, so they keep the old fallback.
 _FLC_PAIR_UNSET = object()
 _FLC_COMPONENT_UNSET = object()
+
+# Therapy-line assertions the FHIR import stores as Measurement rows.
+_THERAPY_INTENT_CODE = '104803-2'          # Therapeutic intent [Interpretation]
+_DISCONTINUATION_REASON_CODE = '64882-4'   # Reason stopped [PhenX]
 
 # These PatientRecord columns are projections of PersonLanguageSkill, never
 # independent edits. Older PATCH requests could mark them as user-edited and
@@ -345,21 +728,11 @@ RECORD_ONLY_ANSWER_FIELDS = frozenset({
     'measurable_disease_iwcll',
 })
 
-PATIENT_RECORD_OMOP_MAPPED_FIELDS = frozenset(_OMOP_DERIVED_FIELDS) | frozenset({
-    # DOB precision is projected from Person's partial birth-date components,
-    # alongside the date itself; neither is an unmapped clinical attribute.
-    'date_of_birth', 'date_of_birth_precision', 'gender', 'race', 'race_other_detail',
-    'ethnicity', 'languages_skills',
-    'country', 'region', 'city', 'postal_code', 'latitude', 'longitude',
-    # Flattened language capabilities (#827). Derived from PersonLanguageSkill
-    # by _flatten_language_capabilities, so they are read-only over the API:
-    # a PATCH would be silently overwritten by the next refresh.
-    'english_speak', 'english_read', 'english_write', 'english_understand',
-    'spanish_speak', 'spanish_read', 'spanish_write', 'spanish_understand',
-    # These are populated by section extractors but are not cleared before a
-    # refresh (mostly because they carry structured / negative findings). They
-    # nevertheless originate from OMOP facts and must not become writable
-    # projection exceptions merely because they are absent from the reset list.
+# Populated by section extractors but not cleared before a refresh (mostly
+# because they carry structured / negative findings). They nevertheless
+# originate from OMOP facts and must not become writable projection exceptions
+# merely because they are absent from the reset list.
+EXTRACTOR_FILLED_NOT_CLEARED_FIELDS = frozenset({
     'autoimmune_cytopenias_refractory_to_steroids',
     'clonal_b_lymphocyte_count', 'clonal_bone_marrow_b_lymphocytes',
     'concomitant_medication_details',
@@ -370,10 +743,14 @@ PATIENT_RECORD_OMOP_MAPPED_FIELDS = frozenset(_OMOP_DERIVED_FIELDS) | frozenset(
     'measurable_disease_imwg', 'measurable_disease_iwcll',
     'protein_expressions', 'richter_transformation', 'tobacco_use_details',
     'tp53_disruption',
-    # These clinical projection columns include pending OMOP derivations.
-    # API editability is determined by the write descriptor; this registry
-    # records derivation coverage. See field_concept_mapping_architecture.md and
-    # docs/patient-record-first-writes.md.
+})
+
+# Clinical projection columns whose OMOP derivation is pending: no extractor
+# fills them, so a stored value is whatever was entered or imported.
+# API editability is determined by the write descriptor; this registry
+# records derivation coverage. See field_concept_mapping_architecture.md and
+# docs/patient-record-first-writes.md.
+PENDING_DERIVATION_FIELDS = frozenset({
     'no_other_active_malignancies', 'preexisting_conditions', 'myeloma_type',
     'progression', 'condition_code_icd_10', 'condition_code_snomed_ct',
     # Current-diagnosis myeloma-related disorders (#5521). User-entered, never
@@ -416,21 +793,36 @@ PATIENT_RECORD_OMOP_MAPPED_FIELDS = frozenset(_OMOP_DERIVED_FIELDS) | frozenset(
     'disease_management', 'disease_status', 'care_setting',
 })
 
+PATIENT_RECORD_OMOP_MAPPED_FIELDS = frozenset(_OMOP_DERIVED_FIELDS) | frozenset({
+    # DOB precision is projected from Person's partial birth-date components,
+    # alongside the date itself; neither is an unmapped clinical attribute.
+    'date_of_birth', 'date_of_birth_precision', 'gender', 'race', 'race_other_detail',
+    'ethnicity', 'languages_skills',
+    'country', 'region', 'city', 'postal_code', 'latitude', 'longitude',
+    # Flattened language capabilities (#827). Derived from PersonLanguageSkill
+    # by _flatten_language_capabilities, so they are read-only over the API:
+    # a PATCH would be silently overwritten by the next refresh.
+    'english_speak', 'english_read', 'english_write', 'english_understand',
+    'spanish_speak', 'spanish_read', 'spanish_write', 'spanish_understand',
+}) | EXTRACTOR_FILLED_NOT_CLEARED_FIELDS | PENDING_DERIVATION_FIELDS
+
 
 # LOINC code → (PatientRecord field name, coercion function)
 #
 # The checked-in inventory of lab fields the extractor derives from OMOP
 # Measurement rows, and the seed for the curation tables: migration 0240 loads
 # every field here as a FieldConceptMapping from field_curation_v1.json, 0285
-# approves the alias codes as SourceCodeConceptMapping rows, and 0327 approves
-# what was still proposed. Routing at derivation time reads those tables
-# (``resolve_lab_code_fields``); this table decides a field's codes only while
-# the field has no approved, concept-resolved mapping -- a fresh install before
-# Athena loads, or a test database built without migrations. The cast per
+# approves the alias codes as SourceCodeConceptMapping rows, 0327 approves what
+# was still proposed, and 0432 attaches the molar codes as additional concepts.
+# Routing at derivation time reads those tables (``resolve_lab_code_fields``);
+# this table decides a field's codes only while the field has no approved,
+# concept-resolved mapping -- a fresh install before Athena loads, or a test
+# database built without migrations. The cast per
 # field lives only here (``_LAB_FIELD_CASTS``).
 _LOINC_LAB_FIELDS = {
     # CBC
     '718-7':   ('hemoglobin_g_dl',               float),
+    '59260-0': ('hemoglobin_g_dl',               float),  # Hemoglobin [Moles/volume] in Blood
     '20570-8': ('hematocrit_percent',             float),
     '6690-2':  ('wbc_count_thousand_per_ul',      float),
     '789-8':   ('rbc_million_per_ul',             float),
@@ -443,8 +835,14 @@ _LOINC_LAB_FIELDS = {
     # CMP
     '17861-6': ('serum_calcium_mg_dl',            float),
     '49765-1': ('serum_calcium_mg_dl',            float),  # mCODE: Calcium in Blood
+    '2000-8':  ('serum_calcium_mg_dl',            float),  # Calcium [Moles/volume] in Serum or Plasma
+    '17863-2': ('ionized_calcium_mg_dl',          float),  # Calcium.ionized [Mass/volume] in Serum or Plasma
+    '1995-0':  ('ionized_calcium_mg_dl',          float),  # Calcium.ionized [Moles/volume] in Serum or Plasma
+    '46099-8': ('albumin_corrected_serum_calcium_mg_dl', float),  # Calcium corrected for albumin [Mass/volume] in Serum or Plasma
+    '29265-6': ('albumin_corrected_serum_calcium_mg_dl', float),  # Calcium corrected for albumin [Moles/volume] in Serum or Plasma
     '2160-0':  ('serum_creatinine_mg_dl',         float),
     '38483-4': ('serum_creatinine_mg_dl',         float),  # mCODE: Creatinine in Blood
+    '14682-9': ('serum_creatinine_mg_dl',         float),  # Creatinine [Moles/volume] in Serum or Plasma
     '2164-2':  ('creatinine_clearance_ml_min',    float),
     '62238-1': ('egfr_ml_min_173m2',              float),
     '33914-3': ('egfr_ml_min_173m2',              float),  # mCODE: eGFR CKD-EPI
@@ -494,7 +892,8 @@ _LOINC_LAB_FIELDS = {
     # emits 36916-5 / 33944-0. CAUTION: 36916-5 is kappa and 33944-0 is lambda.
     '51435-6': ('monoclonal_protein_serum',       float),  # M-protein band 1, SPEP
     '33358-3': ('monoclonal_protein_serum',       float),  # M-protein, SPEP (3046299)
-    '32730-5': ('monoclonal_protein_urine',       float),  # Urine M-spike 24h
+    # 32730-5, the demo generator's old urine M-spike code, is not a LOINC code;
+    # migration 0385 recoded its rows to 42482-0.
     '42482-0': ('monoclonal_protein_urine',       float),  # Approved FCM destination
     '36916-5': ('kappa_flc',                      Decimal),  # Kappa FLC, Serum (3034860)
     '80515-0': ('kappa_flc',                      Decimal),  # Kappa FLC by nephelometry
@@ -543,6 +942,8 @@ _FLC_FIELDS = frozenset({'kappa_flc', 'lambda_flc'})
 # test_no_canonical_is_listed_twice guards the shape.
 _LAB_FIELD_ALIASES = {
     'serum_calcium_mg_dl':    ['calcium_mg_dl', 'serum_calcium_level'],
+    'ionized_calcium_mg_dl':  ['ionized_calcium_level'],
+    'albumin_corrected_serum_calcium_mg_dl': ['albumin_corrected_serum_calcium_level'],
     'serum_creatinine_mg_dl': ['creatinine_mg_dl', 'serum_creatinine_level'],
     'egfr_ml_min_173m2':      ['egfr', 'estimated_glomerular_filtration_rate'],
     'bun_mg_dl':              ['blood_urea_nitrogen'],
@@ -606,9 +1007,13 @@ _SOURCE_VALUE_LAB_FIELDS = {
     'Lymphocytes [#/volume] in Blood':            'alc_thousand_per_ul',
     'Monocytes [#/volume] in Blood':              'amc_thousand_per_ul',
     'Calcium [Mass/volume] in Serum or Plasma':   'serum_calcium_mg_dl',
+    'Calcium.ionized [Mass/volume] in Serum or Plasma': 'ionized_calcium_mg_dl',
+    'Calcium [Mass/volume] corrected for albumin in Serum or Plasma': 'albumin_corrected_serum_calcium_mg_dl',
     # Short aliases used by the FHIR bundle generator
     'Serum Calcium':                              'serum_calcium_mg_dl',
     'Calcium':                                    'serum_calcium_mg_dl',
+    'Ionized Calcium':                            'ionized_calcium_mg_dl',
+    'Albumin-Corrected Serum Calcium':            'albumin_corrected_serum_calcium_mg_dl',
     'Creatinine [Mass/volume] in Serum or Plasma': 'serum_creatinine_mg_dl',
     'Serum Creatinine':                           'serum_creatinine_mg_dl',
     'Creatinine':                                 'serum_creatinine_mg_dl',
@@ -696,42 +1101,57 @@ def resolve_lab_code_fields(
     The curation tables are the authority (#1796): an approved, concept-resolved
     FieldConceptMapping decides which code feeds each field in ``LAB_FIELDS``,
     and approved global SourceCodeConceptMapping LOINC aliases whose target is
-    that mapping's concept add further codes for it. ``_LOINC_LAB_FIELDS``
+    that mapping's concept add further codes for it, as do the mapping's
+    approved additional LOINC concepts (#3008), whose rows keep their own
+    concept. Those are read only for the columns in ``_CRAB_LAB_FIELDS``, whose
+    readers take the unit from the row, and only when they are not limited to
+    one source's spelling, which a code cannot express. ``_LOINC_LAB_FIELDS``
     supplies a field only while it has no such mapping: a fresh install before
     Athena loads (migration 0240 seeds the rows with no concept), or a test
     database built without migrations.
 
     With ``measurements`` given, the tables are not queried for a person
-    without a LOINC-coded numeric Measurement, so unrelated measurements do not
+    without a LOINC-coded Measurement that states a number, so unrelated ones do not
     raise the full-refresh query budget (#541); the table alone answers.
     """
     code_fields = dict(_LOINC_LAB_FIELDS)
     if measurements is not None and not any(
-        m.value_as_number is not None and (
+        (m.value_as_number is not None or _states_unreadable_result(m)) and (
             getattr(m.measurement_concept, 'vocabulary_id', None) == 'LOINC'
             or bool(_LOINC_CODE_RE.fullmatch(m.measurement_source_value or ''))
         ) for m in measurements
     ):
         return code_fields
-    from omop_core.models import FieldConceptMapping, SourceCodeConceptMapping
+    from django.contrib.postgres.expressions import ArraySubquery
+    from omop_core.models import (
+        FieldConceptMapping, FieldConceptMappingConcept, SourceCodeConceptMapping,
+    )
     # A row's own concept_code column may be blank; the concept's code is the
     # same thing and is never blank, so the field cannot silently route nothing.
     approved = [
-        (field, code or concept_code, concept_id)
-        for field, code, concept_id, concept_code in FieldConceptMapping.objects.filter(
+        (field, code or concept_code, concept_id, extra_codes)
+        for field, code, concept_id, concept_code, extra_codes
+        in FieldConceptMapping.objects.filter(
             field_name__in=LAB_FIELDS,
             status='approved', vocabulary_id='LOINC', omop_table__iexact='measurement',
             concept_id__isnull=False,
-        ).values_list('field_name', 'concept_code', 'concept_id', 'concept__concept_code')
+        ).annotate(extra_codes=ArraySubquery(
+            FieldConceptMappingConcept.objects.filter(
+                Q(source_value='') | Q(source_value=models.F('concept__concept_code')),
+                mapping=models.OuterRef('pk'), status='approved',
+                concept__vocabulary_id='LOINC',
+            ).values('concept__concept_code')
+        )).values_list('field_name', 'concept_code', 'concept_id',
+                       'concept__concept_code', 'extra_codes')
     ]
     if not approved:
         return code_fields
-    mapped = {field for field, _, _ in approved}
+    mapped = {field for field, _, _, _ in approved}
     code_fields = {code: entry for code, entry in code_fields.items()
                    if entry[0] not in mapped}
-    field_by_target = {concept_id: field for field, _, concept_id in approved}
+    field_by_target = {concept_id: field for field, _, concept_id, _ in approved}
     # Every routed field is in LAB_FIELDS, so its cast is in the table.
-    for field, code, _ in approved:
+    for field, code, _, _ in approved:
         code_fields[code] = (field, _LAB_FIELD_CASTS[field])
     for code, target_id in SourceCodeConceptMapping.objects.filter(
         organization_id=None, source_vocabulary_id='LOINC',
@@ -740,6 +1160,10 @@ def resolve_lab_code_fields(
     ).values_list('source_code', 'target_concept_id'):
         field = field_by_target[target_id]
         code_fields[code] = (field, _LAB_FIELD_CASTS[field])
+    for field, _, _, extra_codes in approved:
+        for code in extra_codes if field in _CRAB_LAB_FIELDS else ():
+            # A primary code or an alias already names its own field.
+            code_fields.setdefault(code, (field, _LAB_FIELD_CASTS[field]))
     return code_fields
 
 
@@ -769,6 +1193,10 @@ _LEGACY_LAB_CONCEPT_FIELDS = {
     'creatinine': 'serum_creatinine_level',
     'creatinine in serum': 'serum_creatinine_level',
     'calcium': 'serum_calcium_level',
+    'calcium ionized': 'ionized_calcium_level',
+    'ionized calcium': 'ionized_calcium_level',
+    'calcium corrected for albumin': 'albumin_corrected_serum_calcium_level',
+    'albumin corrected calcium': 'albumin_corrected_serum_calcium_level',
     'bilirubin total': 'serum_bilirubin_level_total',
     'bilirubin.total [mass/volume] in serum or plasma': 'serum_bilirubin_level_total',
     'albumin': 'albumin_level',
@@ -951,6 +1379,10 @@ def _lab_fields_for_measurement(
                 and _legacy_pair_field(legacy) is None
                 and name not in BLOOD_COUNT_CONCEPT_NAMES):
             take(legacy)
+    elif _states_unreadable_result(measurement):
+        crab_field = _crab_lab_field(measurement, code_fields)
+        if crab_field is not None:
+            take(crab_field)
     if (numeric and getattr(concept, 'concept_code', None)
             in _CONCEPT_CODE_LAB_FIELDS):
         fields.add(_CONCEPT_CODE_LAB_FIELDS[getattr(concept, 'concept_code')])
@@ -1018,7 +1450,8 @@ def selected_lab_measurements(
     Measurements that can answer the fields asked about, with the same two
     readings derivation gives them: the unit proof of
     ``_read_values_in_source_units`` (#2249, a value that cannot be shown is not
-    read, nor are the older results of its test) and the cleared-history rows of
+    read, nor are the older results of its test; for a CRAB lab its row still
+    owns the field, #3423) and the cleared-history rows of
     ``without_cleared_history``. The first row that can answer a field decides
     it — the readers' own selection, not a second list of codes (#3030):
     each reader's precedence (see ``_lab_fields_for_measurement``) is applied per
@@ -1047,14 +1480,18 @@ def selected_lab_measurements(
     # It is asked of the stored numbers; derivation asks it of the snapshot,
     # which the unit proof and a clear may have emptied. A patient whose every
     # numeric LOINC result is removed is the one case the two can disagree.
-    loinc_row = (Measurement.objects
-                 .filter(person=person, is_erroneous=False, confidence__isnull=True,
-                         value_as_number__isnull=False)
-                 .filter(Q(measurement_concept__vocabulary_id='LOINC')
-                         | Q(measurement_source_value__regex=LOINC_CODE_PATTERN))
+    loinc_rows = (Measurement.objects
+                  .filter(person=person, is_erroneous=False, confidence__isnull=True)
+                  .filter(Q(measurement_concept__vocabulary_id='LOINC')
+                          | Q(measurement_source_value__regex=LOINC_CODE_PATTERN)))
+    loinc_row = (loinc_rows.filter(value_as_number__isnull=False)
                  .only('measurement_id', 'value_as_number', 'measurement_source_value')
                  .first())
-    code_fields = resolve_lab_code_fields([loinc_row] if loinc_row else [])
+    code_fields = resolve_lab_code_fields(
+        [loinc_row] if loinc_row else
+        loinc_rows.filter(Q(value_as_string__regex=_TEXT_BOUND.pattern)
+                          | Q(value_as_string__regex=_TEXT_NUMBER.pattern))
+        .select_related('measurement_concept'))
     rows = list(Measurement.objects
                 .annotate(concept_name_key=Lower(Trim(
                     'measurement_concept__concept_name')))
@@ -1081,7 +1518,8 @@ def selected_lab_measurements(
                                     'operator_concept')
                     .order_by('-measurement_date', '-measurement_id'))
     _read_values_in_source_units(person, rows)
-    rows = without_cleared_history(rows, 'measurement')
+    rows = _uninformative_last_in_day(
+        without_cleared_history(rows, 'measurement'), code_fields)
     selected: dict[str, Measurement] = {}
     routed_qtcf = None
     concept_qtcf = None
@@ -1110,7 +1548,7 @@ _BEHAVIOR_MEASUREMENT_FIELDS = {
     '72166-2': ('smoking_status', str),
     '63640-7': ('pack_years', float),
     '74013-4': ('alcohol_use', str),
-    '11286-7': ('drinks_per_week', int),
+    '44940-5': ('drinks_per_week', int),  # Alcoholic drinks per week - Reported
     '68516-4': ('exercise_frequency', str),
     '89555-7': ('exercise_minutes_per_week', int),
     '88365-2': ('diet_type', str),
@@ -1123,7 +1561,7 @@ _BEHAVIOR_MEASUREMENT_FIELDS = {
     '45404-1': ('marital_status', str),
     '76513-1': ('insurance_type', str),
     '63512-8': ('number_of_dependents', int),
-    '77243-3': ('annual_household_income', int),
+    '63586-2': ('annual_household_income', int),  # total family income, last year [PhenX]
 }
 
 
@@ -1138,7 +1576,10 @@ _BEHAVIOR_MEASUREMENT_FIELDS = {
 # ``no_*``.
 _ASSERTION_FIELDS = {
     '2106-3': ('pregnancy_test_result_value', 'string'),
-    '8659-8': ('contraceptive_use', 'boolean'),
+    # 8659-8 was a spelling no LOINC release contains; migration 0385 recoded
+    # its rows. contraceptive_use follows its approved mapping (SNOMED 13197004
+    # "Uses contraception").
+    '13197004': ('contraceptive_use', 'boolean'),
     '74014-2': ('caregiver_availability_status', 'boolean'),
     '82593-5': ('no_geographic_exposure_risk', 'inverse_boolean'),
     # Lifestyle and self-assessment answers (#3070, cancerbot#5925). The three
@@ -1169,6 +1610,11 @@ _ASSERTION_FIELDS = {
     '75985-6': ('consent_capability', 'boolean'),
     '75618-3': ('no_mental_health_disorder_status', 'inverse_boolean'),
     '74204-0': ('no_substance_use_status', 'inverse_boolean'),
+    # What migration 0385 (dev) recoded those rows to, before the reviewed
+    # concepts above were chosen: read, never written.
+    'hko:consent-capability': ('consent_capability', 'boolean'),
+    '45420-7': ('no_mental_health_disorder_status', 'inverse_boolean'),  # Mental health history
+    '74204-9': ('no_substance_use_status', 'inverse_boolean'),           # Drug use [NTDS]
     # Locally minted (#785, migrations 0180/0181). No Athena code says which
     # drug class the disease is refractory to, so these are the curated answer
     # to that question. _get_cll_data still infers the same fields from drug
@@ -1201,6 +1647,7 @@ _ASSERTION_DETAIL_FIELDS = {
     '424848002': 'substance_use_details',
     # Legacy alias (#5925), same row shape.
     '74204-0': 'substance_use_details',
+    '74204-9': 'substance_use_details',
     '82593-5': 'geographic_exposure_risk_details',
 }
 
@@ -1348,6 +1795,9 @@ class OmopSnapshot:
     # (and suppress a legacy questionnaire answer, #3070 follow-up).
     assertion_rows: list | None = None
     cancer_detail_rows: list = dataclasses.field(default_factory=list, compare=False)
+    # Set only by provenance (#3081): field -> the rows an extractor took its
+    # value from. None during derivation, so tracing costs a refresh nothing.
+    trace: dict | None = dataclasses.field(default=None, compare=False)
     # Per-refresh memo of the LOINC → lab field routing (``_lab_routing``).
     lab_routing_cache: dict = dataclasses.field(default_factory=dict, compare=False)
     # Per-refresh memo of the SLiM scan's per-criterion answer, shared by the
@@ -1359,6 +1809,17 @@ class OmopSnapshot:
     # Per-refresh memo of the grade rows toxicity_grade is read from, asked for
     # by the section extractor and by the curated pass (#3142).
     toxicity_grade_cache: dict = dataclasses.field(default_factory=dict, compare=False)
+    # Per-refresh memo of which device holds each wearable code in the patient's
+    # inventory (``_wearable_device_owner``). It does not depend on which rows a
+    # snapshot holds, so the provisional pass's views share it (``dataclasses.replace``
+    # keeps the dict) and the inventory is read once however often they are derived.
+    wearable_owner_cache: dict = dataclasses.field(default_factory=dict, compare=False)
+
+
+def _trace(snapshot: OmopSnapshot, field: str, *rows) -> None:
+    """Record which rows *field* was read from, when provenance asks."""
+    if getattr(snapshot, 'trace', None) is not None:
+        snapshot.trace[field] = tuple(row for row in rows if row is not None)
 
 
 def _first_by_code(snapshot: OmopSnapshot, code: str, table: str = 'measurement'):
@@ -1454,6 +1915,9 @@ def _read_values_in_source_units(person, measurements):
         value = None if test in blocked else value_in_source_unit(measurement)
         if value is None and measurement.value_as_number is not None:
             unknown += 1
+            # The field's other codes are other tests here; the readers of
+            # CRAB's labs stop at this row for them too (#3423).
+            measurement.value_unproven = test not in blocked
             blocked.add(test)
         # The bounds were stored in the same unit as the value; restore both
         # before the value is replaced (#3101 review).
@@ -1554,7 +2018,7 @@ def _build_snapshot(person: Person) -> OmopSnapshot:
     )
     procedures = list(
         ProcedureOccurrence.objects
-        .filter(person=person)
+        .filter(person=person, is_erroneous=False)
         .select_related('procedure_concept')
         .order_by('-procedure_date')
     )
@@ -1948,6 +2412,7 @@ def refresh_patient_record(person: Person) -> PatientRecord:
         lab_derived_fields = set()
         lab_dates = {}
         lab_ranges = {}
+        lab_unusable = set()
         performance_facts = {}
         for section_fn in _section_readers():
             if section_fn is _get_laboratory_data:
@@ -1955,7 +2420,8 @@ def refresh_patient_record(person: Person) -> PatientRecord:
                 # fact per field; a newer import retires an older pending pair
                 # (#2426) without re-implementing those rules here.
                 section_values = _get_laboratory_data(
-                    person, snapshot, dates_out=lab_dates, ranges_out=lab_ranges)
+                    person, snapshot, dates_out=lab_dates, ranges_out=lab_ranges,
+                    unusable_out=lab_unusable)
                 lab_derived_fields = set(section_values)
             elif section_fn is _get_performance_data:
                 # Its ECOG fact is handed to the curated pass below, so a mapped
@@ -2200,13 +2666,22 @@ def refresh_patient_record(person: Person) -> PatientRecord:
                 MEETS_SLIM_INPUT_FIELDS
                 & set(patient_info.user_edited_fields or ())
             ),
-            # A stated CRAB result (an 89599-5 fact or an approved mapping)
-            # stands. Otherwise the verdict comes from the record's final
-            # inputs, after pending edits and source pairs are settled, with
-            # the rule an edit uses (#2480).
+            # A stated CRAB result (a hko:meets-crab-criteria fact or an
+            # approved mapping) stands. Otherwise the verdict comes from the
+            # record's final inputs, after pending edits and source pairs are
+            # settled, with the rule an edit uses (#2480).
             derive_crab=patient_info.meets_crab is None,
             crab_reference_ranges=lab_ranges,
             slim_components=slim_components,
+            calcium_import_dates={
+                _CHEMISTRY_PAIRS[_SERUM_CALCIUM_FIELD]['value']:
+                    lab_dates.get(_SERUM_CALCIUM_FIELD),
+                _CHEMISTRY_PAIRS[_ALBUMIN_FIELD]['value']:
+                    lab_dates.get(_ALBUMIN_FIELD),
+            },
+            calcium_reported_unusable=(
+                _CORRECTED_CALCIUM_FIELD in lab_unusable
+            ),
         )
         if retired_values:
             write_record_revisions(record, retired_values, changed_by='system')
@@ -2242,7 +2717,11 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
                                     presence_trigger_fields=None,
                                     combined_trigger_fields=None,
                                     imwg_flc_component=_FLC_COMPONENT_UNSET,
-                                    imwg_trigger_fields=None) -> PatientRecord:
+                                    imwg_trigger_fields=None,
+                                    derive_calcium_correction=True,
+                                    calcium_import_dates=None,
+                                    calcium_reported_unusable=False,
+                                    calcium_authored_fields=None) -> PatientRecord:
     """Save aliases and calculations from the current record without reading OMOP facts.
 
     This does not advance derived_at/version: those describe the last full
@@ -2416,6 +2895,92 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
                 dependency_changed.add(canonical)
             chemistry_pair_authoritative_canonicals.add(canonical)
 
+    # A direct edit of total calcium or albumin, or clearing the reported
+    # corrected value, recomputes corrected calcium on the record itself. A
+    # formula falls back only to a pair of results collected on the same day:
+    # the pending pair dates are that evidence, and a single save that authored
+    # both canonical entries is the legacy undated case. A reported corrected
+    # value (the source pair or a canonical import) always wins.
+    calcium_changed_fields = (
+        set(changed_fields) if calcium_authored_fields is None
+        else set(calcium_authored_fields)
+    ) - set(pair_derived)
+    corrected_canonical_import = (
+        _CORRECTED_CALCIUM_FIELD in calcium_changed_fields
+        and _CORRECTED_CALCIUM_FIELD not in pair_derived)
+    calcium_canonical_fields = {
+        _SERUM_CALCIUM_FIELD, _ALBUMIN_FIELD, _CORRECTED_CALCIUM_FIELD,
+        _CHEMISTRY_PAIRS[_SERUM_CALCIUM_FIELD]['value'],
+        _CHEMISTRY_PAIRS[_SERUM_CALCIUM_FIELD]['unit'],
+        _CHEMISTRY_PAIRS[_ALBUMIN_FIELD]['value'],
+        _CHEMISTRY_PAIRS[_ALBUMIN_FIELD]['unit'],
+        _CORRECTED_CALCIUM_PAIR,
+        _CHEMISTRY_PAIRS[_CORRECTED_CALCIUM_FIELD]['unit'],
+    }
+    calcium_formula_inputs = calcium_canonical_fields - {
+        _CHEMISTRY_PAIRS[_CORRECTED_CALCIUM_FIELD]['unit'],
+    }
+    calcium_touched = bool(
+        calcium_changed_fields & calcium_formula_inputs
+        or (calcium_import_dates is not None
+            and pending_fields & calcium_formula_inputs))
+    if (derive_calcium_correction and calcium_touched
+            and not corrected_canonical_import
+            and not calcium_reported_unusable
+            and _CORRECTED_CALCIUM_FIELD not in pending_fields
+            and getattr(patient_info, _CORRECTED_CALCIUM_PAIR, None) is None):
+        pending_sources = {
+            source for source, spec in _CHEMISTRY_PAIRS.items()
+            if spec['value'] in pending_aliases
+        } | {
+            source for source in (pending_fields & _SOURCE_PAIR_FIELDS)
+        }
+        pair_dates = {
+            source: day for source, day in _stored_pair_dates(patient_info).items()
+            if source in pending_aliases
+        }
+        entered_default = _entry_default_pair_sources(patient_info)
+        imported_dates = calcium_import_dates or {}
+        total_source = _CHEMISTRY_PAIRS[_SERUM_CALCIUM_FIELD]['value']
+        albumin_source = _CHEMISTRY_PAIRS[_ALBUMIN_FIELD]['value']
+        total_day = (None if total_source in entered_default
+                     else pair_dates.get(total_source))
+        if (total_day is None and total_source not in entered_default
+                and total_source not in pending_aliases
+                and _SERUM_CALCIUM_FIELD not in pending_fields):
+            total_day = imported_dates.get(total_source)
+        albumin_day = (None if albumin_source in entered_default
+                       else pair_dates.get(albumin_source))
+        if (albumin_day is None and albumin_source not in entered_default
+                and albumin_source not in pending_aliases
+                and _ALBUMIN_FIELD not in pending_fields):
+            albumin_day = imported_dates.get(albumin_source)
+        if total_day is not None or albumin_day is not None:
+            same_day = total_day is not None and total_day == albumin_day
+        else:
+            same_day = bool(
+                calcium_changed_fields & {
+                    _SERUM_CALCIUM_FIELD, total_source,
+                    _CHEMISTRY_PAIRS[_SERUM_CALCIUM_FIELD]['unit'],
+                }
+                and calcium_changed_fields & {
+                    _ALBUMIN_FIELD, albumin_source,
+                    _CHEMISTRY_PAIRS[_ALBUMIN_FIELD]['unit'],
+                }
+            )
+        calculated = (
+            corrected_calcium_from_pair(
+                getattr(patient_info, _SERUM_CALCIUM_FIELD, None),
+                getattr(patient_info, _ALBUMIN_FIELD, None),
+            )
+            if same_day else None
+        )
+        if not same_number(
+                getattr(patient_info, _CORRECTED_CALCIUM_FIELD, None),
+                calculated):
+            setattr(patient_info, _CORRECTED_CALCIUM_FIELD, calculated)
+            dependency_changed.add(_CORRECTED_CALCIUM_FIELD)
+
     # The same rule for the cell-count source pairs: the trial row edits
     # cells/µL (`absolute_neutrophile_count`, ...), and the canonical
     # thousands/µL column must follow it rather than the inverse.
@@ -2480,6 +3045,15 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
             aliases = [alias for alias in aliases
                        if alias != _CHEMISTRY_PAIRS[canonical]['value']]
         retire_aliases = canonical in changed_fields and canonical not in pair_derived
+        skip_chemistry_units = False
+        if (canonical == _CORRECTED_CALCIUM_FIELD
+                and getattr(patient_info, _CORRECTED_CALCIUM_PAIR, None) is None
+                and not retire_aliases
+                and _CORRECTED_CALCIUM_FIELD not in pending_fields):
+            # A formula-derived corrected calcium is a read-model only; it is
+            # not a reported lab pair and must not start masquerading as one.
+            aliases = []
+            skip_chemistry_units = True
         if retire_aliases:
             # A new canonical edit supersedes an older pending edit to a field
             # that is now an alias — including the alias's chosen unit, which
@@ -2498,7 +3072,11 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
         for alias in aliases:
             if alias not in pending_aliases:
                 setattr(patient_info, alias, _lab_alias_value(canonical, value))
-        if not any(alias in pending_aliases for alias in aliases):
+        if skip_chemistry_units:
+            unit_field = _CHEMISTRY_PAIRS[_CORRECTED_CALCIUM_FIELD]['unit']
+            if unit_field not in pending_aliases:
+                setattr(patient_info, unit_field, None)
+        elif not any(alias in pending_aliases for alias in aliases):
             unit_updates = _lab_alias_units(canonical, value)
             if canonical == CREATININE_CANONICAL and creatinine_pair_authoritative:
                 # The pair owns its own unit; only the ordinary alias is updated.
@@ -2546,7 +3124,15 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
                 and patient_info.hr_status == _legacy_derive_hr_status(
                     previous_er, previous_pr)
             )
-            if not stale_legacy_hr:
+            # Records below version 71 may hold a raw receptor label whose
+            # old normalization derived this HR verdict; do not mistake it
+            # for an explicit assessment when an edit makes it inconclusive.
+            stale_pre_contract_hr = (
+                patient_info.derivation_version < 71
+                and patient_info.hr_status == _legacy_pre_contract_derive_hr_status(
+                    previous_er, previous_pr)
+            )
+            if not stale_legacy_hr and not stale_pre_contract_hr:
                 explicit_hr = patient_info.hr_status
     for result, inputs in {
         'hr_status': {'estrogen_receptor_status', 'progesterone_receptor_status'},
@@ -2616,7 +3202,7 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
         pending.discard('bone_lesion_presence')
         patient_info.user_edited_fields = sorted(pending)
     clearance = _stored_decimal(patient_info.creatinine_clearance_ml_min, 1)
-    crab_triggers = MEETS_CRAB_INPUT_FIELDS
+    crab_triggers = _CRAB_INPUT_TRIGGERS
     if clearance is not None and clearance > 0:
         # A usable recorded clearance decides the renal arm; an eGFR edit
         # cannot move the verdict, so it must not overwrite a stated CRAB fact
@@ -2631,8 +3217,13 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
         if crab_reference_ranges is not None:
             bounds = crab_reference_ranges
         # A typed value carries no reference range: drop the old result's
-        # bound rather than let an equal number adopt it later.
-        cleared = (set(changed_fields) | _pending_crab_fields(patient_info))
+        # bound rather than let an equal number adopt it later. An autosave
+        # echo or date-only correction of an unchanged value is not an edit
+        # and keeps its exact evidence; a pending pair with a changed value
+        # is in the trigger set itself.
+        cleared = {
+            _CRAB_PAIR_TRIGGER_FIELDS.get(name, name) for name in triggers
+        }
         if cleared.intersection(bounds):
             bounds = {field: entry for field, entry in bounds.items()
                       if field not in cleared}
@@ -2834,8 +3425,10 @@ def _get_demographics(person: Person, snapshot: OmopSnapshot = None) -> dict:
 
     if snapshot.death:
         data['death_date'] = snapshot.death.death_date
+        _trace(snapshot, 'death_date', snapshot.death)
     assertion = snapshot.death_date_assertion
     if assertion is not None:
+        _trace(snapshot, 'death_date', assertion)
         from omop_core.services.omop_projection import CLEAR_VALUE
         if assertion.value_source_value == CLEAR_VALUE:
             data['death_date'] = None
@@ -2987,21 +3580,24 @@ _category_titles_cache: dict[str, str] | None = None
 
 
 def _category_titles() -> dict[str, str]:
-    """Return {code: label} from DiseaseCategoryChoice, cached for the process.
+    """Return published {code: label} from DiseaseCategoryChoice, cached.
 
-    Merges the hardcoded fallback with database rows so that the original five
-    categories always resolve even when the table is empty (e.g. test databases
-    running with --no-migrations).
+    The hardcoded fallback applies only when the managed table is empty (e.g.
+    test databases running with --no-migrations). An all-unpublished managed
+    table yields an empty map rather than reviving legacy labels.
     """
     global _category_titles_cache
     if _category_titles_cache is not None:
         return _category_titles_cache
-    result = dict(_CATEGORY_TITLES_FALLBACK)
     try:
         from omop_core.models import DiseaseCategoryChoice
-        result.update(DiseaseCategoryChoice.objects.values_list('code', 'label'))
+        rows = list(DiseaseCategoryChoice.objects.values_list('code', 'label', 'published'))
+        if rows:
+            result = {code: label for code, label, published in rows if published}
+        else:
+            result = dict(_CATEGORY_TITLES_FALLBACK)
     except DatabaseError:
-        pass  # Table may not exist during early migrations
+        result = dict(_CATEGORY_TITLES_FALLBACK)  # Table may not exist during early migrations
     _category_titles_cache = result
     return _category_titles_cache
 
@@ -3430,9 +4026,11 @@ def _get_disease_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
             raw_name = concept_name or src or ''
         if raw_name:
             data['disease'] = _canonicalize_disease(raw_name)
+            _trace(snapshot, 'disease', cancer_condition)
         if cancer_condition.condition_start_date:
             data['diagnosis_date'] = cancer_condition.condition_start_date
             data['diagnosis_date_precision'] = 'day'
+            _trace(snapshot, 'diagnosis_date', cancer_condition)
 
     # Any condition for diagnosis_date fallback (earliest)
     if 'diagnosis_date' not in data:
@@ -3442,6 +4040,7 @@ def _get_disease_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
             earliest = min(dated, key=lambda c: c.condition_start_date)
             data['diagnosis_date'] = earliest.condition_start_date
             data['diagnosis_date_precision'] = 'day'
+            _trace(snapshot, 'diagnosis_date', earliest)
 
     # condition_clinical_status — from condition_status_concept
     # snapshot.conditions is -start_date ordered, so first is most recent
@@ -3449,17 +4048,21 @@ def _get_disease_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
 
     # With a cancer, its own status: a later, unrelated condition (a resolved
     # infection, say) says nothing about it.
-    status = condition_clinical_status(cancer_condition or most_recent_condition)
+    status_row = cancer_condition or most_recent_condition
+    status = condition_clinical_status(status_row)
     if not status:
         rows = snapshot.obs_by_source.get(SAMPLE_DISEASE_STATUS_SOURCE_VALUE, ())
-        status = next((o.value_as_string for o in rows if meaningful_disease_status(o.value_as_string)), None)
+        status_row = next((o for o in rows if meaningful_disease_status(o.value_as_string)), None)
+        status = status_row.value_as_string if status_row else None
     if status:
         data['condition_clinical_status'] = status
+        _trace(snapshot, 'condition_clinical_status', status_row)
 
     # disease_slug — machine-readable ID derived from disease name
     disease_name = data.get('disease', '')
     if disease_name:
         data['disease_slug'] = _disease_name_to_slug(disease_name)
+        _trace(snapshot, 'disease_slug', cancer_condition)
 
     # Every cancer on the record, primary first, so a patient with two cancers
     # is found under both (#2182). Same cancers the primary is chosen from.
@@ -3488,7 +4091,12 @@ _DESCENDANT_CACHE: dict[tuple[str, str], set[int] | None] = {}
 
 
 def clear_descendant_cache() -> None:
-    """Clear the SNOMED descendant cache (for tests)."""
+    """Clear the SNOMED descendant cache.
+
+    Called by vocabulary loaders after a successful load so that the next
+    derivation reads fresh hierarchy from the database.  Also called by
+    tests between cases to prevent cross-test pollution.
+    """
     _DESCENDANT_CACHE.clear()
 
 
@@ -3506,7 +4114,10 @@ def _snomed_descendant_ids(root_code: str, domain_id: str) -> set[int] | None:
     than treating an incomplete vocabulary load as a negative finding.
 
     Results are cached at module level because the SNOMED hierarchy is static
-    within a vocabulary release.
+    within a vocabulary release.  A miss (vocabulary not yet loaded) is
+    intentionally *not* cached so that a later vocabulary load is picked up
+    without a process restart; ``clear_descendant_cache()`` is called by the
+    vocabulary loaders once the concepts are committed.
     """
     key = (root_code, domain_id)
     if key in _DESCENDANT_CACHE:
@@ -3523,7 +4134,6 @@ def _snomed_descendant_ids(root_code: str, domain_id: str) -> set[int] | None:
         .first()
     )
     if root is None:
-        _DESCENDANT_CACHE[key] = None
         return None
     descendants = set(
         ConceptAncestor.objects.filter(ancestor_concept_id=root.concept_id)
@@ -3609,14 +4219,16 @@ def _get_active_condition_data(person: Person, snapshot: OmopSnapshot = None) ->
         _ACTIVE_CONDITION_ROOT_CODES['active_infection_status']
     )
     if infection_ids is not None:
-        data['active_infection_status'] = any(
-            condition.condition_concept_id in infection_ids
-            for condition in current_conditions
-        )
+        infections = [condition for condition in current_conditions
+                      if condition.condition_concept_id in infection_ids]
+        data['active_infection_status'] = bool(infections)
+        _trace(snapshot, 'active_infection_status', *infections)
 
     malignancies = malignancy_rows(current_conditions)
     if malignancies is not None:
         data['active_malignancies'] = sorted(malignancies)
+        _trace(snapshot, 'active_malignancies',
+               *(row for rows in malignancies.values() for row in rows))
 
     return data
 
@@ -3710,6 +4322,51 @@ def _get_treatment_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     except Exception:
         pass
 
+    # Record-only legacy MRD migration may leave an unparented line-local
+    # status Observation when no Episode exists. Keep that answer readable on
+    # refresh without inventing therapy lines; other line fields still stay
+    # empty when no persisted episode exists.
+    from omop_core.services.mrd_status import normalize_mrd_status
+    unlinked_mrd: dict = {}
+    if snapshot is not None:
+        mrd_rows = [
+            row for row in snapshot.observations
+            if getattr(row, 'observation_event_id', None) is None
+            and (row.observation_source_value or '').startswith('LOT-')
+            and (row.observation_source_value or '').endswith('-mrd-status')
+        ]
+    else:
+        mrd_rows = list(
+            Observation.objects.filter(
+                person=person, is_erroneous=False, confidence__isnull=True,
+                observation_event_id__isnull=True,
+                observation_source_value__startswith='LOT-',
+                observation_source_value__endswith='-mrd-status',
+            ).order_by('observation_date', 'observation_id')
+        )
+    for row in sorted(
+            mrd_rows, key=lambda item: (
+                getattr(item, 'observation_date', None) or date.min,
+                getattr(item, 'observation_id', 0) or 0)):
+        src = row.observation_source_value or ''
+        try:
+            lot_n = int(src.split('-')[1])
+        except (IndexError, ValueError):
+            continue
+        try:
+            status = normalize_mrd_status(row.value_as_string)
+        except ValueError:
+            continue
+        if status:
+            unlinked_mrd[lot_n] = status
+    if 1 in unlinked_mrd:
+        data['first_line_mrd_status'] = unlinked_mrd[1]
+    if 2 in unlinked_mrd:
+        data['second_line_mrd_status'] = unlinked_mrd[2]
+    later_mrd_lots = sorted(k for k in unlinked_mrd if k >= 3)
+    if later_mrd_lots:
+        data['later_mrd_status'] = unlinked_mrd[later_mrd_lots[0]]
+
     # Deliberately leave all first-/second-/later-line fields absent when no
     # persisted episode exists.  refresh_patient_record clears those fields
     # first, so this also removes stale projections after an Episode is deleted.
@@ -3718,10 +4375,7 @@ def _get_treatment_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
 
 # HemOnc regimen→component relationship ids. Direction: concept_id_1 is the
 # HemOnc Regimen concept, concept_id_2 is a component drug concept.
-_COMPONENT_RELATIONSHIP_IDS = (
-    'Has cytotoxic chemo', 'Has targeted therapy', 'Has immunotherapy',
-    'Has steroid tx', 'Has hormonal tx',
-)
+_COMPONENT_RELATIONSHIP_IDS = HEMONC_COMPONENT_RELATIONSHIP_IDS
 
 # Relationships used to level any drug concept to its standard/ingredient
 # forms so consumers (EXACT/SoC) can match by plain concept_id overlap (#189):
@@ -3748,6 +4402,7 @@ def _expand_component_ids(regimen_concept_ids, drug_concept_ids):
 
     The returned set is the union of:
       1. HemOnc components of the regimen(s) via _COMPONENT_RELATIONSHIP_IDS,
+         under the rules in lot_regimens.regimen_components,
       2. the exposure drug concept_ids themselves,
       3. 'Maps to' / 'Has ingredient' targets of (1) and (2) — ingredient leveling,
       4. 'Has ingredient' targets of the 'Maps to' targets from (3), covering
@@ -3761,13 +4416,17 @@ def _expand_component_ids(regimen_concept_ids, drug_concept_ids):
     base = set()
     regimen_ids = {int(r) for r in (regimen_concept_ids or ()) if r}
     if regimen_ids:
-        base.update(
-            ConceptRelationship.objects.filter(
-                _LIVE_EDGE_TO_LIVE_TARGET,
-                concept_1_id__in=regimen_ids,
-                relationship_id__in=_COMPONENT_RELATIONSHIP_IDS,
-            ).values_list('concept_2_id', flat=True)
-        )
+        # Live edges only: a component edge whose target was retired must not
+        # supply a drug (#2764). regimen_components applies the HemOnc
+        # lone-target rule to the same live rows.
+        edges = ConceptRelationship.objects.filter(
+            _LIVE_EDGE_TO_LIVE_TARGET,
+            concept_1_id__in=regimen_ids,
+            relationship_id__in=_COMPONENT_RELATIONSHIP_IDS,
+        ).values_list('concept_1_id', 'relationship_id',
+                      'concept_2__concept_class_id', 'concept_2_id')
+        for components in regimen_components(edges).values():
+            base.update(components)
     base.update(int(d) for d in (drug_concept_ids or ()) if d)
     if not base:
         return set()
@@ -3832,8 +4491,8 @@ def _asserted_line_name(episode):
 # A therapy line's own concept, read when nothing else resolves it (#2760).
 #
 # It carries meaning when it is a real vocabulary concept: valid, not flagged as
-# a classification concept (standard_concept 'C'), and not local (an HK-* or
-# other non-Athena vocabulary, source 'HealthKey', or a local id range). An HK-*
+# a classification concept (standard_concept 'C'), and not local (a phrame-* or
+# other non-Athena vocabulary, source 'HealthKey', or a local id range). A local
 # quarantine concept is a placeholder minted for an unmatched name and must
 # read as unresolved. The standard flag is not the test:
 # a HemOnc Component and a SNOMED substance (cisplatin, 4301188, a catalog
@@ -3856,6 +4515,7 @@ _LINE_IDENTITY_DOMAINS = frozenset({'Drug', 'Procedure'})
 # that has not run `backfill_concept_source --apply`): the same evidence as that
 # command's RULES -- a non-Athena vocabulary, a legacy mint range, or the OHDSI
 # custom range.
+# Migration 0388 renamed the project's own `HK-*` vocabularies to `phrame-*`.
 _LOCAL_VOCABULARIES = frozenset({'LOCAL', 'sct', 'FHIR'})
 _LEGACY_LOCAL_ID_RANGES = ((9_000_000, 9_099_999), (392_021_000, 392_022_000))
 
@@ -3869,7 +4529,7 @@ def _is_vocabulary_concept(concept) -> bool:
     if concept_id >= LOCAL_CONCEPT_MIN_ID or any(lo <= concept_id <= hi for lo, hi in _LEGACY_LOCAL_ID_RANGES):
         return False
     vocabulary_id = getattr(concept, 'vocabulary_id', None) or ''
-    return (not vocabulary_id.startswith('HK-') and vocabulary_id not in _LOCAL_VOCABULARIES
+    return (not vocabulary_id.startswith(('phrame-', 'HK-')) and vocabulary_id not in _LOCAL_VOCABULARIES
             and getattr(concept, 'source', None) != 'HealthKey')
 
 
@@ -4034,7 +4694,7 @@ def _regimen_from_exposures(exposure_ids, de_info_by_id):
     if not infos:
         return 'Unknown', None, None
     for concept_id, vocab_id, name in infos:
-        if concept_id and vocab_id in ('HemOnc', 'HK-Regimen'):
+        if concept_id and vocab_id in ('HemOnc', 'phrame-regimen'):
             return name, concept_id, 'inferred'
     display_names = [name for _, _, name in infos]
     norm_key = {normalize_drug_name(n).lower().strip() for n in display_names}
@@ -4553,6 +5213,65 @@ def _get_treatment_data_from_episodes(person, data, episodes, drug_exposures, sn
     if later_lots:
         data['later_outcome'] = lot_outcomes[later_lots[0]]
 
+    # ── Per-line MRD status from LOT-N-mrd-status Observations (#6151) ────
+    # Stored as a line-local Observation like intent/discontinuation, under
+    # the no-match concept (never LOINC 98847-0, the overall mrd_status code).
+    # A non-empty negative/positive status marks its line received for the
+    # refractory formula; its polarity is never a refractory outcome.
+    from omop_core.services.mrd_status import normalize_mrd_status
+    lot_mrd_statuses: dict = {}
+    mrd_obs = sorted(
+        (o for o in (snapshot.observations if snapshot else [])
+         if (o.observation_source_value or '').startswith('LOT-')
+         and (o.observation_source_value or '').endswith('-mrd-status')
+         and _belongs_to_lines(o, line_ids)),
+        key=lambda o: o.observation_date or date.min,
+    )
+    if not mrd_obs and not snapshot:
+        mrd_obs = (
+            Observation.objects
+            .filter(
+                Q(observation_event_id__isnull=True) | Q(observation_event_id__in=line_ids),
+                person=person,
+                is_erroneous=False,
+                confidence__isnull=True,
+                observation_source_value__startswith='LOT-',
+                observation_source_value__endswith='-mrd-status',
+            )
+            .order_by('observation_date')
+        )
+    for obs in mrd_obs:
+        src = obs.observation_source_value or ''
+        try:
+            lot_n = int(src.split('-')[1])
+        except (IndexError, ValueError):
+            continue
+        if not _of_counted_line(obs, lot_n):
+            continue
+        try:
+            status = normalize_mrd_status(obs.value_as_string)
+        except ValueError:
+            continue
+        if status:
+            lot_mrd_statuses[lot_n] = status  # ordered by date → latest wins
+
+    if 1 in lot_mrd_statuses:
+        data['first_line_mrd_status'] = lot_mrd_statuses[1]
+    if 2 in lot_mrd_statuses:
+        data['second_line_mrd_status'] = lot_mrd_statuses[2]
+    # The flat later slot is authored against the first counted 3L+ line
+    # (line 3 normally), so read it from that same line rather than borrowing
+    # another later line's status. Other later statuses stay per-line in
+    # later_therapies entries.
+    first_later_line = min(
+        (k for k in therapy_line_numbers if k >= 3), default=None)
+    if first_later_line in lot_mrd_statuses:
+        data['later_mrd_status'] = lot_mrd_statuses[first_later_line]
+    for line in data.get('later_therapies', []):
+        status = lot_mrd_statuses.get(line.get('lineNumber'))
+        if status:
+            line['mrd_status'] = status
+
     # ── Per-line progression dates from LOT-N-progression Observations ────
     lot_progression_dates: dict = {}
     progression_obs = sorted(
@@ -4670,9 +5389,13 @@ def _apply_treatment_assertions(data, person, episodes, snapshot: OmopSnapshot =
         if value and line in bounds:
             assertions.append((obs.observation_date, line, match.group(2), value))
 
-    # The FHIR import writes these non-laboratory observations to Measurement.
-    # They are only assigned where the date has one unambiguous line owner.
-    _INTENT_CODES = ('42804-5', '91379-3')
+    # Both FHIR importers write these non-laboratory observations to
+    # Measurement (the bulk importer lists them in MEASUREMENT_LOINC). They
+    # are only assigned where the date has one unambiguous line owner.
+    # 104803-2 is "Therapeutic intent", 64882-4 "Reason stopped"; the codes
+    # read before (42804-5, a fungus culture, and 91379-3, not a LOINC code)
+    # were retired by migration 0385.
+    _INTENT_CODES = (_THERAPY_INTENT_CODE, _DISCONTINUATION_REASON_CODE)
     if snapshot:
         intent_measurements = sorted(
             (m for code in _INTENT_CODES
@@ -4705,7 +5428,7 @@ def _apply_treatment_assertions(data, person, episodes, snapshot: OmopSnapshot =
             continue
         value = _treatment_assertion_value(measurement)
         if value:
-            kind = 'intent' if _measurement_code(measurement) == '42804-5' else 'discontinuation'
+            kind = 'intent' if _measurement_code(measurement) == _THERAPY_INTENT_CODE else 'discontinuation'
             assertions.append((measurement.measurement_date, candidate_lines[0], kind, value))
 
     latest = {}
@@ -4741,6 +5464,10 @@ def _apply_treatment_assertions(data, person, episodes, snapshot: OmopSnapshot =
     data['line_of_therapy'] = str(max(bounds))
 
 
+# The source value the Oura sync used to file the profile's height under.
+PROFILE_HEIGHT_SOURCE = 'oura_height'  # no longer written; rows stored earlier stay
+
+
 def _get_vitals_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     data = {}
     snapshot = snapshot or _build_snapshot(person)
@@ -4759,7 +5486,9 @@ def _get_vitals_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     first_by_code = {}
     for code in codes:
         for m in snapshot.meas_by_code.get(code, ()):
-            if m.value_as_number is not None:
+            # The height typed into a ring's profile is not a measurement: it is
+            # written on every sync day and must not outrank a measured one (#3048).
+            if m.value_as_number is not None and m.measurement_source_value != PROFILE_HEIGHT_SOURCE:
                 first_by_code.setdefault(code, m)
                 break
         if code not in first_by_code:
@@ -4773,6 +5502,9 @@ def _get_vitals_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
         if not measurement:
             continue
         value = float(measurement.value_as_number)
+        _trace(snapshot, {'systolic_bp': 'systolic_blood_pressure',
+                          'diastolic_bp': 'diastolic_blood_pressure',
+                          'heart_rate': 'heartrate'}.get(vital_type, vital_type), measurement)
         if vital_type == 'systolic_bp':
             data['systolic_blood_pressure'] = int(value)
         elif vital_type == 'diastolic_bp':
@@ -4821,11 +5553,21 @@ _GENETIC_MUTATION_LOINCS = {
     '81252-9': None,  # Discrete genetic variant, with linked components.
     '21636-6': 'BRCA1',
     '21640-8': 'BRCA2',   # BRCA2 gene c.6174delT [Presence] in Blood or Tissue
+    '79208-5': 'BRCA2',   # BRCA2 gene mutation analysis limited to known familial mutations (demo generators)
     '21739-8': 'TP53',    # TP53 gene mutations found [Identifier] in Blood or Tissue
     '96970-9': 'TP53',    # TP53 gene deletion and duplication mutation analysis [Identifier] in Blood or Tissue
+    '103680-5': 'TP53',   # TP53 gene full mutation analysis (demo generators)
     '48013-7': 'KRAS',
     '62862-8': 'EGFR',
     '60033-8': 'PIK3CA',  # PIK3CA gene mutations found [Identifier] in Blood or Tissue
+    '60034-6': 'PIK3CA',  # PIK3CA gene targeted mutation analysis (demo generators)
+}
+# The one code the mutation editor writes per gene. Readers accept every code
+# above; the editor must not drift to whichever was added last, so this is
+# explicit rather than inverted from the table.
+_GENETIC_MUTATION_WRITE_LOINCS = {
+    'BRCA1': '21636-6', 'BRCA2': '21640-8', 'TP53': '96970-9',
+    'KRAS': '48013-7', 'EGFR': '62862-8', 'PIK3CA': '60033-8',
 }
 
 # Pathology report fields which have an unambiguous LOINC representation in
@@ -4964,7 +5706,7 @@ def _pdl1_resolved_code(row, concept_attr, source_attr):
 
 
 def _latest_imported_pdl1_clone(snapshot: OmopSnapshot):
-    """``((date, priority, id), answer)`` for the newest imported clone."""
+    """``((date, priority, id), answer, row)`` for the newest imported clone."""
     best = None
     for code in _PDL1_ASSAY_BY_LOINC:
         for rows, table, concept_attr, source_attr, date_attr, id_attr in (
@@ -4996,7 +5738,7 @@ def _latest_imported_pdl1_clone(snapshot: OmopSnapshot):
                 key = (getattr(row, date_attr, None) or date.min, 0,
                        getattr(row, id_attr, 0) or 0)
                 if best is None or key > best[0]:
-                    best = (key, _PDL1_ASSAY_BY_LOINC[row_code])
+                    best = (key, _PDL1_ASSAY_BY_LOINC[row_code], row)
                 break
     return best
 
@@ -5020,7 +5762,7 @@ def _pdl1_local_matches(row, table):
 
 
 def _latest_local_pdl1_assay(snapshot: OmopSnapshot):
-    """``((date, priority, id), answer)`` for the newest local answer or clear.
+    """``((date, priority, id), answer, row)`` for the newest local answer or clear.
 
     A clear carries ``None`` as its answer. Priority 1 makes a direct answer
     win a same-day tie with an imported question, the record-first rule.
@@ -5063,12 +5805,12 @@ def _latest_local_pdl1_assay(snapshot: OmopSnapshot):
                          else row.value_as_number)
                 value = None if value is None else str(value)
             if best is None or key > best[0]:
-                best = (key, value)
+                best = (key, value, row)
     return best
 
 
 def _pdl1_assay_winner(snapshot: OmopSnapshot):
-    """``((date, priority, id), answer)`` for the newest assay evidence."""
+    """``((date, priority, id), answer, row)`` for the newest assay evidence."""
     best = None
     for candidate in (
         _latest_imported_pdl1_clone(snapshot),
@@ -5084,13 +5826,25 @@ def _get_biomarker_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     snapshot = snapshot or _build_snapshot(person)
 
     # Use index lookups instead of building filtered sublists
-    pdl1_test = _first_by_code(snapshot, '83052-1')
+    # A row is found by its concept code, else by a LOINC source value: an
+    # import into an instance whose vocabulary lacks the concept stores it at
+    # concept 0 with the code in measurement_source_value (_measurement_code).
+    # Both are read and the newest wins, so an older row that resolved its
+    # concept does not hide a newer one that did not.
+    def _latest_coded(code):
+        rows = _union_by_code_and_source(snapshot, [code])
+        return max(rows, key=_fact_recency_key) if rows else None
+
+    pdl1_test = _latest_coded('83052-1')
     if pdl1_test:
         data['pd_l1_tumor_cells'] = int(pdl1_test.value_as_number) if pdl1_test.value_as_number else None
+        _trace(snapshot, 'pd_l1_tumor_cells', pdl1_test)
     pdl1_assay = _pdl1_assay_winner(snapshot)
     if pdl1_assay is not None:
         # None is an explicit clear and must clear a demo/profile fallback.
         data['pd_l1_assay'] = pdl1_assay[1]
+        if pdl1_assay[1] is not None:
+            _trace(snapshot, 'pd_l1_assay', pdl1_assay[2])
 
     def _receptor_status(measurement, kind):
         """Return a canonical receptor status from a Measurement row.
@@ -5111,23 +5865,26 @@ def _get_biomarker_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
             return None
         return _normalize_receptor_status(raw, kind)
 
-    er_measurement = _first_by_code(snapshot, '16112-5')
+    er_measurement = _latest_coded('16112-5')
     if er_measurement:
         status = _receptor_status(er_measurement, _RECEPTOR_ER)
         if status:
             data['estrogen_receptor_status'] = status
+            _trace(snapshot, 'estrogen_receptor_status', er_measurement)
 
-    pr_measurement = _first_by_code(snapshot, '16113-3')
+    pr_measurement = _latest_coded('16113-3')
     if pr_measurement:
         status = _receptor_status(pr_measurement, _RECEPTOR_PR)
         if status:
             data['progesterone_receptor_status'] = status
+            _trace(snapshot, 'progesterone_receptor_status', pr_measurement)
 
-    her2_measurement = _first_by_code(snapshot, '48676-1')
+    her2_measurement = _latest_coded('48676-1')
     if her2_measurement:
         status = _receptor_status(her2_measurement, _RECEPTOR_HER2)
         if status:
             data['her2_status'] = status
+            _trace(snapshot, 'her2_status', her2_measurement)
 
     if any(field in data for field in (
             'estrogen_receptor_status', 'progesterone_receptor_status', 'her2_status')):
@@ -5145,30 +5902,38 @@ def _get_biomarker_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     ki67_m = _latest_loinc_measurement(snapshot, '29593-1')
     if ki67_m and ki67_m.value_as_number is not None:
         data['ki67_proliferation_index'] = int(ki67_m.value_as_number)
+        _trace(snapshot, 'ki67_proliferation_index', ki67_m)
 
-    # PD-L1 immune cell percentage — LOINC 83055-4
-    pdl1_ic_m = _first_m('83055-4')
+    # PD-L1 immune cell percentage — LOINC 83055-4, or 105305-7 (area fraction
+    # of PD-L1 expressing immune cells), which the demo generators write
+    pdl1_ic_m = _first_m('83055-4') or _first_m('105305-7')
     if pdl1_ic_m and pdl1_ic_m.value_as_number is not None:
         data['pd_l1_ic_percentage'] = int(pdl1_ic_m.value_as_number)
+        _trace(snapshot, 'pd_l1_ic_percentage', pdl1_ic_m)
 
-    # PD-L1 combined positive score — LOINC 83054-7
-    pdl1_cps_m = _first_m('83054-7')
+    # PD-L1 combined positive score — LOINC 83054-7, or 105303-2 (the CPS
+    # ratio), which the demo generators write
+    pdl1_cps_m = _first_m('83054-7') or _first_m('105303-2')
     if pdl1_cps_m and pdl1_cps_m.value_as_number is not None:
         data['pd_l1_combined_positive_score'] = int(pdl1_cps_m.value_as_number)
+        _trace(snapshot, 'pd_l1_combined_positive_score', pdl1_cps_m)
 
     # Biopsy (Nottingham) grade — LOINC 44648-4
     biopsy_m = _first_m('44648-4')
     if biopsy_m and biopsy_m.value_as_number is not None:
         data['biopsy_grade'] = int(biopsy_m.value_as_number)
+        _trace(snapshot, 'biopsy_grade', biopsy_m)
 
-    # Menopausal status — no reliable LOINC exists (76690-7 was "Sexual
-    # orientation", not menopausal status). Read from Observation only, matched
-    # by concept name containing 'menopaus'.
+    # Menopausal status — SNOMED 276477006 "Menopause finding", the approved
+    # mapping, which the demo generators write too (76690-7, once used, is
+    # "Sexual orientation"); otherwise read from Observation matched by a
+    # concept name containing 'menopaus'.
     menopause_obs = next(
         (obs for obs in snapshot.observations
-         if obs.observation_concept
-         and obs.observation_concept.concept_name
-         and 'menopaus' in obs.observation_concept.concept_name.lower()),
+         if obs.observation_source_value == '276477006'
+         or (obs.observation_concept
+             and obs.observation_concept.concept_name
+             and 'menopaus' in obs.observation_concept.concept_name.lower())),
         None,
     )
     if menopause_obs:
@@ -5177,6 +5942,7 @@ def _get_biomarker_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
             val = menopause_obs.value_as_concept.concept_name
         if val:
             data['menopausal_status'] = val
+            _trace(snapshot, 'menopausal_status', menopause_obs)
 
     # HRD status — Observation concept name containing 'homologous recombination'
     hrd_obs = next(
@@ -5191,6 +5957,7 @@ def _get_biomarker_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
         val = hrd_obs.value_as_string or hrd_obs.value_source_value
         if val:
             data['hrd_status'] = val
+            _trace(snapshot, 'hrd_status', hrd_obs)
 
     # Bone-only metastasis status is a curated assertion (#3068): see
     # 'hko:bone-only-metastasis' in _ASSERTION_FIELDS.
@@ -5211,6 +5978,7 @@ def _get_biomarker_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
             break
     if histologic_measurement and histologic_measurement.value_as_string:
         data['histologic_type'] = histologic_measurement.value_as_string
+        _trace(snapshot, 'histologic_type', histologic_measurement)
         return data
 
     histologic_obs = None
@@ -5238,6 +6006,7 @@ def _get_biomarker_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
         )
     if histologic_obs and histologic_obs.value_as_string:
         data['histologic_type'] = histologic_obs.value_as_string
+        _trace(snapshot, 'histologic_type', histologic_obs)
 
     return data
 
@@ -5365,12 +6134,13 @@ def _get_genomics_pathology_data(person: Person, snapshot: OmopSnapshot = None) 
     return data
 
 
-# 21908-9-riss is a non-standard code the MM generator uses for R-ISS stage
-# (it mis-resolves to an unrelated concept on import, so it is matched by
-# source_value only).
+# R-ISS has no LOINC code: hko:r-iss-stage is a HealthKey concept (migration
+# 0385), matched by source_value like the LOINC staging codes. The MM
+# generator's old spelling '21908-9-riss' was recoded by that migration.
+R_ISS_STAGE_CODE = 'hko:r-iss-stage'
 SAMPLE_STAGE_SOURCE_VALUE = 'sample-patient-stage'
 
-_STAGING_LOINCS = frozenset({'21908-9', '21908-9-riss', '21905-5', '21906-3', '21901-4'})
+_STAGING_LOINCS = frozenset({'21908-9', R_ISS_STAGE_CODE, '21905-5', '21906-3', '21901-4'})
 
 
 #: Answers a staging row may carry that are not a stage: legacy boolean RECIST
@@ -5403,64 +6173,73 @@ def _get_staging_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
             return value.strip()
         return None
 
+    stage_rows = {}   # stage text -> the first row that gave it, for tracing
+
     def _stage_value(loinc_code):
         """Return the best string value for a staging LOINC code (Measurement then Observation)."""
         # Try measurement by concept code, then by source_value
         for m in snapshot.meas_by_code.get(loinc_code, ()):
             val = _stage_row_value(m)
             if val:
+                stage_rows[loinc_code] = m
                 return val
         for m in snapshot.meas_by_source.get(loinc_code, ()):
             val = _stage_row_value(m)
             if val:
+                stage_rows[loinc_code] = m
                 return val
         # Then observation by concept code, then by source_value
         for o in snapshot.obs_by_code.get(loinc_code, ()):
             val = _stage_row_value(o)
             if val:
+                stage_rows[loinc_code] = o
                 return val
         for o in snapshot.obs_by_source.get(loinc_code, ()):
             val = _stage_row_value(o)
             if val:
+                stage_rows[loinc_code] = o
                 return val
         return None
 
-    # Overall stage group. For MM both ISS (21908-9) and R-ISS (21908-9-riss)
+    # Overall stage group. For MM both ISS (21908-9) and R-ISS (hko:r-iss-stage)
     # are recorded; prefer R-ISS as it is the more current MM staging system.
-    stage_val = _stage_value('21908-9-riss') or _stage_value('21908-9')
+    stage_val = _stage_value(R_ISS_STAGE_CODE) or _stage_value('21908-9')
+    stage_row = stage_rows.get(R_ISS_STAGE_CODE) or stage_rows.get('21908-9')
     if not stage_val:
         # Fallback for a dated FHIR Condition.stage assertion which had no
         # standard staging code. This is still an OMOP fact; its distinct
         # source value prevents it being confused with a coded LOINC result.
         fhir_stage_rows = snapshot.obs_by_source.get(FHIR_CONDITION_STAGE_SOURCE_VALUE, ())
-        stage_val = next(
-            (obs.value_as_string for obs in fhir_stage_rows if obs.value_as_string),
-            None,
-        )
+        stage_row = next((obs for obs in fhir_stage_rows if obs.value_as_string), None)
+        stage_val = stage_row.value_as_string if stage_row else None
     if not stage_val:
         sample_stage_rows = snapshot.obs_by_source.get(SAMPLE_STAGE_SOURCE_VALUE, ())
-        stage_val = next((o.value_as_string for o in sample_stage_rows
-                          if o.value_as_string), None)
+        stage_row = next((o for o in sample_stage_rows if o.value_as_string), None)
+        stage_val = stage_row.value_as_string if stage_row else None
     if stage_val:
         # A SNOMED display ("Stage 4 (qualifier value)") is not clinical
         # wording; the record keeps the reviewed label (#2618).
         from omop_core.services.stage_labels import normalise_stage_label
         data['stage'] = normalise_stage_label(stage_val)
+        _trace(snapshot, 'stage', stage_row)
 
     # T stage — LOINC 21905-5
     t_val = _stage_value('21905-5')
     if t_val:
         data['tumor_stage'] = t_val
+        _trace(snapshot, 'tumor_stage', stage_rows.get('21905-5'))
 
     # N stage — LOINC 21906-3
     n_val = _stage_value('21906-3')
     if n_val:
         data['nodes_stage'] = n_val
+        _trace(snapshot, 'nodes_stage', stage_rows.get('21906-3'))
 
     # M (distant metastasis) stage — LOINC 21901-4
     m_val = _stage_value('21901-4')
     if m_val:
         data['distant_metastasis_stage'] = m_val
+        _trace(snapshot, 'distant_metastasis_stage', stage_rows.get('21901-4'))
 
     # Staging modalities — Observation concept name containing 'staging method'
     staging_vals = list(dict.fromkeys(
@@ -5631,11 +6410,23 @@ def _get_bc_clinical_data(person: Person, snapshot: OmopSnapshot = None) -> dict
     snapshot = snapshot or _build_snapshot(person)
     data = {}
 
-    # Peripheral neuropathy CTCAE grade — concept name match
+    # Peripheral neuropathy CTCAE grade — LOINC 75691-6 (the approved mapping),
+    # else a concept whose name says peripheral ... neuropathy
+    def _is_neuropathy_grade(row):
+        code = getattr(row, 'observation_source_value', None) or getattr(row, 'measurement_source_value', None)
+        if code == '75691-6':
+            return True
+        concept = getattr(row, 'observation_concept', None)
+        if concept is None or not concept.concept_name:
+            return False
+        name = concept.concept_name.lower()
+        return concept.concept_code == '75691-6' or ('neuropathy' in name and 'peripheral' in name)
+
+    # The legacy uploader writes every observation to Measurement, the bulk
+    # importer puts 75691-6 in Observation; read both.
     pn_obs = next(
-        (o for o in snapshot.observations
-         if o.observation_concept and o.observation_concept.concept_name
-         and 'peripheral neuropathy' in o.observation_concept.concept_name.lower()),
+        (o for o in list(snapshot.observations) + list(snapshot.meas_by_source.get('75691-6', ()))
+         if _is_neuropathy_grade(o)),
         None,
     )
     if pn_obs and pn_obs.value_as_number is not None:
@@ -5700,6 +6491,8 @@ def _get_behavior_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
         if answer_code in _ANSWER_MAP:
             no_use, details = _ANSWER_MAP[answer_code]
             data['no_tobacco_use_status'] = no_use
+            _trace(snapshot, 'no_tobacco_use_status', obs)
+            _trace(snapshot, 'tobacco_use_details', obs)
             if answer_code == 'LA15920-4':
                 data['tobacco_use_details'] = f'Former smoker, quit {obs.observation_date}'
             else:
@@ -5716,6 +6509,8 @@ def _get_behavior_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
         old_tobacco_obs.sort(key=_fact_recency_key, reverse=True)
         for obs in old_tobacco_obs:
             code = obs.observation_concept.concept_code
+            _trace(snapshot, 'no_tobacco_use_status', obs)
+            _trace(snapshot, 'tobacco_use_details', obs)
             if code == '266919005':
                 data['no_tobacco_use_status'] = True
                 data['tobacco_use_details'] = 'Never smoker'
@@ -5740,12 +6535,14 @@ def _get_behavior_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
             if measurement.value_as_string not in (None, ''):
                 if caster is str:
                     data[field_name] = measurement.value_as_string
+                    _trace(snapshot, field_name, measurement)
                     break
                 try:
                     value = float(measurement.value_as_string)
                     if not math.isfinite(value):
                         continue
                     data[field_name] = caster(value)
+                    _trace(snapshot, field_name, measurement)
                 except (TypeError, ValueError, OverflowError):
                     continue
                 break
@@ -5757,6 +6554,7 @@ def _get_behavior_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
                 if not math.isfinite(value):
                     continue
                 data[field_name] = caster(value) if caster is not str else str(value)
+                _trace(snapshot, field_name, measurement)
             except (TypeError, ValueError, OverflowError):
                 continue
             break
@@ -5913,6 +6711,7 @@ def _get_assertion_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
                 data['tobacco_use_details'] = None
             continue
         data[field] = value
+        _trace(snapshot, field, row)
         if field == 'no_tobacco_use_status':
             # The reviewed answer decides the flag; an older questionnaire's
             # "Current smoker" detail must not be shown beside it (#3070).
@@ -5922,11 +6721,21 @@ def _get_assertion_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
             detail = _assertion_detail(row)
             if detail:
                 data[detail_field] = detail
+                _trace(snapshot, detail_field, row)
         if field == 'pregnancy_test_result_value':
             # The event date comes from the same fact; it is never copied from
             # a separately patched PatientRecord column.
             data['pregnancy_test_date'] = row_date
+            _trace(snapshot, 'pregnancy_test_date', row)
     return data
+
+
+_INFECTION_RESULT_CODES = {
+    'hiv_status': ('5221-7', '7917-8'),
+    'hepatitis_b_status': ('5195-3',),
+    'hepatitis_c_status': ('5196-1',),
+}
+_TOBACCO_STATUS_CODES = ('72166-2', '266919005', '8517006', '77176002')
 
 
 def _get_infection_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
@@ -5964,14 +6773,15 @@ def _get_infection_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
             result = _infection_value(m)
             if result == 'negative':
                 data[positive_field] = False
+                _trace(snapshot, positive_field, m)
                 return
             if result == 'positive':
                 data[positive_field] = True
+                _trace(snapshot, positive_field, m)
                 return
 
-    _latest_result(('5221-7', '7917-8'), 'hiv_status')
-    _latest_result(('5195-3',), 'hepatitis_b_status')
-    _latest_result(('5196-1',), 'hepatitis_c_status')
+    for field, codes in _INFECTION_RESULT_CODES.items():
+        _latest_result(codes, field)
 
     return data
 
@@ -6342,6 +7152,10 @@ MEETS_CRAB_INPUT_FIELDS = frozenset({
     'hemoglobin_g_dl', 'serum_calcium_mg_dl', 'creatinine_clearance_ml_min',
     'egfr_ml_min_173m2', 'serum_creatinine_mg_dl', 'bone_lesions',
 })
+#: A source-pair edit can move the verdict even when the rounded canonical
+#: column stays the same, so the pair and its unit are CRAB triggers too.
+_CRAB_INPUT_TRIGGERS = MEETS_CRAB_INPUT_FIELDS | frozenset(
+    _CRAB_PAIR_TRIGGER_FIELDS)
 #: The two SLiM criteria, each with the record fields that carry its evidence.
 #: A pending edit moves only the criterion its own inputs belong to; the other
 #: one keeps the scan's assessment, so evidence from different draws or from
@@ -6420,29 +7234,102 @@ def _pending_crab_fields(patient_info):
     return fields
 
 
-def _crab_relative_bounds(reference_ranges, field, value, pending_fields=frozenset()):
-    """The own LLN/ULN of the result that decided *value*, or ``(None, None)``.
+def _crab_relative_bounds(reference_ranges, field, canonical_value, places,
+                          pending_fields=frozenset()):
+    """The winning result's exact value and own LLN/ULN, or ``(None, None, None)``.
 
     A bound is kept beside the value it described, so it applies only while
     that value is still the record's: a curated mapping or a pending edit that
-    replaced the number cannot borrow another result's range (#3101).
+    replaced the number cannot borrow another result's range (#3101). The
+    stored entry carries the unrounded converted value; it belongs to the
+    canonical read-model when it quantises to the same stored column.
     """
     if field in pending_fields:
-        return None, None
+        return None, None, None
     entry = (reference_ranges or {}).get(field)
-    if entry is None or value is None:
-        return None, None
+    if entry is None or canonical_value is None:
+        return None, None, None
     selected, low, high = entry
-    if _stored_decimal(selected, 1) != value:
-        return None, None
-    return low, high
+    exact = _decimal_or_none(selected)
+    if exact is None or _stored_decimal(exact, places) != canonical_value:
+        return None, None, None
+    return exact, low, high
+
+
+def _crab_pair_exact(patient_info, field, canonical_value, places):
+    """The unrounded converted value of the record's source pair, or None.
+
+    A clinical threshold reads the conversion before the display column's
+    rounding (30.9 umol/L bilirubin is 1.807 mg/dL, not 1.8; 2.745 mmol/L
+    calcium is 11.002 mg/dL, not 11.0). The pair must still describe the
+    canonical on the record; a stale pair is ignored.
+    """
+    if canonical_value is None:
+        return None
+    if field == HEMOGLOBIN_CANONICAL:
+        recognised, exact = hemoglobin_converted_from_pair(
+            getattr(patient_info, HEMOGLOBIN_PAIR, None),
+            getattr(patient_info, HEMOGLOBIN_UNIT, None),
+        )
+    elif field == CREATININE_CANONICAL:
+        recognised, exact = creatinine_converted_from_pair(
+            getattr(patient_info, CREATININE_PAIR, None),
+            getattr(patient_info, CREATININE_UNIT, None),
+        )
+    else:
+        spec = _CHEMISTRY_PAIRS.get(field)
+        if spec is None:
+            return None
+        recognised, exact = chemistry_converted_from_pair(
+            field, getattr(patient_info, spec['value'], None),
+            getattr(patient_info, spec['unit'], None),
+        )
+    if not recognised or exact is None:
+        return None
+    if _stored_decimal(exact, places) != canonical_value:
+        return None
+    return exact
+
+
+def crab_projection_value(patient_info, field, value, *, from_pair=False):
+    """The exact converted CRAB value to project.
+
+    A source-pair write stores the lab's reported number beside the rounded
+    canonical column, so the projected fact carries the unrounded conversion
+    (99.99 g/L hemoglobin is 9.999 g/dL; 2.745 mmol/L calcium is 11.002 mg/dL).
+    For an unchanged input the exact winning value in crab_reference_bounds is
+    used instead, so a date-only correction does not throw away the original
+    precision (#2430).
+    """
+    if field not in _CRAB_PAIR_FIELDS or value is None:
+        return value
+    places = 2 if field == CREATININE_CANONICAL else 1
+    canonical = _stored_decimal(value, places)
+    if canonical is None:
+        return value
+    if from_pair:
+        exact = _crab_pair_exact(patient_info, field, canonical, places)
+        return exact if exact is not None else value
+    entry = _crab_bounds_from_record(patient_info).get(field)
+    if entry is None:
+        return value
+    exact, _low, _high = entry
+    if _stored_decimal(exact, places) != canonical:
+        return value
+    return exact
+
+
+#: What ``_CLEARANCE_FIELD`` maps to among the reference bounds when the newest
+#: clearance is unreadable and no newer eGFR exists. The column alone cannot
+#: say it: None there also means that no clearance was measured (#3423).
+_UNREADABLE_RESULT = (None, None, None)
 
 
 def _crab_bounds_json(ranges):
     """The record's serialisable form of ``{field: (value, low, high)}``."""
     return {
         field: {
-            'value': str(value),
+            'value': None if value is None else str(value),
             'low': None if low is None else str(low),
             'high': None if high is None else str(high),
         }
@@ -6459,6 +7346,9 @@ def _crab_bounds_from_record(patient_info):
     raw = patient_info.crab_reference_bounds or {}
     ranges = {}
     for field, entry in raw.items():
+        if field == _CLEARANCE_FIELD:
+            ranges[field] = _UNREADABLE_RESULT
+            continue
         if not isinstance(entry, dict) or entry.get('value') in (None, ''):
             continue
         try:
@@ -6504,7 +7394,7 @@ def derive_meets_crab(patient_info: PatientRecord, reference_ranges=None):
     """Three-valued CRAB from the record's canonical inputs.
 
     The one CRAB rule: a direct edit and a full refresh without a stated CRAB
-    fact both call it (#2480). A stated 89599-5 fact is kept by the refresh
+    fact both call it (#2480). A stated CRAB fact is kept by the refresh
     but not yet by an edit (#2520).
 
     The rule is IMWG 2014, chosen by the clinical owner over cb-v2's narrower
@@ -6536,13 +7426,26 @@ def derive_meets_crab(patient_info: PatientRecord, reference_ranges=None):
     ``bone_lesion_presence`` when the bucket is empty, so a presence-only fact
     that says "no lesions seen" still answers "not met" (#3076).
     """
-    hgb = _stored_decimal(patient_info.hemoglobin_g_dl, 1)
-    calcium = _stored_decimal(patient_info.serum_calcium_mg_dl, 1)
+    hgb_canonical = _stored_decimal(patient_info.hemoglobin_g_dl, 1)
+    calcium_canonical = _stored_decimal(patient_info.serum_calcium_mg_dl, 1)
     pending_crab = _pending_crab_fields(patient_info)
-    hgb_low, _hgb_high = _crab_relative_bounds(
-        reference_ranges, 'hemoglobin_g_dl', hgb, pending_crab)
-    _calcium_low, calcium_high = _crab_relative_bounds(
-        reference_ranges, 'serum_calcium_mg_dl', calcium, pending_crab)
+    hgb_exact, hgb_low, _hgb_high = _crab_relative_bounds(
+        reference_ranges, 'hemoglobin_g_dl', hgb_canonical, 1, pending_crab)
+    calcium_exact, _calcium_low, calcium_high = _crab_relative_bounds(
+        reference_ranges, 'serum_calcium_mg_dl', calcium_canonical, 1,
+        pending_crab)
+    hgb = hgb_exact
+    if hgb is None:
+        hgb = _crab_pair_exact(
+            patient_info, 'hemoglobin_g_dl', hgb_canonical, 1)
+    if hgb is None:
+        hgb = hgb_canonical
+    calcium = calcium_exact
+    if calcium is None:
+        calcium = _crab_pair_exact(
+            patient_info, 'serum_calcium_mg_dl', calcium_canonical, 1)
+    if calcium is None:
+        calcium = calcium_canonical
     clearance = _stored_decimal(patient_info.creatinine_clearance_ml_min, 1)
     if clearance is not None and clearance <= 0:
         # 0 mL/min fits the column but is an ETL placeholder, as a 0 g/dL
@@ -6551,11 +7454,26 @@ def derive_meets_crab(patient_info: PatientRecord, reference_ranges=None):
     egfr = _stored_decimal(patient_info.egfr_ml_min_173m2, 1)
     if egfr is not None and egfr <= 0:
         egfr = None
-    creatinine = _stored_decimal(patient_info.serum_creatinine_mg_dl, 2)
+    creatinine_canonical = _stored_decimal(
+        patient_info.serum_creatinine_mg_dl, 2)
+    creatinine_exact, _creatinine_low, _creatinine_high = _crab_relative_bounds(
+        reference_ranges, 'serum_creatinine_mg_dl', creatinine_canonical, 2,
+        pending_crab)
+    creatinine = creatinine_exact
+    if creatinine is None:
+        creatinine = _crab_pair_exact(
+            patient_info, 'serum_creatinine_mg_dl', creatinine_canonical, 2)
+    if creatinine is None:
+        creatinine = creatinine_canonical
     # eGFR stands in only when no measured clearance is recorded: IMWG's 40
     # mL/min is the clearance itself, and a recorded clearance decides first.
     filtration = clearance if clearance is not None else egfr
-    renal = filtration < Decimal('40') if filtration is not None else None
+    renal = filtration < _CRAB_FILTRATION_FLOOR if filtration is not None else None
+    if (renal is False and clearance is None
+            and _CLEARANCE_FIELD in (reference_ranges or {})):
+        # A clearance was measured and cannot be read. An eGFR no newer than
+        # it cannot say that clearance is normal (#3423 review).
+        renal = None
     if creatinine is not None and creatinine > Decimal('2'):
         # The renal arm is an OR: a normal filtration does not cancel a
         # creatinine above 2. A normal creatinine cannot decide the arm the
@@ -6638,11 +7556,13 @@ def _edited_light_component(patient_info, changed, same_event_pair):
 
 
 def _combine_slim(sixty, light):
-    """One SLiM verdict from its two criteria.
+    """One SLiM verdict from its two criteria (each True/False/None).
 
     A positive criterion establishes the event; a negative answer needs both
-    criteria assessed, otherwise the result is unknown ("not enough data")
-    rather than asserting that the defining event was never met.
+    criteria assessed and unmet, otherwise the result is unknown ("not enough
+    data") rather than asserting that the defining event was never met. MRI
+    lesions are not assessed, so False speaks only for the two laboratory
+    criteria (#3077).
     """
     if sixty is True or light is True:
         return True
@@ -6996,7 +7916,6 @@ def _measurement_operator(row) -> str | None:
     name = (getattr(operator, 'concept_name', '') or '').strip().casefold()
     return _OPERATOR_NAMES.get(name, UNKNOWN_OPERATOR)
 
-
 def _get_mm_specific_data(
         person: Person, snapshot: OmopSnapshot = None, *,
         ignore_count_presence: bool = False) -> dict:
@@ -7008,7 +7927,7 @@ def _get_mm_specific_data(
     (#2739); LOINC 47082-2 is a marrow plasma-cell count and never set it.
     Without an explicit fact, meets_crab comes from
     :func:`derive_meets_crab` at the end of :func:`refresh_patient_record`.
-    Uses measurement_source_value as the LOINC lookup since Concept rows may not
+    Uses measurement_source_value as the code lookup since Concept rows may not
     be loaded in all environments.
     """
     snapshot = snapshot or _build_snapshot(person)
@@ -7017,16 +7936,22 @@ def _get_mm_specific_data(
     # FHIR Observations with a recognisable LOINC code arrive as Measurement
     # rows, but some environments keep them in Observation, so both tables are
     # read below.
+    # The generator's old codes (47082-2, 24646-7 — not LOINC codes — and
+    # 89599-5, a Toxoplasma culture) were recoded by migration 0385.
     MM_LOINC_CODES = {
-        '89599-5': 'meets_crab',              # CRAB criteria met (boolean)
+        'hko:meets-crab-criteria': 'meets_crab',       # CRAB criteria met (boolean)
     }
+
     # `bone_lesions` is a count bucket, not presence (#3076). Only the local
-    # count concept populates it: a LOINC 24646-7 presence fact leaves the
+    # count concept populates it: a presence fact leaves the
     # count unknown, and a count for another site is a different concept. The
     # presence fact is not discarded: it answers `bone_lesion_presence`, which
     # CRAB's bone arm reads when the bucket is empty.
+
     BONE_LESION_COUNT_CODE = 'hko:number-of-bone-lesions'
-    BONE_LESION_PRESENCE_CODE = '24646-7'
+    # Migration 0385 recoded the invented 24646-7 to the local concept; a row an
+    # import still writes under the old spelling is read too (#3101, #3121).
+    BONE_LESION_PRESENCE_CODES = ['hko:bone-lesions', '24646-7']
 
     def _coerce_mm_boolean(number_value, string_value):
         if number_value is not None:
@@ -7107,10 +8032,14 @@ def _get_mm_specific_data(
             return number >= 1
         return None
 
-    def _set_mm_field(field, bool_val):
+    def _set_mm_field(field, bool_val, row):
         if bool_val is None or field in data:
             return
-        data[field] = bool_val
+        _trace(snapshot, field, row)
+        if field == 'bone_lesions':
+            data[field] = 'Present' if bool_val else 'Absent'
+        else:
+            data[field] = bool_val
 
     def _bone_lesion_count(row):
         """The stored bucket for a count fact, or None when it carries no count.
@@ -7174,6 +8103,7 @@ def _get_mm_specific_data(
         _set_mm_field(
             MM_LOINC_CODES.get(source_value),
             _coerce_mm_boolean(row.value_as_number, row.value_as_string),
+            row,
         )
 
     # Newest usable count wins across both tables; a newer presence-only row
@@ -7210,9 +8140,9 @@ def _get_mm_specific_data(
     presence = count_presence
     if presence is None:
         presence_rows = list(_union_by_code_and_source(
-            snapshot, [BONE_LESION_PRESENCE_CODE], table='measurement'))
+            snapshot, BONE_LESION_PRESENCE_CODES, table='measurement'))
         presence_rows += _union_by_code_and_source(
-            snapshot, [BONE_LESION_PRESENCE_CODE], table='observation')
+            snapshot, BONE_LESION_PRESENCE_CODES, table='observation')
         presence_rows.sort(key=_fact_recency_key, reverse=True)
         for row in presence_rows:
             value = _presence_answer(row)
@@ -7227,12 +8157,9 @@ def _get_mm_specific_data(
     data['meets_slim'] = _combine_slim(
         slim_components['sixty'], slim_components['light'])
 
-    # meets_crab is not computed here unless an explicit 89599-5 fact states
-    # it: without one, refresh_patient_record derives it from the record's
-    # canonical inputs with derive_meets_crab(), the same rule an edit uses
-    # (#2480). Reading fixed LOINCs here bypassed the lab routing, so an
-    # approved alias or a coded EHR row set the input but not the verdict.
-
+    # meets_crab is not computed here. A stated fact (hko:meets-crab-criteria;
+    # 89599-5 was a mis-identified culture) is read above; without one,
+    # `derive_meets_crab` applies IMWG 2014 to the record's final inputs (#3101).
     return data
 
 
@@ -7269,14 +8196,17 @@ def _get_sct_cytogenetic_data(person: Person, snapshot: OmopSnapshot = None) -> 
                 normalise_cytogenetic_markers, read_cytogenetic_summary,
             )
             data['cytogenetic_markers'] = normalise_cytogenetic_markers(read_cytogenetic_summary(obs))
+            _trace(snapshot, 'cytogenetic_markers', obs)
         elif src == 'mm-sct-history':
             data['stem_cell_transplant_history'] = [
                 t.strip() for t in val.split(',') if t.strip()
             ]
+            _trace(snapshot, 'stem_cell_transplant_history', obs)
         elif src == 'mm-sct-eligibility':
             data['sct_eligibility'] = [
                 t.strip() for t in val.split(',') if t.strip()
             ]
+            _trace(snapshot, 'sct_eligibility', obs)
 
     from omop_core.services.cytogenetics import values_from_rows
     if any((o.observation_source_value or '').startswith('cytogenetic:')
@@ -7284,6 +8214,8 @@ def _get_sct_cytogenetic_data(person: Person, snapshot: OmopSnapshot = None) -> 
                and o.observation_concept.concept_code == '107675007')
            for o in snapshot.cytogenetic_observations):
         data['cytogenetic_markers'] = ', '.join(values_from_rows(snapshot.cytogenetic_observations))
+        # A summary of many assertions: no single row is "the" source.
+        _trace(snapshot, 'cytogenetic_markers')
     return data
 
 
@@ -7339,7 +8271,8 @@ def _latest_blood_count_measurements(
 
 
 def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
-                         dates_out: dict = None, ranges_out: dict = None) -> dict:
+                         dates_out: dict = None, ranges_out: dict = None,
+                         unusable_out: set = None) -> dict:
     """Derive lab values; optionally record the winning fact's date and range.
 
     ``dates_out`` lets the editor name the day the value it shows was measured
@@ -7389,6 +8322,8 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
         selected_dates[field] = measurement.measurement_date
         if dates_out is not None:
             dates_out[field] = measurement.measurement_date
+        for name in projected_count:
+            _trace(snapshot, name, measurement)
 
     # --- Legacy fields via exact historic concept-name matching ---
     for measurement in measurements:
@@ -7404,8 +8339,10 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
             # pair and its read-model must come from the same newest fact.
             continue
         selected = select_lab_value(field_name, measurement.value_as_number, measurement)
-        if selected and measurement.unit_source_value:
-            data[f'{field_name}_units'] = measurement.unit_source_value
+        if selected:
+            _trace(snapshot, field_name, measurement)
+            if measurement.unit_source_value:
+                data[f'{field_name}_units'] = measurement.unit_source_value
 
     # --- FLC values: one chronological pass across both representations ---
     # Measurements are newest-first. The first kappa/lambda row decides: if its
@@ -7436,10 +8373,12 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
             data[field] = Decimal(str(m.value_as_number))
             if dates_out is not None:
                 dates_out[field] = m.measurement_date
+            _trace(snapshot, field, m)
             continue
         data[field] = canonical_flc
         if dates_out is not None:
             dates_out[field] = m.measurement_date
+        _trace(snapshot, field, m)
 
     # The ratio-bearing values must come from one lab event, not the newest
     # kappa and the newest lambda independently. The individual fields above
@@ -7448,6 +8387,37 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
     # same-report confirmation) for the derived verdict.
     data['_flc_pair'] = _select_flc_pair(measurements, code_fields)
     data['_flc_component'] = _select_flc_component(measurements, code_fields)
+
+    # --- Filtration rates: one chronological pass across both representations ---
+    # The newest row decides even when it cannot state a number: an older one
+    # must not stand in for a row whose unit is unreadable or whose value is
+    # only a bound, and the explicit None stops the curated fallback restoring
+    # it. Deciding per representation let an old unreadable coded row block a
+    # newer readable display-name one (#3423 review).
+    ordered_measurements = _uninformative_last_in_day(measurements, code_fields)
+    unreadable_clearance_date = None
+    for m in ordered_measurements:
+        field = _filtration_field(m, code_fields)
+        if field is None or field in data or (
+                m.value_as_number is None and not _states_unreadable_result(m)):
+            continue
+        canonical_value = (None if m.value_as_number is None
+                           else _FILTRATION_READERS[field](m))
+        if canonical_value is None:
+            data[field] = None
+            if field == _CLEARANCE_FIELD and not _excludes_low_clearance(m):
+                unreadable_clearance_date = m.measurement_date
+            logger.warning(
+                '%s projection skipped for person_id=%s: unusable unit '
+                'or a stated comparison (unit %s)',
+                field, person.person_id, unit_presence(m.unit_source_value),
+            )
+        elif select_lab_value(field, float(canonical_value), m):
+            _trace(snapshot, field, m)
+    if (ranges_out is not None and unreadable_clearance_date is not None
+            and unreadable_clearance_date >= selected_dates.get(
+                _EGFR_FIELD, unreadable_clearance_date)):
+        ranges_out[_CLEARANCE_FIELD] = _UNREADABLE_RESULT
 
     # --- New UI fields via LOINC concept code (primary path) ---
     # Lazy unit_system: queried at most once, outside the per-measurement loop.
@@ -7465,8 +8435,6 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
     loinc_ms = [m for m in measurements if m.value_as_number is not None]
     wbc_projection_blocked = False
     wbc_blocked_date = None
-    egfr_projection_blocked = False
-    clearance_projection_blocked = False
     for m in loinc_ms:
         code = _measurement_code(m)
         if code not in code_fields:
@@ -7480,46 +8448,8 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
             # Owned by the blood count projection above, which reads the
             # unit; the raw cast here would land the lab's own scale.
             continue
-        if field == 'egfr_ml_min_173m2':
-            if egfr_projection_blocked:
-                continue
-            canonical_value = _egfr_canonical(m)
-            if canonical_value is None:
-                if field in data:
-                    # A newer result already answered the field; an older row
-                    # that cannot state a number must not erase it.
-                    continue
-                # The newest result owns the field even when it cannot state
-                # a number: an older one must not stand in for a row whose
-                # unit is unreadable or whose value is only a bound, and the
-                # explicit None stops the curated fallback restoring it.
-                egfr_projection_blocked = True
-                data[field] = None
-                logger.warning(
-                    'eGFR projection skipped for person_id=%s: unusable unit '
-                    'or a stated comparison (unit %s)',
-                    person.person_id, unit_presence(m.unit_source_value),
-                )
-                continue
-            select_lab_value(field, float(canonical_value), m)
+        if field in _FILTRATION_READERS:
             continue
-        if field == 'creatinine_clearance_ml_min':
-            if clearance_projection_blocked:
-                continue
-            if _operator_is_bounded(m):
-                # `CrCl < 40` says the criterion may be met; read as 40 it
-                # would answer the arm negative. Unknown, as for the other
-                # verdict inputs (#3101 review).
-                if field in data:
-                    continue
-                clearance_projection_blocked = True
-                data[field] = None
-                logger.warning(
-                    'Creatinine clearance projection skipped for person_id=%s: '
-                    'stated comparison (unit %s)',
-                    person.person_id, unit_presence(m.unit_source_value),
-                )
-                continue
         canonical_value = None
         if code == '6690-2':
             if wbc_projection_blocked:
@@ -7537,10 +8467,13 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
                 )
                 continue
         if code != '6690-2' or canonical_value is not None:
-            select_lab_value(
+            selected = select_lab_value(
                 field, cast(canonical_value if code == '6690-2' else m.value_as_number), m)
+            if selected:
+                _trace(snapshot, field, m)
         if code == '6690-2' and canonical_value is not None and 'white_blood_cell_count' not in data:
             data['white_blood_cell_count'] = canonical_value
+            _trace(snapshot, 'white_blood_cell_count', m)
             data['white_blood_cell_count_units'] = canonical_wbc_unit(_get_unit_system())
             selected_dates['white_blood_cell_count'] = m.measurement_date
             if dates_out is not None:
@@ -7550,7 +8483,8 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
     for source_value, field in _SOURCE_VALUE_LAB_FIELDS.items():
         if field in blood_count_fields:
             continue
-        if field in _FLC_FIELDS or field in _UNIT_PAIR_SELECTED_FIELDS:
+        if (field in _FLC_FIELDS or field in _UNIT_PAIR_SELECTED_FIELDS
+                or field in _FILTRATION_READERS):
             continue
         for m in snapshot.meas_by_source.get(source_value, ()):
             if m.value_as_number is not None:
@@ -7584,31 +8518,12 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
                         selected_dates['white_blood_cell_count'] = m.measurement_date
                         if dates_out is not None:
                             dates_out['white_blood_cell_count'] = m.measurement_date
-                elif field == 'creatinine_clearance_ml_min':
-                    if clearance_projection_blocked:
-                        break
-                    if _operator_is_bounded(m):
-                        selected_date = selected_dates.get(field)
-                        if selected_date is None or m.measurement_date > selected_date:
-                            clearance_projection_blocked = True
-                            data[field] = None
-                        break
-                    select_lab_value(field, float(m.value_as_number), m)
-                elif field == 'egfr_ml_min_173m2':
-                    if egfr_projection_blocked:
-                        break
-                    canonical_value = _egfr_canonical(m)
-                    if canonical_value is None:
-                        # As in the LOINC pass: the newest result owns the
-                        # field, and an older one must not stand in for it.
-                        selected_date = selected_dates.get(field)
-                        if selected_date is None or m.measurement_date > selected_date:
-                            egfr_projection_blocked = True
-                            data[field] = None
-                        break
-                    select_lab_value(field, float(canonical_value), m)
+                        _trace(snapshot, field, m)
+                        _trace(snapshot, 'white_blood_cell_count', m)
                 else:
-                    select_lab_value(field, float(m.value_as_number), m)
+                    selected = select_lab_value(field, float(m.value_as_number), m)
+                    if selected:
+                        _trace(snapshot, field, m)
                 break
 
     # --- Chemistry canonical columns: one chronological pass (#2318) ---
@@ -7617,38 +8532,19 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
     # Deciding per representation let a newer unconvertible row be defeated by
     # an older convertible one from another path. Measurements are newest-first.
     chemistry_winners = {}
-    for measurement in measurements:
-        if measurement.value_as_number is None:
+    chemistry_by_date = defaultdict(dict)
+    for measurement in ordered_measurements:
+        field, representation = _pair_field(measurement, code_fields)
+        if measurement.value_as_number is None and not (
+                field in _CRAB_LAB_FIELDS and _states_unreadable_result(measurement)):
             continue
-        field = None
-        representation = None
-        code = _measurement_code(measurement)
-        if code in code_fields:
-            candidate = code_fields[code][0]
-            if candidate in _UNIT_PAIR_SELECTED_FIELDS:
-                field, representation = candidate, 'coded'
-        if field is None:
-            candidate = _SOURCE_VALUE_LAB_FIELDS.get(
-                measurement.measurement_source_value)
-            if candidate in _UNIT_PAIR_SELECTED_FIELDS:
-                field, representation = candidate, 'display'
-        if field is None:
-            concept = measurement.measurement_concept
-            concept_name = (
-                (concept.concept_name if concept else '') or ''
-            ).casefold().strip()
-            legacy_field = _LEGACY_LAB_CONCEPT_FIELDS.get(concept_name)
-            candidate = _CHEMISTRY_PAIR_CANONICAL.get(legacy_field)
-            if candidate is None and legacy_field == HEMOGLOBIN_CANONICAL:
-                candidate = HEMOGLOBIN_CANONICAL
-            if candidate is None and legacy_field == CREATININE_PAIR:
-                candidate = CREATININE_CANONICAL
-            if candidate is not None:
-                field, representation = candidate, 'legacy'
         if field is not None and field not in chemistry_winners:
             chemistry_winners[field] = (measurement, representation)
     for field, (measurement, representation) in chemistry_winners.items():
-        if field == HEMOGLOBIN_CANONICAL and _operator_is_bounded(measurement):
+        # A winner with no number is a CRAB lab whose newest result is unreadable.
+        unusable = (measurement.value_as_number is None
+                    or _operator_is_bounded(measurement))
+        if field == HEMOGLOBIN_CANONICAL and unusable:
             # `Hb > 9` read as 9 is anemia the row does not state; `Hb < 11`
             # read as 11 is not anemia the row may contradict. Unknown
             # (#3101 review).
@@ -7656,16 +8552,19 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
             data[HEMOGLOBIN_PAIR] = None
             data[HEMOGLOBIN_UNIT] = None
             logger.warning(
-                'Hemoglobin projection skipped for person_id=%s: stated '
-                'comparison (unit %s)',
+                'Hemoglobin projection skipped for person_id=%s: no exact '
+                'number (unit %s)',
                 person.person_id, unit_presence(measurement.unit_source_value),
             )
             continue
         if field == HEMOGLOBIN_CANONICAL:
-            reported_unit, unit_code = _resolve_reported_unit(
-                measurement, normalize_hemoglobin_unit, HEMOGLOBIN_DEFAULT_UNIT)
+            reported_unit, reported_code = _resolve_hemoglobin_unit(measurement)
+            pair_value, unit_code = hemoglobin_imported_pair(
+                measurement.value_as_number, reported_code)
             recognised, canonical_value = hemoglobin_canonical_from_pair(
-                measurement.value_as_number, unit_code)
+                pair_value, unit_code)
+            _, exact_value = hemoglobin_converted_from_pair(
+                pair_value, unit_code)
             if (unit_code is None or not recognised
                     or not hemoglobin_canonical_in_range(canonical_value)):
                 if representation == 'legacy' and reported_unit is not None:
@@ -7691,24 +8590,25 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
                 data[HEMOGLOBIN_UNIT] = None
                 continue
             data[HEMOGLOBIN_CANONICAL] = canonical_value
+            _trace(snapshot, HEMOGLOBIN_CANONICAL, measurement)
             _remember_crab_bounds(
                 ranges_out, HEMOGLOBIN_CANONICAL, measurement, canonical_value,
-                unit_code)
+                reported_code, exact_value)
             selected_dates[HEMOGLOBIN_CANONICAL] = measurement.measurement_date
             if dates_out is not None:
                 dates_out[HEMOGLOBIN_CANONICAL] = measurement.measurement_date
-            if representation == 'legacy' and reported_unit is not None:
-                data[HEMOGLOBIN_PAIR] = Decimal(str(measurement.value_as_number))
-                data[HEMOGLOBIN_UNIT] = unit_code
-            else:
-                data[HEMOGLOBIN_PAIR] = canonical_value
-                data[HEMOGLOBIN_UNIT] = HEMOGLOBIN_DEFAULT_UNIT
+            # Keep the reported value and unit beside the converted canonical
+            # (#2430): a date-only correction then carries 99.99 g/L, not the
+            # 10.0 g/dL display rounding, into its projected fact. A mmol/L
+            # result is kept converted: the pair cannot store that unit.
+            data[HEMOGLOBIN_PAIR] = hemoglobin_stored_pair_value(pair_value)
+            data[HEMOGLOBIN_UNIT] = unit_code
             selected_dates[HEMOGLOBIN_PAIR] = measurement.measurement_date
             if dates_out is not None:
                 dates_out[HEMOGLOBIN_PAIR] = measurement.measurement_date
             continue
         if field == CREATININE_CANONICAL:
-            if _operator_is_bounded(measurement):
+            if unusable:
                 # `<3 mg/dL` is an upper bound, not a result: read as 3 it
                 # would establish CRAB's renal arm beside a normal clearance,
                 # which the row does not prove (#3101 review).
@@ -7717,7 +8617,7 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
                 data[CREATININE_UNIT] = None
                 logger.warning(
                     'Serum creatinine projection skipped for person_id=%s: '
-                    'stated comparison (unit %s)',
+                    'no exact number (unit %s)',
                     person.person_id, unit_presence(measurement.unit_source_value),
                 )
                 continue
@@ -7728,6 +8628,8 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
             reported_unit, unit_code = _resolve_reported_unit(
                 measurement, creatinine_normalize_unit, CREATININE_DEFAULT_UNIT)
             recognised, canonical_value = creatinine_canonical_from_pair(
+                measurement.value_as_number, unit_code)
+            _, creatinine_exact = creatinine_converted_from_pair(
                 measurement.value_as_number, unit_code)
             if (unit_code is None or not recognised or canonical_value is None
                     or not creatinine_canonical_in_range(canonical_value)):
@@ -7759,8 +8661,13 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
                 data[CREATININE_UNIT] = None
                 continue
             data[CREATININE_CANONICAL] = canonical_value
+            _trace(snapshot, CREATININE_CANONICAL, measurement)
             data[CREATININE_PAIR] = Decimal(str(measurement.value_as_number))
             data[CREATININE_UNIT] = unit_code
+            _trace(snapshot, CREATININE_PAIR, measurement)
+            _remember_crab_bounds(
+                ranges_out, CREATININE_CANONICAL, measurement, canonical_value,
+                unit_code, creatinine_exact)
             for dated in (CREATININE_CANONICAL, CREATININE_PAIR):
                 selected_dates[dated] = measurement.measurement_date
                 if dates_out is not None:
@@ -7797,24 +8704,48 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
                 dates_out[_DIRECT_PAIR_FIELD] = measurement.measurement_date
                 dates_out[_DIRECT_ALIAS_FIELD] = measurement.measurement_date
             continue
-        if field == 'serum_calcium_mg_dl' and _operator_is_bounded(measurement):
+        if field in (_SERUM_CALCIUM_FIELD, _IONIZED_CALCIUM_FIELD,
+                     _CORRECTED_CALCIUM_FIELD, _ALBUMIN_FIELD) and unusable:
             # `>11 mg/dL` read as 11 is not hypercalcaemia by the fixed
             # threshold, and the relative arm has no exact value to compare
-            # (#3101 review). Unknown, like creatinine.
+            # (#3101 review). A bounded albumin (`<2 g/dL`) is likewise not
+            # an exact correction input. Unknown, like creatinine.
             data[field] = None
             data[_CHEMISTRY_PAIRS[field]['value']] = None
             data[_CHEMISTRY_PAIRS[field]['unit']] = None
+            if unusable_out is not None:
+                unusable_out.add(field)
             logger.warning(
-                'Serum calcium projection skipped for person_id=%s: stated '
-                'comparison (unit %s)',
-                person.person_id, unit_presence(measurement.unit_source_value),
+                'Calcium/albumin projection skipped for person_id=%s field=%s: '
+                'no exact number (unit %s)',
+                person.person_id, field,
+                unit_presence(measurement.unit_source_value),
             )
             continue
         spec = _CHEMISTRY_PAIRS[field]
+        default_unit = spec['canonical_unit']
+        codes = {
+            _measurement_code(measurement),
+            measurement.measurement_source_value,
+            getattr(measurement.measurement_concept, 'concept_code', None),
+        }
+        molar_for_field = any(
+            code in _MOLAR_CALCIUM_LOINC_CODES
+            and code_fields.get(code, (None,))[0] == field
+            for code in codes
+        )
+        if (field in (_IONIZED_CALCIUM_FIELD, _CORRECTED_CALCIUM_FIELD)
+                and molar_for_field):
+            # A molar LOINC property defines moles/volume even when the row
+            # carries no unit text or unit concept. Only the alias that routes
+            # to this field may set its scale.
+            default_unit = 'MMOL/L'
         reported_unit, unit_code = _resolve_reported_unit(
             measurement, lambda unit, field=field: normalize_chemistry_unit(field, unit),
-            spec['canonical_unit'])
+            default_unit)
         recognised, canonical_value = chemistry_canonical_from_pair(
+            field, measurement.value_as_number, unit_code)
+        _, exact_value = chemistry_converted_from_pair(
             field, measurement.value_as_number, unit_code)
         if (unit_code is None or not recognised
                 or not chemistry_canonical_in_range(field, canonical_value)):
@@ -7832,23 +8763,49 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
             data[field] = None
             data[spec['value']] = None
             data[spec['unit']] = None
+            if unusable_out is not None:
+                unusable_out.add(field)
             continue
         data[field] = canonical_value
+        if (field in (_SERUM_CALCIUM_FIELD, _ALBUMIN_FIELD,
+                      _CORRECTED_CALCIUM_FIELD)
+                and measurement.measurement_date is not None):
+            chemistry_by_date[field].setdefault(
+                measurement.measurement_date, canonical_value)
         _remember_crab_bounds(
-            ranges_out, field, measurement, canonical_value, unit_code)
+            ranges_out, field, measurement, canonical_value, unit_code,
+            exact_value)
         selected_dates[field] = measurement.measurement_date
         if dates_out is not None:
             dates_out[field] = measurement.measurement_date
-        if representation == 'legacy' and reported_unit is not None:
-            # Keep what the lab reported; the canonical above is the read-model.
-            data[spec['value']] = Decimal(str(measurement.value_as_number))
-            data[spec['unit']] = unit_code
-        else:
-            data[spec['value']] = canonical_value
-            data[spec['unit']] = spec['canonical_unit']
+        # Keep what the lab reported and its unit beside the converted
+        # canonical: the pair is the source for unrounded threshold checks,
+        # while the canonical remains the one-decimal display/projection.
+        data[spec['value']] = Decimal(str(measurement.value_as_number))
+        data[spec['unit']] = unit_code
         selected_dates[spec['value']] = measurement.measurement_date
         if dates_out is not None:
             dates_out[spec['value']] = measurement.measurement_date
+
+    # Corrected calcium: a reported corrected result wins; otherwise calculate
+    # it from total calcium and albumin drawn on the SAME collection day.
+    # Never fall back to uncorrected total calcium when albumin is missing.
+    if _CORRECTED_CALCIUM_FIELD not in chemistry_winners:
+        shared_days = (
+            set(chemistry_by_date[_SERUM_CALCIUM_FIELD])
+            & set(chemistry_by_date[_ALBUMIN_FIELD])
+        )
+        if shared_days:
+            day = max(shared_days)
+            calculated = corrected_calcium_from_pair(
+                chemistry_by_date[_SERUM_CALCIUM_FIELD][day],
+                chemistry_by_date[_ALBUMIN_FIELD][day],
+            )
+            if calculated is not None:
+                data[_CORRECTED_CALCIUM_FIELD] = calculated
+                selected_dates[_CORRECTED_CALCIUM_FIELD] = day
+                if dates_out is not None:
+                    dates_out[_CORRECTED_CALCIUM_FIELD] = day
 
     # --- Copy canonical values to legacy aliases (issue #471) ---
     for canonical, aliases in _LAB_FIELD_ALIASES.items():
@@ -7879,6 +8836,8 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
                 data[alias] = _lab_alias_value(canonical, value)
                 if dates_out is not None and canonical in dates_out:
                     dates_out[alias] = dates_out[canonical]
+                if getattr(snapshot, 'trace', None) is not None:
+                    _trace(snapshot, alias, *snapshot.trace.get(canonical, ()))
             unit_updates = _lab_alias_units(canonical, value)
             if chemistry is not None:
                 unit_updates.pop(chemistry['unit'], None)
@@ -7908,11 +8867,11 @@ def _performance_rows(snapshot: OmopSnapshot, name_fragment: str, loinc_code: st
     obs = []
     for o in snapshot.obs_by_code.get(loinc_code, ()):
         if o.value_as_number is not None:
-            obs.append((o.observation_date, o.value_as_number))
+            obs.append((o.observation_date, o.value_as_number, o))
             _seen_obs.add(o.observation_id)
     for o in snapshot.obs_by_source.get(loinc_code, ()):
         if o.value_as_number is not None and o.observation_id not in _seen_obs:
-            obs.append((o.observation_date, o.value_as_number))
+            obs.append((o.observation_date, o.value_as_number, o))
             _seen_obs.add(o.observation_id)
     # Name-based matches: always include, deduplicating against index matches
     for o in snapshot.observations:
@@ -7920,18 +8879,18 @@ def _performance_rows(snapshot: OmopSnapshot, name_fragment: str, loinc_code: st
                 and o.observation_id not in _seen_obs
                 and o.observation_concept and o.observation_concept.concept_name
                 and name_lower in o.observation_concept.concept_name.lower()):
-            obs.append((o.observation_date, o.value_as_number))
+            obs.append((o.observation_date, o.value_as_number, o))
             _seen_obs.add(o.observation_id)
 
     _seen_meas = set()
     meas = []
     for m in snapshot.meas_by_code.get(loinc_code, ()):
         if m.value_as_number is not None:
-            meas.append((m.measurement_date, m.value_as_number))
+            meas.append((m.measurement_date, m.value_as_number, m))
             _seen_meas.add(m.measurement_id)
     for m in snapshot.meas_by_source.get(loinc_code, ()):
         if m.value_as_number is not None and m.measurement_id not in _seen_meas:
-            meas.append((m.measurement_date, m.value_as_number))
+            meas.append((m.measurement_date, m.value_as_number, m))
             _seen_meas.add(m.measurement_id)
     # Name-based matches: always include, deduplicating against index matches
     for m in snapshot.measurements:
@@ -7939,7 +8898,7 @@ def _performance_rows(snapshot: OmopSnapshot, name_fragment: str, loinc_code: st
                 and m.measurement_id not in _seen_meas
                 and m.measurement_concept and m.measurement_concept.concept_name
                 and name_lower in m.measurement_concept.concept_name.lower()):
-            meas.append((m.measurement_date, m.value_as_number))
+            meas.append((m.measurement_date, m.value_as_number, m))
             _seen_meas.add(m.measurement_id)
     # Measurements first, and the sort below is stable (reverse=True preserves
     # the order of equal keys), so a same-date tie resolves in favour of
@@ -7973,14 +8932,17 @@ def _get_performance_data(person: Person, snapshot: OmopSnapshot = None,
         # The curated pass pairs its score with this fact's own day (#2996).
         facts_out['ecog'] = ecog
     if ecog:
-        ecog_date, ecog_value = ecog
+        ecog_date, ecog_value, ecog_row = ecog
         data['ecog_performance_status'] = int(ecog_value)
+        _trace(snapshot, 'ecog_performance_status', ecog_row)
         if ecog_date:
             data['ecog_assessment_date'] = ecog_date
+            _trace(snapshot, 'ecog_assessment_date', ecog_row)
 
     karnofsky = _latest_performance_row(snapshot, 'karnofsky', _KARNOFSKY_LOINC)
     if karnofsky:
         data['karnofsky_performance_score'] = int(karnofsky[1])
+        _trace(snapshot, 'karnofsky_performance_score', karnofsky[2])
 
     return data
 
@@ -7995,7 +8957,7 @@ def pair_ecog_assessment_date(patient_info: PatientRecord, fact_date) -> bool:
     then backed by the score's fact, so it is no longer a pending edit of its
     own. A date typed by hand, earlier or in the same edit, does not date the
     fact; it is replaced, and the caller records the replacement from the day
-    the record held before the save.
+    the record held before the save (the revision history keeps it).
 
     Returns whether the record changed. The caller saves it.
     """
@@ -8164,6 +9126,13 @@ def _get_cll_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
         data['largest_lymph_node_size'] = float(lymph_node.value_as_number)
 
     for m in measurements:
+        # LOINC 32525-8 "CD19 cells/cells in Bone marrow" is the FL generator's
+        # code and the field's proposed mapping (migration 0385).
+        if m.value_as_number is not None and (
+                m.measurement_source_value == '32525-8'
+                or (m.measurement_concept and m.measurement_concept.concept_code == '32525-8')):
+            data.setdefault('clonal_bone_marrow_b_lymphocytes', float(m.value_as_number))
+            continue
         if not m.measurement_concept:
             continue
         cname = m.measurement_concept.concept_name.lower()
@@ -8190,7 +9159,7 @@ def _get_cll_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
             else:
                 # An answer the picker cannot express stays visible (and thus
                 # removable) instead of being silently dropped.
-                answer = f'{label}: {m.value_as_string.strip()}'
+                answer = f'{label}: {answer_text.strip()}'
             if answer not in cd_markers:
                 cd_markers.append(answer)
     if cd_markers:
@@ -8346,12 +9315,16 @@ def _get_lymphoma_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
         cname = obs.observation_concept.concept_name.lower()
         if 'flipi' in cname:
             if obs.value_as_number is not None:
-                data.setdefault('flipi_score', int(obs.value_as_number))
-            elif obs.value_as_string:
-                data.setdefault('flipi_score_options', obs.value_as_string)
+                if 'flipi_score' not in data:
+                    data['flipi_score'] = int(obs.value_as_number)
+                    _trace(snapshot, 'flipi_score', obs)
+            elif obs.value_as_string and 'flipi_score_options' not in data:
+                data['flipi_score_options'] = obs.value_as_string
+                _trace(snapshot, 'flipi_score_options', obs)
         elif 'gelf' in cname:
-            if obs.value_as_string:
-                data.setdefault('gelf_criteria_status', obs.value_as_string)
+            if obs.value_as_string and 'gelf_criteria_status' not in data:
+                data['gelf_criteria_status'] = obs.value_as_string
+                _trace(snapshot, 'gelf_criteria_status', obs)
 
     for m in measurements:
         if not m.measurement_concept:
@@ -8360,9 +9333,12 @@ def _get_lymphoma_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
         if 'grade' in cname and (m.value_as_number is not None or m.value_as_string):
             from omop_core.services.flipi import normalize_grade
             try:
-                data.setdefault('tumor_grade', normalize_grade(m.value_as_number if m.value_as_number is not None else m.value_as_string))
+                grade = normalize_grade(m.value_as_number if m.value_as_number is not None else m.value_as_string)
             except ValueError:
-                pass
+                continue
+            if 'tumor_grade' not in data:
+                data['tumor_grade'] = grade
+                _trace(snapshot, 'tumor_grade', m)
 
     data.update(_get_dlbcl_transformation(person, observations, snapshot))
 
@@ -8472,6 +9448,7 @@ def _get_prior_procedures(person: Person, snapshot: OmopSnapshot = None) -> dict
 
     if procedures:
         data['prior_procedures'] = [procedure_item(proc) for proc in procedures]
+        _trace(snapshot, 'prior_procedures', *procedures)
 
     return data
 
@@ -8550,6 +9527,151 @@ def attested_negative_fields(patient_info):
         ).values_list('field', flat=True)
     )
     return patient_info._attested_negative_fields
+
+
+def _has_date_value(value) -> bool:
+    return value is not None and value != ''
+
+
+def _derive_last_treatment(patient_info: PatientRecord):
+    """Confirmed end date of the latest therapy line, or ``None`` (Unknown).
+
+    Clinical rule (cb#5652):
+    - one therapy line is one Episode; combination components stay one line;
+    - only confirmed line end dates count -- starts are never substituted;
+    - the latest line (highest LOT number) must be completed: an ongoing
+      latest line or one missing its end date makes the value Unknown, with no
+      fallback to an earlier line;
+    - when the latest line has an end, the latest confirmed end date wins;
+      an earlier missing end is not invented and does not invalidate a
+      confirmed latest end;
+    - malformed, conflicting or non-monotonic dates (reversed line dates,
+      starts/ends going backwards in LOT order, or duplicate conflicting
+      lines) make the value Unknown instead of inventing a date.
+    """
+    raw_lines = []
+
+    def add_line(number, start_raw, end_raw):
+        raw_lines.append((number, start_raw, end_raw))
+
+    def line_fields_present(prefix, *, exclude=()):
+        for field in PatientRecord._meta.fields:
+            if not field.name.startswith(prefix) or field.name in exclude:
+                continue
+            # Assertions survive retraction for audit (the Episode is kept);
+            # non-counted metadata alone is not evidence that a line happened.
+            if field.name.endswith(('_intent', '_discontinuation_reason')):
+                continue
+            value = getattr(patient_info, field.name, None)
+            if value not in (None, '', [], {}):
+                return True
+        return False
+
+    if line_fields_present('first_line_'):
+        add_line(
+            1,
+            getattr(patient_info, 'first_line_start_date', None)
+            or getattr(patient_info, 'first_line_date', None),
+            getattr(patient_info, 'first_line_end_date', None),
+        )
+
+    if line_fields_present('second_line_'):
+        add_line(
+            2,
+            getattr(patient_info, 'second_line_start_date', None)
+            or getattr(patient_info, 'second_line_date', None),
+            getattr(patient_info, 'second_line_end_date', None),
+        )
+
+    later_entries = getattr(patient_info, 'later_therapies', None)
+    has_structured_later = False
+    if later_entries not in (None, '', []):
+        if not isinstance(later_entries, list):
+            return None
+        has_structured_later = True
+        for index, entry in enumerate(later_entries):
+            if not isinstance(entry, dict):
+                return None
+            number = entry.get('lineNumber', entry.get('line_number'))
+            try:
+                number = int(number)
+            except (TypeError, ValueError):
+                number = 3 + index
+            add_line(
+                number,
+                entry.get('startDate') or entry.get('start_date') or entry.get('date'),
+                entry.get('endDate') or entry.get('end_date') or entry.get('end'),
+            )
+
+    # Structured later lines are authoritative, including an explicit null end
+    # for an ongoing line. The flat later_* projection is a legacy fallback
+    # only when no structured list exists (and holds one line, not all 3L+).
+    if not has_structured_later and line_fields_present(
+            'later_', exclude=('later_therapies',)):
+        add_line(
+            3,
+            getattr(patient_info, 'later_start_date', None)
+            or getattr(patient_info, 'later_date', None),
+            getattr(patient_info, 'later_end_date', None),
+        )
+
+    def parse_line_date(raw):
+        if not _has_date_value(raw):
+            return True, None
+        parsed = _parse_date_value(raw)
+        return (parsed is not None), parsed
+
+    lines = {}
+    for number, start_raw, end_raw in raw_lines:
+        start_ok, start = parse_line_date(start_raw)
+        end_ok, end = parse_line_date(end_raw)
+        if not start_ok or not end_ok:
+            return None
+        if number in lines:
+            existing = lines[number]
+            for key, value in (('start', start), ('end', end)):
+                current = existing[key]
+                if current is not None and value is not None and current != value:
+                    return None
+                if current is None and value is not None:
+                    existing[key] = value
+        else:
+            lines[number] = {'start': start, 'end': end}
+
+    if not lines:
+        return None
+
+    latest_number = max(lines)
+    latest_end = lines[latest_number]['end']
+    if latest_end is None:
+        return None
+
+    # Validate the history in LOT order: a line cannot end before it starts,
+    # starts and ends cannot go backwards across lines, and a line cannot end
+    # before an earlier line's start. Overlaps are allowed (the writer accepts
+    # them and the washout-gap calculation treats them as no positive gap);
+    # missing historical dates are tolerated, never invented.
+    previous_start = None
+    previous_end = None
+    end_dates = []
+    for _number, line in sorted(lines.items()):
+        start, end = line['start'], line['end']
+        if start is not None and end is not None and end < start:
+            return None
+        if start is not None:
+            if previous_start is not None and start < previous_start:
+                return None
+        if end is not None:
+            if previous_end is not None and end < previous_end:
+                return None
+            if previous_start is not None and end < previous_start:
+                return None
+        if start is not None:
+            previous_start = start
+        if end is not None:
+            previous_end = end
+            end_dates.append(end)
+    return max(end_dates)
 
 
 def _compute_derived_fields(patient_info: PatientRecord, *, apply_formulas=True,
@@ -8722,22 +9844,11 @@ def _compute_derived_fields(patient_info: PatientRecord, *, apply_formulas=True,
     elif creatinine is not None:
         patient_info.renal_adequacy_status = float(creatinine) <= 1.5
 
-    # last_treatment — latest therapy end date; falls back to latest start date
-    _end_dates = [
-        _parse_date_value(patient_info.first_line_end_date),
-        _parse_date_value(patient_info.second_line_end_date),
-        _parse_date_value(patient_info.later_end_date),
-    ]
-    _start_dates = [
-        _parse_date_value(patient_info.first_line_start_date or patient_info.first_line_date),
-        _parse_date_value(patient_info.second_line_start_date or patient_info.second_line_date),
-        _parse_date_value(patient_info.later_start_date or patient_info.later_date),
-    ]
-    _valid_ends = [d for d in _end_dates if d]
-    _valid_starts = [d for d in _start_dates if d]
-    _lt_candidates = _valid_ends or _valid_starts
-    if _lt_candidates:
-        patient_info.last_treatment = max(_lt_candidates)
+    # last_treatment — confirmed end date of the latest completed line.
+    # Starts never stand in for an end; an ongoing or end-less latest line
+    # leaves the value Unknown (cb#5652). _compute_derived_fields owns the
+    # clear too, so direct callers cannot keep a stale date.
+    patient_info.last_treatment = _derive_last_treatment(patient_info)
 
     if apply_formulas:
         _apply_active_field_formulas(patient_info)
@@ -8889,6 +10000,22 @@ def recompute_formula_field(field_formula) -> int:
     return updated
 
 
+def _wearable_device_owner(person: Person, snapshot: OmopSnapshot = None) -> dict:
+    """``wearable_metric_series.source_devices(person)``, read once per refresh.
+
+    The provisional pass derives the wearable fields again for each group of
+    proposed codes, over views of one snapshot; the memo on the snapshot keeps
+    that to one read of the inventory.
+    """
+    from omop_core.services.wearable_metric_series import source_devices
+    cache = getattr(snapshot, 'wearable_owner_cache', None)
+    if cache is None:
+        return source_devices(person)
+    if 'owner' not in cache:
+        cache['owner'] = source_devices(person)
+    return cache['owner']
+
+
 def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     """Derive 30-day wearable summaries from OMOP Measurement/Observation rows."""
     snapshot = snapshot or _build_snapshot(person)
@@ -8898,7 +10025,7 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     # ago don't anchor the 30-day window. Fall back to all data if nothing
     # exists within the recency window.
     recency_cutoff = (timezone.now() - timedelta(days=90)).date()
-    _wearable_codes = set(WEARABLE_CONCEPT_CODE.values())
+    _wearable_codes = set(WEARABLE_FIELD_CODES.values())
 
     def _wearable_measurements(date_filter=None):
         result = []
@@ -8909,13 +10036,15 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
                         and (date_filter is None or (m.measurement_date and m.measurement_date >= date_filter))):
                     seen.add(m.measurement_id)
                     result.append((getattr(m.measurement_concept, 'concept_code', None),
-                                   m.measurement_source_value, m.measurement_date, m.value_as_number))
+                                   m.measurement_source_value, m.measurement_date, m.value_as_number,
+                                   m.measurement_type_concept_id))
             for m in snapshot.meas_by_source.get(code, ()):
                 if (m.measurement_id not in seen and m.value_as_number is not None
                         and (date_filter is None or (m.measurement_date and m.measurement_date >= date_filter))):
                     seen.add(m.measurement_id)
                     result.append((getattr(m.measurement_concept, 'concept_code', None),
-                                   m.measurement_source_value, m.measurement_date, m.value_as_number))
+                                   m.measurement_source_value, m.measurement_date, m.value_as_number,
+                                   m.measurement_type_concept_id))
         return result
 
     def _wearable_observations(date_filter=None):
@@ -8927,13 +10056,15 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
                         and (date_filter is None or (o.observation_date and o.observation_date >= date_filter))):
                     seen.add(o.observation_id)
                     result.append((getattr(o.observation_concept, 'concept_code', None),
-                                   o.observation_source_value, o.observation_date, o.value_as_number))
+                                   o.observation_source_value, o.observation_date, o.value_as_number,
+                                   o.observation_type_concept_id))
             for o in snapshot.obs_by_source.get(code, ()):
                 if (o.observation_id not in seen and o.value_as_number is not None
                         and (date_filter is None or (o.observation_date and o.observation_date >= date_filter))):
                     seen.add(o.observation_id)
                     result.append((getattr(o.observation_concept, 'concept_code', None),
-                                   o.observation_source_value, o.observation_date, o.value_as_number))
+                                   o.observation_source_value, o.observation_date, o.value_as_number,
+                                   o.observation_type_concept_id))
         return result
 
     # Try recent data first; fall back to all data if nothing within 90 days
@@ -8950,25 +10081,157 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     # unrelated concept_code (e.g. an unmapped source concept) yet a wearable
     # measurement_source_value — prefer whichever is a known wearable code so
     # the source_value fallback isn't shadowed by a present-but-unrelated concept.
-    _wearable_codes = set(WEARABLE_CONCEPT_CODE.values())
+    _wearable_codes = set(WEARABLE_FIELD_CODES.values())
     rows_by_code: dict[str, list[tuple[date, float]]] = {}
     # Measurement and Observation rows are merged into one index keyed by code,
     # so a metric is read the same way regardless of which table its concept's
     # domain routed it to.
-    for concept_code, source_value, mdate, val in measurement_rows + observation_rows:
-        code = concept_code if concept_code in _wearable_codes else source_value
-        if code not in _wearable_codes:
-            continue
-        rows_by_code.setdefault(code, []).append((mdate, float(val)))
+    for table, table_rows in (('measurements', measurement_rows), ('observations', observation_rows)):
+        for concept_code, source_value, mdate, val, type_concept_id in table_rows:
+            code = concept_code if concept_code in _wearable_codes else source_value
+            if code not in _wearable_codes:
+                continue
+            rows_by_code.setdefault(code, []).append(
+                (mdate, float(val), source_value, table, type_concept_id))
+
+    # Which rows are a phone's health store's (Apple Health, Health Connect), and
+    # which a directly connected device's (#3388). The store holds what other
+    # devices and apps wrote into it, so on a day a connected device reported a
+    # metric the store's rows of that day are a copy of it, or an inflated one,
+    # and are not read. The device is the one that holds the row's code in the
+    # patient's inventory, and only an importer's row is a device's: the chart's
+    # own rule (``wearable_metric_series``), and never the spelling of a source
+    # value: a store's code can be any an approved mapping names. Read only when
+    # an importer wrote one of the rows, once per refresh: one query, and none
+    # for a patient whose wearable codes all came from somewhere else.
+    device_owner = {}
+    if any(row[4] == WEARABLE_TYPE_CONCEPT_ID for rows in rows_by_code.values() for row in rows):
+        device_owner = _wearable_device_owner(person, snapshot)
+
+    def _held_by(table, source_value, type_concept_id):
+        """The device vocabulary a row is filed under, or None for a row no device holds."""
+        if type_concept_id != WEARABLE_TYPE_CONCEPT_ID:
+            return None
+        return device_owner.get((table, source_value or ''))
 
     def _metric_daily(metric_key):
-        loinc_code = WEARABLE_CONCEPT_CODE[metric_key]
+        loinc_code = WEARABLE_FIELD_CODES[metric_key]
         lo, hi = WEARABLE_ARTIFACT_BOUNDS[metric_key]
-        daily: dict[date, list[float]] = {}
-        for mdate, val in rows_by_code.get(loinc_code, []):
+        # day -> (writer, whether it is a health store) -> the day's readings
+        by_device: dict[date, dict[tuple, list[float]]] = {}
+        connected: set[date] = set()
+        for mdate, val, source_value, table, type_concept_id in rows_by_code.get(loinc_code, []):
             if lo <= val <= hi:
-                daily.setdefault(mdate, []).append(val)
+                vocabulary = _held_by(table, source_value, type_concept_id)
+                by_device.setdefault(mdate, {}).setdefault(
+                    (_wearable_device(source_value), vocabulary in WEARABLE_HEALTH_STORE_VOCABULARIES),
+                    []).append(val)
+                if vocabulary in WEARABLE_DIRECT_DEVICE_VOCABULARIES:
+                    connected.add(mdate)
+        summed = metric_key in _SUMMED_WEARABLE_METRICS
+        daily: dict[date, list[float]] = {}
+        for mdate, devices in by_device.items():
+            if mdate in connected:
+                # A connected device reported the day: the health store's copy is not read.
+                devices = {key: values for key, values in devices.items() if not key[1]}
+            if summed and len(devices) > 1:
+                # Two devices measuring one day are one day, not two: a sum across
+                # them would count the same steps twice. One device's day stands.
+                daily[mdate] = max(devices.values(), key=sum)
+            else:
+                daily[mdate] = [value for values in devices.values() for value in values]
         return daily
+
+    def _device_totals(metric_key, owner):
+        """``{day: {device: the day's total}}`` for a metric a day adds up.
+
+        The device is the one that holds the row's code in the patient's
+        inventory (*owner*), and only an importer's row can be a device's: the
+        chart's own rule (``wearable_metric_series``), so the two name the same
+        device. ``_metric_daily`` tells writers apart by the spelling of the
+        source value, which cannot put a device's two metrics together: Garmin
+        files each under its own bare key, and a row from before #2835 carries
+        its concept's code. Rows no device holds are one group, where the
+        larger writer's total stands, as in ``_metric_daily``.
+        """
+        loinc_code = WEARABLE_FIELD_CODES[metric_key]
+        lo, hi = WEARABLE_ARTIFACT_BOUNDS[metric_key]
+        writers: dict[date, dict[str, dict[str, float]]] = {}
+        for mdate, val, source_value, table, type_concept_id in rows_by_code.get(loinc_code, []):
+            if lo <= val <= hi:
+                device = (owner.get((table, source_value or ''), _UNHELD_DEVICE)
+                          if type_concept_id == WEARABLE_TYPE_CONCEPT_ID else _UNHELD_DEVICE)
+                totals = writers.setdefault(mdate, {}).setdefault(device, {})
+                writer = _wearable_device(source_value)
+                totals[writer] = totals.get(writer, 0.0) + val
+        return {day: {device: max(totals.values()) for device, totals in devices.items()}
+                for day, devices in writers.items()}
+
+    # A day's total energy where no device reported one is one device's own
+    # active + basal. A device's newest day is not a day yet: it was synced part
+    # way through, so its energy so far is not the day's, and it is whole only
+    # once the device has sent a later day (#3365). Worked out over every row,
+    # before any device is chosen and before the window is cut.
+    active_by_device = _device_totals('active_energy', device_owner)
+    basal_by_device = _device_totals('basal_energy', device_owner)
+    newest_energy_day: dict[str, date] = {}
+    for by_device in (active_by_device, basal_by_device):
+        for day, devices in by_device.items():
+            for device in devices:
+                if device not in newest_energy_day or day > newest_energy_day[device]:
+                    newest_energy_day[device] = day
+
+    def _row_device(row):
+        _day, _val, source_value, table, type_concept_id = row
+        return _held_by(table, source_value, type_concept_id) or _UNHELD_DEVICE
+
+    def _devices_by_day(metric_key, ignored=frozenset()):
+        """``{day: devices}`` that reported the metric, a health store not beside a connected device.
+        *ignored* is ``{(day, device)}`` that do not count, for a store either."""
+        lo, hi = WEARABLE_ARTIFACT_BOUNDS[metric_key]
+        days: dict[date, set] = {}
+        for row in rows_by_code.get(WEARABLE_FIELD_CODES[metric_key], []):
+            if lo <= row[1] <= hi:
+                devices = days.setdefault(row[0], set())
+                if (row[0], _row_device(row)) not in ignored:
+                    devices.add(_row_device(row))
+        for devices in days.values():
+            if devices & WEARABLE_DIRECT_DEVICE_VOCABULARIES:
+                devices -= WEARABLE_HEALTH_STORE_VOCABULARIES
+        return days
+
+    # A night too short to be one (``WEARABLE_MIN_NIGHT_HOURS``): that device's
+    # sleep figures of the day are not read.
+    lo, hi = WEARABLE_ARTIFACT_BOUNDS['sleep_duration']
+    short_nights = {
+        (row[0], _row_device(row))
+        for row in rows_by_code.get(WEARABLE_FIELD_CODES['sleep_duration'], [])
+        if lo <= row[1] <= hi and row[1] < WEARABLE_MIN_NIGHT_HOURS.get(_row_device(row), 0)}
+
+    # Sleep and energy: one device a day for the whole group (#3388's stores
+    # have already given way), in ``WEARABLE_DEVICE_PRIORITY`` order. The other
+    # devices' rows of that group and day are not read below.
+    chosen_by_headline: dict[str, dict[date, set]] = {}
+    for group, headline in ((WEARABLE_SLEEP_GROUP, 'sleep_duration'),
+                            (WEARABLE_ENERGY_GROUP, 'total_energy')):
+        ignored = short_nights if headline == 'sleep_duration' else frozenset()
+        reported = {metric: _devices_by_day(metric, ignored) for metric in group}
+        chosen = chosen_by_headline[headline] = {}
+        for day in set().union(*reported.values()):
+            present = set().union(*(days.get(day, set()) for days in reported.values()))
+            complete = set(reported[headline].get(day, set()))
+            if headline == 'total_energy':
+                complete |= {
+                    device for device in
+                    reported['active_energy'].get(day, set()) & reported['basal_energy'].get(day, set())
+                    if day != newest_energy_day.get(device)}
+            chosen[day] = preferred_wearable_devices(present, complete)
+        for metric in group:
+            code = WEARABLE_FIELD_CODES[metric]
+            if code in rows_by_code:
+                rows_by_code[code] = [
+                    row for row in rows_by_code[code]
+                    if row[0] not in chosen or _row_device(row) in chosen[row[0]]]
 
     steps_daily = _metric_daily('steps')
     active_daily = _metric_daily('active_minutes')
@@ -8989,6 +10252,28 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     active_energy_daily = _metric_daily('active_energy')
     basal_energy_daily = _metric_daily('basal_energy')
     body_mass_daily = _metric_daily('body_mass')
+    # The LOINC-coded metrics a device can add beyond the ones above (sleep
+    # stages, daily heart-rate range, sedentary time, scale and cuff readings),
+    # each one 30-day field: a day's sum or mean, then the mean over the days.
+    extra_daily = {metric: _metric_daily(metric) for metric in _EXTRA_WEARABLE_FIELDS}
+
+    def _connected_only(devices):
+        """A day's devices without the health stores, where a connected device has the day (#3388)."""
+        if devices.keys() & WEARABLE_DIRECT_DEVICE_VOCABULARIES:
+            return {device: total for device, total in devices.items()
+                    if device not in WEARABLE_HEALTH_STORE_VOCABULARIES}
+        return devices
+
+    # A device's newest day is taken from every row it has (above); the health
+    # store's halves then give way, each on the days a connected device has it.
+    derived_energy = {}
+    for day in active_by_device.keys() & basal_by_device.keys():
+        active, basal = _connected_only(active_by_device[day]), _connected_only(basal_by_device[day])
+        paired = [active[device] + basal[device]
+                  for device in active.keys() & basal.keys() & chosen_by_headline['total_energy'].get(day, set())
+                  if day != newest_energy_day[device]]
+        if paired:
+            derived_energy[day] = max(paired)
 
     # Sleep needs no special-casing now that observation rows are merged above.
     sleep_daily = _metric_daily('sleep_duration')
@@ -9003,6 +10288,7 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
         | walk_hr_daily.keys() | flights_daily.keys()
         | active_energy_daily.keys() | basal_energy_daily.keys()
         | body_mass_daily.keys()
+        | set().union(*(d.keys() for d in extra_daily.values()))
     )
     if not all_valid_days:
         return data
@@ -9050,6 +10336,7 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     active_energy_daily = _within_window(active_energy_daily)
     basal_energy_daily = _within_window(basal_energy_daily)
     body_mass_daily = _within_window(body_mass_daily)
+    extra_daily = {metric: _within_window(daily) for metric, daily in extra_daily.items()}
 
     steps_totals = {d: sum(vs) for d, vs in steps_daily.items()}
     active_totals = {d: sum(vs) for d, vs in active_daily.items()}
@@ -9066,6 +10353,7 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
         | walk_hr_daily.keys() | flights_daily.keys()
         | active_energy_daily.keys() | basal_energy_daily.keys()
         | body_mass_daily.keys()
+        | set().union(*(d.keys() for d in extra_daily.values()))
     )
     coverage = round(len(all_valid_days) / 30.0, 2)
     data['wearable_coverage_ratio_30d'] = coverage
@@ -9189,12 +10477,95 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     if bm_means:
         data['body_mass_avg_30d'] = round(statistics.mean(bm_means.values()), 1)
 
+    # ---- Total energy: a device's own figure, else active + basal --------
+    # Only Oura and WHOOP report a day's total. Every other source reports active
+    # and basal energy, so a day on which one device has both, and no total was
+    # reported, is that device's sum (``derived_energy`` above; not the device's
+    # newest day, which is still in progress).
+    total_daily = extra_daily['total_energy']
+    for day, total in derived_energy.items():
+        if window_start <= day <= window_end and day not in total_daily:
+            total_daily[day] = [total]
+
+    # ---- The other LOINC-coded metrics ----------------------------------
+    for metric, (field, summed, places) in _EXTRA_WEARABLE_FIELDS.items():
+        per_day = [sum(vs) if summed else statistics.mean(vs) for vs in extra_daily[metric].values()]
+        if per_day:
+            # ``or 0.0``: a mean that rounds to nothing from below is 0, not -0.0.
+            data[field] = round(statistics.mean(per_day), places) or 0.0
+
     return data
 
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+# metric key -> (30-day PatientRecord field, summed within a day (else the mean
+# of the day's readings), decimal places). The metrics here read the same way:
+# one concept each, a value per day, the mean over the window's days.
+_PHONE_SLEEP_STAGES = ('sleep_deep_duration', 'sleep_light_duration', 'sleep_rem_duration')
+
+
+# metric key -> (30-day PatientRecord field, summed within a day (else the mean
+# of the day's readings), decimal places). The metrics here read the same way:
+# one concept each, a value per day, the mean over the window's days.
+_EXTRA_WEARABLE_FIELDS = {
+    'sleep_deep_duration': ('deep_sleep_hours_avg_30d', True, 1),
+    'sleep_light_duration': ('light_sleep_hours_avg_30d', True, 1),
+    'sleep_rem_duration': ('rem_sleep_hours_avg_30d', True, 1),
+    'sleep_awake': ('awake_hours_avg_30d', True, 1),
+    'hr_24h_mean': ('heart_rate_mean_avg_30d', False, 1),
+    'hr_24h_max': ('heart_rate_max_avg_30d', False, 1),
+    'hr_24h_min': ('heart_rate_min_avg_30d', False, 1),
+    'sedentary_time': ('sedentary_hours_per_day_30d', True, 1),
+    'body_bmi': ('body_bmi_avg_30d', False, 1),
+    'body_fat_pct': ('body_fat_pct_avg_30d', False, 1),
+    'bp_systolic': ('systolic_bp_avg_30d', False, 1),
+    'bp_diastolic': ('diastolic_bp_avg_30d', False, 1),
+    'sleep_time_in_bed': ('time_in_bed_hours_avg_30d', True, 1),
+    'body_water_pct': ('body_water_pct_avg_30d', False, 1),
+    'body_muscle_mass': ('muscle_mass_kg_avg_30d', False, 1),
+    'body_bone_mass': ('bone_mass_kg_avg_30d', False, 1),
+    'workout_minutes': ('workout_minutes_per_day_30d', True, 1),
+    'sleep_efficiency': ('sleep_efficiency_pct_avg_30d', False, 1),
+    'total_energy': ('total_energy_per_day_30d', True, 0),
+    # A difference from the wearer's baseline: small, and negative as often as not.
+    'skin_temperature_deviation': ('skin_temp_deviation_avg_30d', False, 2),
+}
+
+
+# The metrics a day adds up (as opposed to averaging). When several devices
+# report one of them for the same day only one device's total counts.
+_SUMMED_WEARABLE_METRICS = frozenset({
+    'steps', 'active_minutes', 'sleep_duration', 'distance', 'flights_climbed',
+    'active_energy', 'basal_energy',
+}) | frozenset(m for m, (_f, summed, _p) in _EXTRA_WEARABLE_FIELDS.items() if summed)
+
+
+def _wearable_device(source_value) -> str:
+    """Which device wrote a wearable row, from the source value it is filed under:
+    Oura's carry ``oura_``, WHOOP's ``whoop_``, an Apple Watch's ``watch_``, HealthKit's ``HK``,
+    Health Connect's are a record type (``StepsRecord``, or one with a suffix:
+    ``SleepSessionRecord#rem``), and Garmin's are the bare metric keys, so a source value is its
+    own device."""
+    value = source_value or ''
+    if value.startswith('oura_'):
+        return 'oura'
+    if value.startswith('whoop_'):
+        return 'whoop'
+    if value.startswith('watch_'):
+        return 'watch'
+    if value.startswith('HK'):
+        return 'apple'
+    if value.partition('#')[0].endswith('Record'):
+        return 'android'
+    return value
+
+
+# The rows of a metric no device holds in the patient's inventory, as one group.
+_UNHELD_DEVICE = 'other'
+
 
 def _compute_lymphocyte_doubling_time(alc_points):
     """Estimate lymphocyte doubling time (months) from serial ALC measurements."""
@@ -9240,7 +10611,7 @@ def sync_language_columns(person, patient_info=None):
         patient_info = PatientRecord.objects.get(person=person)
     for field, value in values.items():
         setattr(patient_info, field, value)
-    patient_info.save(update_fields=list(values))
+    patient_info.save(update_fields=[*values, 'updated_at'])
     return patient_info
 
 

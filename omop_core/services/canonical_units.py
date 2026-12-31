@@ -136,7 +136,9 @@ _UNIT_WORDS = {
     'microliters': 'uL', 'microliter': 'uL', 'microlitres': 'uL', 'microlitre': 'uL',
     'liters': 'L', 'liter': 'L', 'litres': 'L', 'litre': 'L',
     'millimoles': 'mmol', 'millimole': 'mmol', 'micromoles': 'umol', 'micromole': 'umol',
-    'micromols': 'umol', 'micromol': 'umol',
+    'micromols': 'umol', 'micromol': 'umol', 'mcmol': 'umol',
+    'umoles': 'umol', 'umole': 'umol', 'umols': 'umol',
+    'mmoles': 'mmol', 'mmole': 'mmol', 'mmols': 'mmol',
     'nanomoles': 'nmol', 'nanomole': 'nmol', 'per': '/',
 }
 _UNIT_WORD = re.compile(r'[a-z]+')
@@ -490,6 +492,18 @@ def is_unproven(measurement):
     return _reading(**_reading_args(measurement))[0] == _UNKNOWN
 
 
+def number_is_as_sent(measurement):
+    """Whether ``value_source_value`` shows value_as_number was not converted.
+
+    For a row whose text and unit concept name units ``UNIT_GROUPS`` does not
+    relate (mass and moles, two flow rates), which ``_reading`` leaves as sent.
+    """
+    sent = _sent_number(measurement.value_source_value)
+    if sent is None or measurement.value_as_number is None:
+        return False
+    return Decimal(str(measurement.value_as_number)) in {sent, _as_stored(sent)}
+
+
 def value_in_source_unit(measurement):
     """value_as_number in unit_source_value's unit, or None when that cannot be shown."""
     verdict, sent = _reading(**_reading_args(measurement))
@@ -529,6 +543,27 @@ def measurement_range_in_source_unit(measurement):
             return None
 
     return restore(measurement.range_low), restore(measurement.range_high)
+
+
+def units_are_related(source, target):
+    """Whether ``UNIT_GROUPS`` holds both units in one property."""
+    return bool(source and target
+                and _find_property(unit_code(source), unit_code(target)))
+
+
+def convert_bound(bound, source, target):
+    """A reference bound in *target* at the column's scale, for related units.
+
+    None when there is no bound or its conversion does not fit the column: a
+    placeholder upper limit must not stop the result itself from being saved.
+    """
+    if bound is None:
+        return None
+    if unit_code(source) != unit_code(target):
+        bound = convert(bound, source, target,
+                        _find_property(unit_code(source), unit_code(target)))
+    bound = _as_stored(bound)
+    return bound if bound is not None and abs(bound) < _STORED_LIMIT else None
 
 
 # ---------------------------------------------------------------------------

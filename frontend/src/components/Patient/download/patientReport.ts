@@ -20,7 +20,7 @@ import type { SupportiveTherapyCourse } from '@/api/supportiveTherapies';
 import type { FieldDescriptor } from '@/hooks/useWritableFields';
 import { TAB_LAYOUT } from './tabLayout.generated';
 import type { TabLayoutSection } from './tabLayoutTypes';
-import { intentLabel, valueLabel } from '@/api/therapyLabels';
+import { intentLabel, mrdStatusLabel, valueLabel } from '@/api/therapyLabels';
 import { displayUnitLabel } from '@/federation/unitPresentation';
 
 export type DiseaseType = 'breast' | 'lymphoma' | 'myeloma' | 'cll' | 'mcl' | 'other';
@@ -331,10 +331,11 @@ export function buildPatientReport(input: {
       lines.length ? {
         title: 'Lines of Therapy',
         table: {
-          columns: ['Line', 'Regimen', 'Intent', 'Start', 'End', 'Outcome', 'Reason stopped'],
+          columns: ['Line', 'Regimen', 'Intent', 'Start', 'End', 'Outcome', 'MRD', 'Reason stopped'],
           rows: [...lines].sort((a, b) => a.line - b.line).map((l) => [
             String(l.line), l.regimen || 'Unnamed regimen', intentLabel(l.intent) || '', date(l.start_date),
-            l.end_date ? date(l.end_date) : 'Present', valueLabel(l.outcome) || '', valueLabel(l.discontinuation_reason) || '',
+            l.end_date ? date(l.end_date) : 'Present', valueLabel(l.outcome) || '',
+            mrdStatusLabel(l.mrd_status) || '', valueLabel(l.discontinuation_reason) || '',
           ]),
         },
       } : null,

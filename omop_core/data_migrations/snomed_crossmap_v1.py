@@ -12,7 +12,7 @@ from django.db.models import Exists, OuterRef, Q, Subquery
 from django.utils import timezone
 
 IDENTITY_ORIGIN = 'athena-standard-self'
-IMPORT_ORIGINS = ('HT-One', 'HT-Next', 'HK-ETL', 'etl-cross-map', 'artifact')
+IMPORT_ORIGINS = ('HT-One', 'HT-Next', 'phrame-etl', 'etl-cross-map', 'artifact')
 TABLES = {'Condition': 'condition', 'Drug': 'drug_exposure', 'Measurement': 'measurement',
           'Observation': 'observation', 'Procedure': 'procedure'}
 

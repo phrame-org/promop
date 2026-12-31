@@ -17,6 +17,51 @@ import re
 
 logger = logging.getLogger('audit')
 
+#: HemOnc regimen→component relationships whose every target is counted as a
+#: component, as since #189/#231 (alternatives among them included).
+_EVERY_TARGET_RELATIONSHIP_IDS = (
+    'Has cytotoxic chemo', 'Has targeted therapy', 'Has immunotherapy', 'Has steroid tx',
+)
+
+#: Relationships read only when a regimen has a single target under them and it
+#: is not a Component Class or Procedure (#2764). HemOnc lists the either-or
+#: alternatives of a modality as sibling targets: "Tamoxifen and OFS" has 'Has
+#: endocrine tx' edges to tamoxifen, goserelin, triptorelin and two surgeries,
+#: and "CVAP" to prednisone and prednisolone. A lone target cannot be such a set.
+#: When it is skipped, the drug given still comes from the line's exposures.
+#: ('Has hormonal tx' is not in the vocabulary. 'Has antineoplastic' is not read:
+#: it also holds unmarked alternatives, e.g. omeprazole and lansoprazole.)
+_LONE_TARGET_RELATIONSHIP_IDS = (
+    'Has endocrine tx', 'Has AB-drug cjgt', 'Has radioconjugate', 'Has pept-drug cjgt',
+)
+
+#: Every relationship either reader queries; regimen_components applies the rules.
+HEMONC_COMPONENT_RELATIONSHIP_IDS = _EVERY_TARGET_RELATIONSHIP_IDS + _LONE_TARGET_RELATIONSHIP_IDS
+
+_NOT_A_DRUG_CLASSES = frozenset({'Component Class', 'Procedure'})
+
+
+def regimen_components(rows):
+    """Group regimen→component edges by regimen, applying the rules above.
+
+    rows: (regimen_id, relationship_id, target_concept_class_id, payload) for
+    edges over HEMONC_COMPONENT_RELATIONSHIP_IDS. Used by the patient-record
+    derivation and by load_hemonc_regimens_for_disease. Returns
+    {regimen_id: [payload]}.
+    """
+    from collections import defaultdict
+
+    groups = defaultdict(list)
+    for regimen_id, relationship_id, target_class, payload in rows:
+        groups[(regimen_id, relationship_id)].append((target_class, payload))
+    out = defaultdict(list)
+    for (regimen_id, relationship_id), targets in groups.items():
+        if relationship_id in _LONE_TARGET_RELATIONSHIP_IDS and (
+                len(targets) != 1 or targets[0][0] in _NOT_A_DRUG_CLASSES):
+            continue
+        out[regimen_id].extend(payload for _, payload in targets)
+    return dict(out)
+
 # ---------------------------------------------------------------------------
 # Drug subtype classification
 # ---------------------------------------------------------------------------
@@ -211,7 +256,7 @@ MYELOMA_REGIMEN_CONCEPT_IDS: dict[frozenset, int | None] = {
     frozenset({'carfilzomib', 'pomalidomide', 'dexamethasone'}):                 35806324,   # KPd
     frozenset({'daratumumab', 'carfilzomib', 'dexamethasone'}):                  None,       # Dara-Kd — not in HemOnc
     # ── Pomalidomide ─────────────────────────────────────────────────────
-    frozenset({'pomalidomide', 'dexamethasone'}):                                35806066,   # Pd
+    frozenset({'pomalidomide', 'dexamethasone'}):                                42542407,   # Pd (35806066 is retired; #2764)
     frozenset({'elotuzumab', 'pomalidomide', 'dexamethasone'}):                  35806313,   # Elo-Pd
     frozenset({'isatuximab', 'pomalidomide', 'dexamethasone'}):                  911941,     # Isa-Pd (verified in staging DB)
     frozenset({'daratumumab', 'pomalidomide', 'dexamethasone'}):                 35806326,   # Dara-Pd (verified in staging DB)
@@ -296,7 +341,8 @@ REGIMEN_LOOKUP: dict[frozenset, str] = {
     frozenset({'paclitaxel', 'doxorubicin', 'cyclophosphamide'}):               'AC-T',
     frozenset({'docetaxel', 'cyclophosphamide'}):                                'TC',
     frozenset({'paclitaxel', 'trastuzumab', 'pertuzumab'}):                     'THP',
-    frozenset({'trastuzumab', 'pertuzumab', 'docetaxel'}):                      'TCH+P',
+    frozenset({'trastuzumab', 'pertuzumab', 'docetaxel'}):                      'THP (Docetaxel)',  # not TCH+P, which adds carboplatin
+    frozenset({'trastuzumab', 'pertuzumab', 'docetaxel', 'carboplatin'}):       'TCHP (Docetaxel)',
     frozenset({'palbociclib', 'letrozole'}):                                     'Palbociclib+AI',
     frozenset({'ribociclib', 'letrozole'}):                                      'Ribociclib+AI',
     frozenset({'abemaciclib', 'letrozole'}):                                     'Abemaciclib+AI',
@@ -326,13 +372,14 @@ REGIMEN_CONCEPT_IDS: dict[frozenset, int | None] = {
     frozenset({'rituximab', 'gemcitabine', 'dexamethasone', 'cisplatin'}): 35805062,
     frozenset({'rituximab', 'gemcitabine', 'oxaliplatin'}): 35805082,
     # CLL
-    frozenset({'fludarabine', 'cyclophosphamide', 'rituximab'}): 35803441,
+    frozenset({'fludarabine', 'cyclophosphamide', 'rituximab'}): 35803621,  # FCR (35803441 is HAM; #2764)
     # Breast Cancer
-    frozenset({'doxorubicin', 'cyclophosphamide'}): 35101486,
+    frozenset({'doxorubicin', 'cyclophosphamide'}): 35804199,  # AC (35101486 is the brand 'Biomox'; #2764)
     frozenset({'paclitaxel', 'doxorubicin', 'cyclophosphamide'}): 35101507,
     frozenset({'docetaxel', 'cyclophosphamide'}): 35804232,
     frozenset({'paclitaxel', 'trastuzumab', 'pertuzumab'}): 1525210,
-    frozenset({'trastuzumab', 'pertuzumab', 'docetaxel'}): 35804254,
+    frozenset({'trastuzumab', 'pertuzumab', 'docetaxel'}): 35804217,  # THP (Docetaxel) (35804254 is MC; #2764)
+    frozenset({'trastuzumab', 'pertuzumab', 'docetaxel', 'carboplatin'}): 35804300,  # TCHP (Docetaxel)
     frozenset({'tamoxifen'}): 35804221,
     frozenset({'trastuzumab deruxtecan'}): 42542261,
     frozenset({'sacituzumab govitecan'}): 912024,
@@ -459,7 +506,7 @@ _GENERATOR_ALIASES: dict[str, int] = {
     'isapd':  911941,    # Isatuximab + Pd    (canonical: 'IsaPd')
     'isavrd': 37557069,  # Isatuximab + VRd   (canonical: 'Isa-VRD')
     'vcd':    35806061,  # Bortezomib + Cy + D (canonical: 'VCD')
-    'pd':     35806066,  # Pomalidomide + D   (canonical: 'PomDex')
+    'pd':     42542407,  # Pomalidomide + D   (canonical: 'PomDex')
     'ixard':  35806283,  # Ixazomib + Rd      (canonical: 'IRD')
     'td':     35806268,  # Thalidomide + D    (canonical: 'ThalDex')
 }
@@ -538,7 +585,6 @@ def load_hemonc_regimens_for_disease(condition_concept_id: int) -> list[dict]:
     Requires Django's database connection — call only from management commands or
     other application code with DB access.
     """
-    from collections import defaultdict
     from django.db import connection
 
     with connection.cursor() as cursor:
@@ -567,27 +613,31 @@ def load_hemonc_regimens_for_disease(condition_concept_id: int) -> list[dict]:
 
     with connection.cursor() as cursor:
         placeholders = ','.join(['%s'] * len(concept_ids))
+        relationship_placeholders = ','.join(['%s'] * len(HEMONC_COMPONENT_RELATIONSHIP_IDS))
         cursor.execute(f"""
-            SELECT DISTINCT cr.concept_id_1, c_drug.concept_name
+            SELECT DISTINCT cr.concept_id_1, cr.relationship_id,
+                   c_drug.concept_class_id, c_drug.concept_id, c_drug.concept_name
             FROM concept_relationship cr
             JOIN concept c_drug ON c_drug.concept_id = cr.concept_id_2
             WHERE cr.concept_id_1 IN ({placeholders})
-              AND cr.relationship_id IN (
-                  'Has cytotoxic chemo', 'Has targeted therapy',
-                  'Has immunotherapy', 'Has steroid tx', 'Has hormonal tx'
-              )
-        """, concept_ids)
+              AND cr.relationship_id IN ({relationship_placeholders})
+        """, [*concept_ids, *HEMONC_COMPONENT_RELATIONSHIP_IDS])
         drug_rows = cursor.fetchall()
 
-    drugs_by_regimen: dict[int, list[str]] = defaultdict(list)
-    for cid, drug_name in drug_rows:
-        drugs_by_regimen[cid].append(drug_name.lower())
+    # One row per target until the rules have counted them; then one entry per
+    # distinct name, lowercased, as before #2764.
+    components = regimen_components(
+        (cid, rel, cls, (target_id, name)) for cid, rel, cls, target_id, name in drug_rows)
+    drugs_by_regimen = {
+        cid: sorted(name.lower() for name in {name for _, name in targets})
+        for cid, targets in components.items()
+    }
 
     return [
         {
             'concept_id': cid,
             'concept_name': cname,
-            'drugs': sorted(drugs_by_regimen.get(cid, [])),
+            'drugs': drugs_by_regimen.get(cid, []),
         }
         for cid, cname in regimen_rows
     ]

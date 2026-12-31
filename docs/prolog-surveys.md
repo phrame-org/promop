@@ -2,16 +2,16 @@
 
 PROlog is a survey runner: a declarative JSON instrument, an engine that decides
 what a respondent sees next, and a themed front end. It is developed in the
-public [healthkey-ai/prolog](https://github.com/healthkey-ai/prolog) repository
+public [phrame-org/prolog](https://github.com/phrame-org/prolog) repository
 and carries no customer content.
 
 **PRomop is its system of record.** PROlog has no database of its own: it is
 installed here as the Django app `prolog_surveys`, its tables are created in this
 database by this project's migrations, and every response is bound to an
 `omop_core.Person`. That architecture is stated in PROlog's
-[requirements](https://github.com/healthkey-ai/prolog/blob/dev/docs/requirements.md)
+[requirements](https://github.com/phrame-org/prolog/blob/dev/docs/requirements.md)
 (revision 2026-08-31) and the steps to reach it in its
-[migration plan](https://github.com/healthkey-ai/prolog/blob/dev/docs/promop-migration-plan.md).
+[migration plan](https://github.com/phrame-org/prolog/blob/dev/docs/promop-migration-plan.md).
 
 ## What this project provides
 
@@ -168,7 +168,7 @@ every deploy, so tracking a branch would let a schema change arrive by rebuild.
 
 ```sh
 # the tags available
-git ls-remote --tags https://github.com/healthkey-ai/prolog
+git ls-remote --tags https://github.com/phrame-org/prolog
 # then edit requirements.txt, rebuild, and run:
 python manage.py migrate prolog_surveys
 python manage.py test patient_portal.tests.PrologSurveyParticipantTest \

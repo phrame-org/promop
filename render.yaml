@@ -2,7 +2,7 @@ services:
   - type: web
     name: promop
     runtime: python
-    repo: https://github.com/healthkey-ai/promop
+    repo: https://github.com/phrame-org/promop
     branch: main
     autoDeploy: true
     # This shared Blueprint can advance on dev while production stays on an
@@ -61,7 +61,7 @@ services:
       # archive but inserts only those concepts) and on every deploy to queue
       # the freshness check the worker performs.
       - key: ATHENA_VOCABULARY_LFS_URL
-        value: https://github.com/healthkey-ai/omop-vocabularies
+        value: https://github.com/phrame-org/omop-vocabularies
       - key: ATHENA_VOCABULARY_GDRIVE_URL
         sync: false
 
@@ -96,7 +96,7 @@ services:
       # PHR_AUDIENCE is a shared constant, not a secret: phr stamps it as the
       # token's `aud` and PROMOP requires the match. Both sides must agree, so
       # it is pinned here rather than left to a dashboard entry. An unset value
-      # fails CLOSED and rejects every PHR token — see healthkey-ai/phr#65,
+      # fails CLOSED and rejects every PHR token — see phrame-org/phr#65,
       # which must land before this does anything but reject.
       - key: PHR_AUDIENCE
         value: promop-api
@@ -112,7 +112,7 @@ services:
   - type: worker
     name: promop-worker
     runtime: python
-    repo: https://github.com/healthkey-ai/promop
+    repo: https://github.com/phrame-org/promop
     branch: main
     autoDeploy: true
     # No frontend build: the worker serves nothing.
@@ -121,7 +121,7 @@ services:
     # Safe to apply before the corresponding main release: an older worker can
     # listen to an empty queue, while only the new web code publishes Athena
     # jobs. This keeps the production worker ready when async sync reaches main.
-    startCommand: "celery -A promop worker --loglevel=info --queues=celery,athena,suggest"
+    startCommand: "celery -A promop worker --loglevel=info --queues=celery,athena,suggest --beat --schedule=/tmp/celerybeat-schedule"
     envVars:
       - key: PYTHON_VERSION
         value: 3.12.0
@@ -138,7 +138,7 @@ services:
       # The queued Athena sync runs here and resolves its own sources: the LFS
       # repository from the receipt, the Drive fallback from this environment.
       - key: ATHENA_VOCABULARY_LFS_URL
-        value: https://github.com/healthkey-ai/omop-vocabularies
+        value: https://github.com/phrame-org/omop-vocabularies
       - key: ATHENA_VOCABULARY_GDRIVE_URL
         fromService:
           name: promop
@@ -200,7 +200,7 @@ services:
   - type: web
     name: promop-staging
     runtime: python
-    repo: https://github.com/healthkey-ai/promop
+    repo: https://github.com/phrame-org/promop
     branch: dev
     autoDeploy: true
     # The federation remote goes under build/ the way the Dockerfile does it:
@@ -246,8 +246,14 @@ services:
           name: promop-staging-redis
           type: keyvalue
           property: connectionString
+      # Kept in the dashboard, as on production: staging also answers on a
+      # custom domain (the one a patient's phone syncs to), and this public
+      # file names no hostnames. A value here is put back by every Blueprint
+      # sync, which dropped the custom domain and made every request to it a
+      # 400. The service's own onrender.com hostname needs no entry: settings
+      # add RENDER_EXTERNAL_HOSTNAME.
       - key: ALLOWED_HOSTS
-        value: promop-staging.onrender.com
+        sync: false
       # The phr installation that signs in against staging's accounts
       # (family auth, phr#43) calls the API and loads the remote from its origin.
       - key: CORS_ALLOWED_ORIGINS
@@ -287,7 +293,7 @@ services:
         value: promop-api,exact-api,soc-api,labs-api
       # phr's sign-up org, kept in place by every deploy (ensure_signup_orgs).
       - key: FAMILY_AUTH_SIGNUP_ORGS
-        value: "phr:HealthKey PHR"
+        value: "phr:PHRAME"
       # Where phr's patients verify their email: the phr installation itself.
       - key: FAMILY_AUTH_APP_URLS
         value: "phr=https://phr-7kf7.onrender.com"
@@ -308,7 +314,7 @@ services:
   - type: worker
     name: promop-staging-worker
     runtime: python
-    repo: https://github.com/healthkey-ai/promop
+    repo: https://github.com/phrame-org/promop
     branch: dev
     region: oregon
     autoDeploy: true
@@ -345,7 +351,7 @@ services:
       # The queued Athena sync runs here and resolves its own sources: the LFS
       # repository from the receipt, the Drive fallback from this environment.
       - key: ATHENA_VOCABULARY_LFS_URL
-        value: https://github.com/healthkey-ai/omop-vocabularies
+        value: https://github.com/phrame-org/omop-vocabularies
       - key: ATHENA_VOCABULARY_GDRIVE_URL
         fromService:
           name: promop-staging

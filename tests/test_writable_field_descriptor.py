@@ -312,8 +312,9 @@ class TestCost:
         # one query, not four. The therapy-line catalog, the pre-existing
         # condition categories and the genomics endpoint's readiness check are
         # single reads per build. Constant in the number of fields either way;
-        # the bound guards the shape, not the exact number.
-        assert len(ctx) <= 9, [q['sql'][:80] for q in ctx]
+        # the bound guards the shape, not the exact number. One more reads the
+        # fields a curator set read-only.
+        assert len(ctx) <= 10, [q['sql'][:80] for q in ctx]
 
 
 class TestEndpoint:
@@ -568,8 +569,14 @@ class TestWearableAggregates:
             'spo2', 'respiratory_rate', 'sleep_duration', 'vo2_max', 'distance',
             'walking_speed', 'walking_step_length', 'walking_double_support_pct',
             'walking_hr_avg', 'flights_climbed', 'active_energy', 'basal_energy', 'body_mass',
+            'sleep_deep_duration', 'sleep_light_duration', 'sleep_rem_duration', 'sleep_awake',
+            'hr_24h_mean', 'hr_24h_max', 'hr_24h_min', 'sedentary_time', 'body_bmi',
+            'body_fat_pct', 'bp_systolic', 'bp_diastolic',
+            'sleep_time_in_bed', 'body_water_pct', 'body_muscle_mass',
+            'body_bone_mass', 'workout_minutes', 'sleep_efficiency', 'total_energy',
+            'skin_temperature_deviation',
         }
-        assert len(entry['inputs']) == 18
+        assert len(entry['inputs']) == 38
         assert 'counting each day once' in entry['reason']
 
     def test_no_thirty_day_aggregate_is_reported_unmapped(self):
@@ -593,10 +600,10 @@ class TestWearableAggregates:
 
     def test_every_wearable_metric_named_is_a_real_one(self):
         """A metric name that does not exist would be an unresolvable instruction."""
-        from omop_core.services.mappings import WEARABLE_CONCEPT_CODE
+        from omop_core.services.mappings import WEARABLE_FIELD_CODES
         from omop_core.services.write_descriptor import _WEARABLE_METRIC
 
-        unknown = set(_WEARABLE_METRIC.values()) - set(WEARABLE_CONCEPT_CODE)
+        unknown = set(_WEARABLE_METRIC.values()) - set(WEARABLE_FIELD_CODES)
         assert not unknown, unknown
 
 
@@ -685,9 +692,16 @@ class TestSerializerFieldCoverage:
         assert read_only - set(descriptor) - _LIFECYCLE == {'patient_name'}
 
     def test_refractory_status_is_an_alias_of_its_canonical(self):
-        entry = build_writable_field_descriptor()['refractory_status']
+        from omop_core.services.treatment_catalog import REFRACTORY_STATUSES
+
+        descriptor = build_writable_field_descriptor()
+        entry = descriptor['refractory_status']
         assert entry['writable'] is True
         assert entry['canonical'] == 'treatment_refractory_status'
+        for name in ('refractory_status', 'treatment_refractory_status'):
+            values = [option['value'] for option in descriptor[name]['options']]
+            assert values == REFRACTORY_STATUSES
+            assert 'Multi-Refractory' not in values
 
     @pytest.mark.parametrize('field', [
         'age', 'lines_of_therapy', 'name', 'person_id',

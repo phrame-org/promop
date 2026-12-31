@@ -202,8 +202,8 @@ def test_retired_concept_stays_unresolved(vocab):
 
 
 @pytest.mark.parametrize('concept_id, vocabulary', [
-    (2_000_000_777, 'HK-Drug'),     # quarantine, in the local id block
-    (1_900_000_777, 'HK-Drug'),     # quarantine vocabulary below the block
+    (2_000_000_777, 'phrame-drug'),     # quarantine, in the local id block
+    (1_900_000_777, 'phrame-drug'),     # quarantine vocabulary below the block
     (500_777, 'LOCAL'),             # a legacy local placeholder without a source tag
     (2_000_000_888, 'RxNorm'),      # an id in the local block, whatever vocabulary it claims
     (392_021_009, 'SNOMED'),        # a legacy FHIR-ingest mint without a source tag

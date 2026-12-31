@@ -332,9 +332,13 @@ def ranked_concept_ordering(query, concept_id, hits=None, prefer_domain=''):
         tiers.append(When(concept_name__icontains=query, then=3))
     if near:
         tiers.append(When(near, then=len(tiers)))
+    # An exact code or id is always first; then every standard concept before any
+    # non-standard one, whatever its text tier, so a curator sees what can be a
+    # destination before a classification or source concept of the same words.
     ordering = [
-        Case(*tiers, default=len(tiers) + 1, output_field=IntegerField()),
+        Case(When(best, then=0), default=1, output_field=IntegerField()),
         Case(When(standard_concept='S', then=0), default=1, output_field=IntegerField()),
+        Case(*tiers, default=len(tiers) + 1, output_field=IntegerField()),
     ]
     if prefer_domain:
         ordering.append(Case(When(domain_id=prefer_domain, then=0), default=1,
@@ -348,7 +352,7 @@ def ranked_concept_ordering(query, concept_id, hits=None, prefer_domain=''):
 
 
 # Bump when the ranking changes: a cached response must not outlive the order it holds.
-RANKING_VERSION = 3
+RANKING_VERSION = 4
 
 
 def ranking_stamp():
