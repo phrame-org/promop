@@ -121,6 +121,7 @@ FRESH_MIGRATE_PATHS = (
     "manage.py", "scripts/prepare-deployment.sh",
     # The job also compares the seeded disease taxonomy with the code's profiles.
     "omop_core/services/disease_profiles.py",
+    "omop_core/services/disease_taxonomy.py",
     "omop_core/management/commands/check_taxonomy_seed.py",
     "tests/test_fresh_migrate.py", "tests/migration_utils.py",
     ".github/scripts/async_e2e_changes.py", ".github/workflows/ci.yml",

@@ -77,11 +77,26 @@ def source_row(value) -> dict | None:
                  if row['normalized'] == normalized), None)
 
 
+def _canonical_disease(value) -> dict | None:
+    normalized = normalize_name(value)
+    if not normalized:
+        return None
+    return next(
+        (meta for meta in diseases()
+         if normalize_name(meta.get('display_title')) == normalized
+         or normalize_name(meta.get('stored_title')) == normalized),
+        None,
+    )
+
+
 def disposition(value) -> str:
     """Reviewed disposition for a name/code; unknown values fall back to other."""
     row = source_row(value)
     if row is not None:
         return row['disposition']
+    meta = _canonical_disease(value)
+    if meta is not None and meta.get('taxonomy_code'):
+        return DIAGNOSIS
     normalized = normalize_name(value)
     if any((alias.get('normalized') or normalize_name(alias['name'])) == normalized
            for alias in diagnosis_aliases()):
@@ -93,6 +108,9 @@ def target_taxonomy_code(value) -> str | None:
     row = source_row(value)
     if row is not None:
         return row.get('target_code') or None
+    meta = _canonical_disease(value)
+    if meta is not None and meta.get('taxonomy_code'):
+        return meta['taxonomy_code']
     normalized = normalize_name(value)
     for alias in diagnosis_aliases():
         if normalize_name(alias['name']) == normalized:
@@ -150,12 +168,7 @@ def resolve_diagnosis(value):
         return row
     # Reviewed canonical display/stored titles (and the five unchanged titles)
     # resolve even when they are not a source spelling in the crosswalk.
-    meta = next(
-        (m for m in diseases()
-         if normalize_name(m.get('display_title')) == normalized
-         or normalize_name(m.get('stored_title')) == normalized),
-        None,
-    )
+    meta = _canonical_disease(text)
     if meta is not None and meta.get('taxonomy_code'):
         return Disease.objects.filter(taxonomy_code=meta['taxonomy_code']).first()
     if disposition(text) in (CONTEXT_ONLY, NEEDS_REVIEW):

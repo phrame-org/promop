@@ -42,17 +42,18 @@ Verification:
 - `manage.py check_taxonomy_seed` asserts 28 diseases, 25 taxonomy codes,
   11 categories, hidden Phase 2 categories, inactive rows and alias counts.
 - `manage.py audit_disease_taxonomy` reads the shipped reviewed taxonomy resource
-(`omop_core/data/disease_taxonomy_v1.json`) and fails on
-  uncovered mappings, missing targets/aliases, non-diagnosis aliases exposed
-  as diagnoses, or legacy wrong codes exposed as terminology aliases.
+  (`omop_core/data/disease_taxonomy_v1.json`) and fails on uncovered mappings,
+  missing targets/aliases, non-diagnosis aliases exposed as diagnoses, or
+  legacy wrong codes exposed as terminology aliases.
 - Tests: `tests/test_disease_taxonomy_phase2.py` and
   `tests/test_check_taxonomy_seed.py` cover seed PK/FK/M2M survival,
   clarification mappings, context/other/needs-review handling, unknown
   diagnoses, installation categories, terminology corrections, historical
   preservation and migration/doc sync.
 
-Still gated/remaining: #3100 (`#3102`) cb-v2/dev merge migration before this
-PR merges; #3098 engineering slice (`#3113`) remains draft for consumer
-resolution; #3099 progression/field-scope/breast-backfill rules are recorded
-but not applied here (field scope deferred by #3099; patient identity
-correction stays Phase 7).
+Migrations `0435`/`0436` depend on `0434_merge_cb_v2_and_dev_20261231`, the
+cb-v2/dev graph join (#3100/#3102, now on `cb-v2`). Still open separately:
+#3098 engineering slice (`#3113`) remains draft for consumer resolution; #3099
+progression/field-scope/breast-backfill rules are recorded but not applied
+here (field scope deferred by #3099; patient identity correction stays
+Phase 7).

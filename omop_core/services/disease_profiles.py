@@ -111,7 +111,7 @@ def category_codes(using: str = 'default', include_unpublished: bool = False) ->
 
 
 def extension_codes() -> tuple[str, ...]:
-    """The categories that can have an extension: every one but ``Other``."""
+    """The published categories that can have an extension: every one but ``Other``."""
     return tuple(sorted(category_codes() - {OTHER}))
 
 

@@ -3580,24 +3580,24 @@ _category_titles_cache: dict[str, str] | None = None
 
 
 def _category_titles() -> dict[str, str]:
-    """Return {code: label} from DiseaseCategoryChoice, cached for the process.
+    """Return published {code: label} from DiseaseCategoryChoice, cached.
 
-    Merges the hardcoded fallback with database rows so that the original five
-    categories always resolve even when the table is empty (e.g. test databases
-    running with --no-migrations).
+    The hardcoded fallback applies only when the managed table is empty (e.g.
+    test databases running with --no-migrations). An all-unpublished managed
+    table yields an empty map rather than reviving legacy labels.
     """
     global _category_titles_cache
     if _category_titles_cache is not None:
         return _category_titles_cache
-    result = dict(_CATEGORY_TITLES_FALLBACK)
     try:
         from omop_core.models import DiseaseCategoryChoice
-        result.update(
-            DiseaseCategoryChoice.objects.filter(published=True)
-            .values_list('code', 'label')
-        )
+        rows = list(DiseaseCategoryChoice.objects.values_list('code', 'label', 'published'))
+        if rows:
+            result = {code: label for code, label, published in rows if published}
+        else:
+            result = dict(_CATEGORY_TITLES_FALLBACK)
     except DatabaseError:
-        pass  # Table may not exist during early migrations
+        result = dict(_CATEGORY_TITLES_FALLBACK)  # Table may not exist during early migrations
     _category_titles_cache = result
     return _category_titles_cache
 

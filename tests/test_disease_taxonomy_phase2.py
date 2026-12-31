@@ -324,6 +324,18 @@ def test_audit_fails_for_non_diagnosis_alias(taxonomy):
         _audit()
 
 
+def test_audit_fails_for_active_legacy_disease(taxonomy):
+    Disease.objects.filter(code='C4872').update(active=True)
+    with pytest.raises(CommandError, match='must stay inactive'):
+        _audit()
+
+
+def test_audit_fails_for_hidden_other_category(taxonomy):
+    DiseaseCategoryChoice.objects.filter(code='Other').update(selectable=False)
+    with pytest.raises(CommandError, match='Other category must stay visible'):
+        _audit()
+
+
 # ---------------------------------------------------------------------------
 # Migration functions (run directly because pytest uses --no-migrations)
 # ---------------------------------------------------------------------------
@@ -383,6 +395,21 @@ def test_migration_rejects_unverified_exact_new_identity(taxonomy):
         migration.seed(django_apps, _DummySchemaEditor())
 
 
+def test_migration_rejects_diagnosis_alias_identity_collision(taxonomy):
+    migration = _migration_module()
+    Disease.objects.create(code='C111111', title='Chronic Lymphocytic Leukemia')
+    with pytest.raises(RuntimeError, match='pre-flight collision'):
+        migration.seed(django_apps, _DummySchemaEditor())
+
+
+def test_migration_rejects_hiding_installation_category_with_refs(taxonomy):
+    migration = _migration_module()
+    DiseaseCategoryChoice.objects.filter(code='PCD').update(selectable=True, published=True)
+    DiseaseCategoryMapping.objects.create(disease_name='Installation PCD mapping', category='PCD')
+    with pytest.raises(RuntimeError, match='category collision'):
+        migration.seed(django_apps, _DummySchemaEditor())
+
+
 def test_migration_full_rollback_and_reapply(taxonomy):
     migration = _migration_module()
     migration.seed(django_apps, _DummySchemaEditor())
@@ -394,17 +421,39 @@ def test_migration_full_rollback_and_reapply(taxonomy):
     # 0436 reverse, then 0435 reverse drops taxonomy columns; a reapply
     # re-adds them with defaults. Simulation on the no-migrations test DB.
     migration.unseed(django_apps, _DummySchemaEditor())
+    assert not DiseaseCategoryChoice.objects.filter(code__in=list(frozen.CATEGORIES)).exists()
     Disease.objects.filter(taxonomy_code__isnull=False).update(taxonomy_code=None)
     Disease.objects.update(category=None, acronym='')
-    DiseaseCategoryChoice.objects.filter(code__in=['BN', 'PCD', 'BCL', 'CLLR']).update(
-        selectable=True, published=True,
-    )
 
     migration.seed(django_apps, _DummySchemaEditor())
     assert Disease.objects.filter(taxonomy_code__isnull=False).count() == 25
     for code, pk in legacy_pks.items():
         assert Disease.objects.get(code=code).pk == pk
     for code in ('BN', 'PCD', 'BCL', 'CLLR'):
+        category = DiseaseCategoryChoice.objects.get(code=code)
+        assert not category.selectable and not category.published
+
+
+def test_migration_rollback_reapply_keeps_referenced_disease(taxonomy):
+    migration = _migration_module()
+    disease = Disease.objects.get(code='C7149')
+    pk = disease.pk
+    outcome = TherapyOutcome.objects.create(
+        code='TEST-SMM', title='Test SMM outcome', value='Test SMM',
+    )
+    outcome.diseases.add(disease)
+
+    migration.unseed(django_apps, _DummySchemaEditor())
+    assert Disease.objects.filter(pk=pk).exists()
+    Disease.objects.filter(taxonomy_code__isnull=False).update(taxonomy_code=None)
+    Disease.objects.update(category=None, acronym='')
+
+    migration.seed(django_apps, _DummySchemaEditor())
+    disease.refresh_from_db()
+    assert disease.pk == pk
+    assert disease.taxonomy_code == 'dx-smm'
+    assert list(outcome.diseases.values_list('pk', flat=True)) == [pk]
+    for code in frozen.CATEGORIES:
         category = DiseaseCategoryChoice.objects.get(code=code)
         assert not category.selectable and not category.published
 
@@ -466,6 +515,8 @@ def test_every_canonical_display_title_resolves(taxonomy):
         disease = disease_taxonomy.resolve_diagnosis(meta['display_title'])
         assert disease is not None, meta['display_title']
         assert disease.taxonomy_code == code, meta['display_title']
+        assert disease_taxonomy.disposition(meta['display_title']) == 'diagnosis'
+        assert disease_taxonomy.target_taxonomy_code(meta['display_title']) == code
 
 
 def test_legacy_disease_titles_and_codes_resolve_for_compatibility(taxonomy):
@@ -504,6 +555,61 @@ def test_hidden_new_categories_are_not_exposed_to_existing_readers(taxonomy):
     response = client.get('/api/v1/disease-category-mappings/')
     assert response.status_code == 200
     assert any(row['category'] == 'PCD' for row in response.data)
+    response = client.post(
+        '/api/v1/disease-category-mappings/',
+        {'disease_name': 'Hidden PCD API mapping', 'category': 'PCD'},
+        format='json',
+    )
+    assert response.status_code == 201
+
+
+def test_legacy_vocabulary_hides_inactive_taxonomy_rows(taxonomy):
+    user = Identity.objects.create_user(email='taxonomy-vocab@example.test', is_staff=True)
+    OrganizationFactory()
+    client = APIClient()
+    client.force_authenticate(user=user)
+    expected = {
+        'C9335', 'C3242', 'C3209', 'C2987', 'MCL', 'DLBCL', 'C4872', 'C5105', 'other',
+    }
+    for url in ('/api/vocabularies/disease/', '/api/v1/vocabularies/disease/'):
+        response = client.get(url)
+        assert response.status_code == 200
+        assert {row['code'] for row in response.data} == expected
+
+
+def test_filter_options_hide_mappings_when_all_categories_unpublished(taxonomy):
+    user = Identity.objects.create_user(email='taxonomy-hidden-all@example.test', is_staff=True)
+    OrganizationFactory()
+    client = APIClient()
+    client.force_authenticate(user=user)
+    DiseaseCategoryChoice.objects.update(published=False)
+    DiseaseCategoryMapping.objects.create(disease_name='Hidden PCD mapping', category='PCD')
+    PatientRecordFactory(disease='Multiple Myeloma')
+    response = client.get('/api/patient-info/', {'page': 1, 'page_size': 1})
+    assert response.status_code == 200
+    options = response.data['filter_options']
+    assert options['disease_categories'] == []
+    assert 'PCD' not in options['diseases_by_category']
+    assert 'Breast Cancer' not in options['diseases']
+
+
+def test_category_titles_use_published_rows_only(taxonomy):
+    from omop_core.services.patient_record_service import (
+        _category_titles, invalidate_category_titles_cache,
+    )
+    invalidate_category_titles_cache()
+    try:
+        titles = _category_titles()
+        assert titles['BC'] == 'Breast Cancer'
+        assert 'PCD' not in titles
+        DiseaseCategoryChoice.objects.filter(code='BC').update(published=False)
+        invalidate_category_titles_cache()
+        assert 'BC' not in _category_titles()
+        DiseaseCategoryChoice.objects.update(published=False)
+        invalidate_category_titles_cache()
+        assert _category_titles() == {}
+    finally:
+        invalidate_category_titles_cache()
 
 
 def test_disease_category_assigned_to_taxonomy_cannot_be_deleted(taxonomy):
@@ -521,3 +627,30 @@ def test_reference_copy_orders_category_before_disease_and_includes_aliases():
     labels = [table.label for table in reference_transfer.copied_tables()]
     assert labels.index('DiseaseCategoryChoice') < labels.index('Disease')
     assert 'DiseaseAlias' in labels
+
+
+def test_reference_copy_preserves_disease_category_and_alias(taxonomy):
+    category = DiseaseCategoryChoice.objects.create(
+        code='ZZ', label='Zed Category', selectable=False, published=False,
+    )
+    disease = Disease.objects.create(
+        code='C999999', title='Zed Test Disease', taxonomy_code='dx-zz',
+        category=category, active=False,
+    )
+    DiseaseAlias.objects.create(
+        disease=disease, namespace='diagnosis', name='Zed Alias',
+        normalized_name='zed alias', provenance='test',
+    )
+    selected = ['DiseaseCategoryChoice', 'Disease', 'DiseaseAlias']
+    payload = reference_transfer.read_reference('default', tables=selected)
+
+    DiseaseAlias.objects.filter(disease=disease).delete()
+    disease.delete()
+    category.delete()
+
+    reference_transfer.apply_reference(payload, tables=selected)
+    restored = Disease.objects.get(code='C999999')
+    assert restored.category.code == 'ZZ'
+    assert DiseaseAlias.objects.get(
+        namespace='diagnosis', normalized_name='zed alias',
+    ).disease_id == restored.pk

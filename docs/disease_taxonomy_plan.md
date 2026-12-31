@@ -461,7 +461,8 @@ checked in as `docs/disease_taxonomy_crosswalk.csv` and
 `docs/disease_taxonomy_codes.csv` (PCN `C4665`, BCL-NOS `C3457`; CLL/Lung/
 Colorectal keep legacy internal keys and use corrected terminology aliases
 `C3163`/`C7377`/`C2955`). Phase 2 schema/seed/aliases are implemented
-(`0435`/`0436`); the #3100 migration-graph gate remains before merge.
+(`0435`/`0436`, depending on `0434_merge_cb_v2_and_dev_20261231`); the
+remaining gates are the #3098 consumer slice (`#3113`) and #3099 rules.
 
 
 ## 6. Phased delivery (epic, not one PR)

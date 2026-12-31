@@ -2200,24 +2200,24 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
 
         from omop_core.models import DiseaseCategory, DiseaseCategoryChoice, DiseaseCategoryMapping
         published = DiseaseCategoryChoice.objects.filter(published=True)
-        rows = list(published.values_list('label', flat=True))
-        diseases = sorted(set(rows or [c.label for c in DiseaseCategory]) | set(
+        category_rows = list(published.values('code', 'label'))
+        managed = DiseaseCategoryChoice.objects.exists()
+        if managed:
+            published_labels = [r['label'] for r in category_rows]
+            disease_categories = [
+                {'value': r['code'], 'label': r['label']} for r in category_rows
+            ]
+        else:
+            published_labels = [c.label for c in DiseaseCategory]
+            disease_categories = [{'value': c.value, 'label': c.label} for c in DiseaseCategory]
+        diseases = sorted(set(published_labels) | set(
             queryset.exclude(disease__isnull=True).exclude(disease='')
             .values_list('disease', flat=True).distinct()))
-
-        # Categories as {value, label} objects
-        category_rows = list(published.values('code', 'label'))
-        if category_rows:
-            disease_categories = [{'value': r['code'], 'label': r['label']} for r in category_rows]
-        elif DiseaseCategoryChoice.objects.exists():
-            disease_categories = []
-        else:
-            disease_categories = [{'value': c.value, 'label': c.label} for c in DiseaseCategory]
 
         # Diseases grouped by category code. When managed categories exist,
         # keep mappings for unpublished categories out of the legacy picker.
         mapping_rows = DiseaseCategoryMapping.objects.values_list('category', 'disease_name')
-        if category_rows:
+        if managed:
             published_codes = {r['code'] for r in category_rows}
             mapping_rows = mapping_rows.filter(category__in=published_codes)
         diseases_by_category = {}
@@ -13485,6 +13485,12 @@ from omop_core.services.pre_existing_conditions import REMOVED_CATEGORY_CODES as
 #: ``option_sources`` so the services that read lookups do not import this module.
 _VOCABULARY_REGISTRY = {slug: getattr(_omop_models, name) for slug, name in VOCABULARY_MODELS.items()}
 
+# The nine Disease rows existing consumers already see; Phase 2 adds 19 inactive
+# taxonomy rows that stay out of the legacy vocabulary picker until activated.
+_LEGACY_DISEASE_CODES = frozenset({
+    'C9335', 'C3242', 'C3209', 'C2987', 'MCL', 'DLBCL', 'C4872', 'C5105', 'other',
+})
+
 
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
@@ -13503,6 +13509,8 @@ def vocabulary_list(request, model_name):
         # A category this release removed stays out of every picker even when
         # `copy_reference_data` brings its row back from an older instance.
         entries = entries.exclude(code__in=_REMOVED_CATEGORY_CODES)
+    if model.__name__ == 'Disease':
+        entries = entries.filter(Q(active=True) | Q(code__in=_LEGACY_DISEASE_CODES))
     items = list(entries.values('code', 'title', 'source_name', 'source_url').order_by(order_field))
     return Response(items)
 
@@ -13957,10 +13965,14 @@ def disease_therapy_regimen_detail(request, pk):
 
 
 def _valid_category_codes() -> set[str]:
-    """Return valid category codes from the DB table, falling back to the enum."""
+    """Return valid category codes for curation, including seeded hidden ones.
+
+    The mapping admin lists hidden Phase 2 categories so curators can edit
+    them; validation uses the same set, falling back to the enum on errors.
+    """
     from omop_core.services import disease_profiles
     try:
-        return disease_profiles.category_codes()
+        return disease_profiles.category_codes(include_unpublished=True)
     except Exception:
         return {c.value for c in DiseaseCategory}
 

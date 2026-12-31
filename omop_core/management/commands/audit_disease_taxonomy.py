@@ -159,7 +159,7 @@ class Command(BaseCommand):
             actual_category = row.category.code if row.category_id else None
             if expected_taxonomy is None and actual_category is not None:
                 errors.append(f'legacy row {code} must stay uncategorised')
-            if expected_taxonomy is not None and row.active:
+            if row.active:
                 errors.append(f'{code} must stay inactive in Phase 2')
 
         # Reviewed diagnosis aliases are seeded and point at the right Disease.
@@ -271,8 +271,8 @@ class Command(BaseCommand):
                     )
             if code != 'Other' and not (cat.selectable and cat.published):
                 errors.append(f'Legacy/installation category {code} must stay visible')
-            if code == 'Other' and not cat.published:
-                errors.append('Other category must stay published')
+            if code == 'Other' and not (cat.selectable and cat.published):
+                errors.append('Other category must stay visible')
         legacy_codes = set(data['legacy_categories'])
         if not legacy_codes <= set(categories):
             errors.append(
