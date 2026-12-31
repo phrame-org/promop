@@ -145,22 +145,28 @@ def test_a_row_at_another_loinc_concept_under_the_alias_source_is_not_a_witness(
     assert dropped == set()
 
 
-def test_a_text_only_alias_row_is_not_a_witness(hemoglobin, patient):  # noqa: F811
-    """The scalar lab reader answers from a number, so a text-only row is no fact."""
+@pytest.mark.parametrize('text, witness', [
+    ('hemolyzed, see note', False),
+    # A bound is a stated result: the reader leaves a CRAB lab unknown (#3423).
+    ('<5', True),
+])
+def test_a_text_only_alias_row_is_a_witness_when_it_states_a_result(
+        hemoglobin, patient, text, witness):  # noqa: F811
+    """The lab reader answers from a number, so a comment is no fact."""
     record, _ = patient
     answered = timezone.now() - dt.timedelta(days=2)
     newer = timezone.now() - dt.timedelta(days=1)
     Measurement.objects.create(
         measurement_id=9703, person=record.person, measurement_concept_id=0,
         measurement_date=newer.date(), measurement_datetime=newer,
-        measurement_type_concept_id=32817, value_as_string='<5',
+        measurement_type_concept_id=32817, value_as_string=text,
         measurement_source_value=ALIAS)
 
     dropped = srm._newer_fields(
         {'hemoglobin_g_dl': 12.0}, _projections(), srm._answer_groups({'record': []}),
         record.person, record, answered.date(), answered)
 
-    assert dropped == set()
+    assert ('hemoglobin_g_dl' in dropped) is witness
 
 
 # --- through apply_response: the wiring, not only the helpers -------------------

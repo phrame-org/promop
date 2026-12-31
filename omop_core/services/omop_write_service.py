@@ -123,9 +123,12 @@ def _sync_measurement(person, field_name: str, value, today: date) -> None:
         measurement_source_value=loinc_code,
     ).first()
     if existing:
-        existing.value_as_number = value
+        from omop_core.services.patient_record_service import replaced_result_columns
+        for column, stated in replaced_result_columns(
+                existing, {'value_as_number': value}).items():
+            setattr(existing, column, stated)
         existing._skip_patient_record_refresh = True
-        existing.save(update_fields=['value_as_number'])
+        existing.save(update_fields=['value_as_number', 'value_as_string', 'operator_concept'])
         del existing._skip_patient_record_refresh
     else:
         new_id = next_pk(Measurement, 'measurement_id')

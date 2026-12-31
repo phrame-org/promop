@@ -3124,7 +3124,15 @@
       "multiple": false,
       "status": "approved",
       "reviewed_at": null,
-      "notes": "System Generated: initially approved per user request (2026-09-11). Existing UI projection recipe verified against loaded standard concept and domain. Documented in field_to_concept_mapping.md. PatientRecord-first proposal; UI tab Blood; issues #1069–#1079. Records the existing built-in projection recipe as a reviewable proposal."
+      "notes": "System Generated: initially approved per user request (2026-09-11). Existing UI projection recipe verified against loaded standard concept and domain. Documented in field_to_concept_mapping.md. PatientRecord-first proposal; UI tab Blood; issues #1069–#1079. Records the existing built-in projection recipe as a reviewable proposal.",
+      "additional_concepts": [
+        {
+          "vocabulary_id": "LOINC",
+          "concept_code": "59260-0",
+          "source_value": "",
+          "status": "approved"
+        }
+      ]
     },
     {
       "field_name": "hemoglobin_level",
@@ -5176,7 +5184,15 @@
       "multiple": false,
       "status": "approved",
       "reviewed_at": null,
-      "notes": "System Generated: initially approved per user request (2026-09-11). Existing UI projection recipe verified against loaded standard concept and domain. Documented in field_to_concept_mapping.md. PatientRecord-first proposal; UI tab Labs; issues #1069–#1079. Records the existing built-in projection recipe as a reviewable proposal."
+      "notes": "System Generated: initially approved per user request (2026-09-11). Existing UI projection recipe verified against loaded standard concept and domain. Documented in field_to_concept_mapping.md. PatientRecord-first proposal; UI tab Labs; issues #1069–#1079. Records the existing built-in projection recipe as a reviewable proposal.",
+      "additional_concepts": [
+        {
+          "vocabulary_id": "LOINC",
+          "concept_code": "2000-8",
+          "source_value": "",
+          "status": "approved"
+        }
+      ]
     },
     {
       "field_name": "serum_creatinine_level",
@@ -5214,7 +5230,15 @@
       "multiple": false,
       "status": "approved",
       "reviewed_at": null,
-      "notes": "System Generated: initially approved per user request (2026-09-11). Existing UI projection recipe verified against loaded standard concept and domain. Documented in field_to_concept_mapping.md. PatientRecord-first proposal; UI tab Labs; issues #1069–#1079. Records the existing built-in projection recipe as a reviewable proposal."
+      "notes": "System Generated: initially approved per user request (2026-09-11). Existing UI projection recipe verified against loaded standard concept and domain. Documented in field_to_concept_mapping.md. PatientRecord-first proposal; UI tab Labs; issues #1069–#1079. Records the existing built-in projection recipe as a reviewable proposal.",
+      "additional_concepts": [
+        {
+          "vocabulary_id": "LOINC",
+          "concept_code": "14682-9",
+          "source_value": "",
+          "status": "approved"
+        }
+      ]
     },
     {
       "field_name": "sleep_hours_per_night",

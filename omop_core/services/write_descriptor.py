@@ -2309,8 +2309,8 @@ def build_writable_field_descriptor():
     # Hemoglobin's slice (#2318) offers the two scales it can convert today.
     # The value is the stored code (`G/L`), the label the display text — the
     # model's `TextChoices`, not the curated display strings, because the
-    # write side validates against the column's choices. mmol/L waits for a
-    # reviewed factor.
+    # write side validates against the column's choices. mmol/L is read on
+    # import only (hemoglobin_units.imported_pair): the column cannot store it.
     hemoglobin_units = [
         {'value': 'G/DL', 'label': 'g/dL'},
         {'value': 'G/L', 'label': 'g/L'},

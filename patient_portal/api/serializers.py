@@ -1708,6 +1708,9 @@ class MeasurementSerializer(ProvenUnitFieldsMixin, ConfidenceWriteMixin, seriali
             attrs.update({k: v for k, v in
                          (('value_as_number', number), ('value_as_string', string))
                          if k in explicit})
+        if self.instance is not None and explicit and 'operator_concept' not in attrs:
+            from omop_core.services.patient_record_service import replaced_result_columns
+            attrs = replaced_result_columns(self.instance, attrs)
         return attrs
 
 

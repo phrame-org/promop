@@ -217,8 +217,7 @@ def read_payload(
             .select_related('concept')
             .order_by('field_name')
         ]
-        # Further concepts of a mapping (#3008). Carried only where there are
-        # some, so a payload without any (the committed fixture) is unchanged.
+        # Further concepts of a mapping (#3008), carried only where there are some.
         extras: dict[str, list[dict]] = {}
         for e in (FieldConceptMappingConcept.objects.using(using)
                   .select_related('concept', 'mapping').order_by('mapping__field_name', 'id')):

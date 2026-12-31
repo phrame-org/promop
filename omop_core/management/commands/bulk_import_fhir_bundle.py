@@ -43,6 +43,9 @@ HK_CODE_SYSTEMS = (HK_OBSERVATION_SYSTEM, LOCAL_CODE_SYSTEM)
 # Socket timeout for remote DB connections
 _SOCKET_TIMEOUT = 120  # seconds — more generous for bulk writes
 
+# OMOP operator concepts (CDM 5.4) for FHIR's ``Quantity.comparator`` values.
+_OPERATOR_IDS = {'>': 4172704, '>=': 4171755, '<': 4171754, '<=': 4171756}
+
 
 def _patch_db_timeouts():
     """Add statement_timeout and keepalive options to prevent hanging on Render."""
@@ -276,7 +279,8 @@ class Command(BaseCommand):
                 cache[('FHIR', c.concept_code)] = c
 
         # Load system concepts by ID
-        system_ids = [32817, 32856, 32869, 32531, 1147094, 8507, 8532, 8551]
+        system_ids = [32817, 32856, 32869, 32531, 1147094, 8507, 8532, 8551,
+                      *_OPERATOR_IDS.values()]
         for c in Concept.objects.filter(concept_id__in=system_ids):
             cache[('_id', c.concept_id)] = c
 
@@ -384,8 +388,8 @@ class Command(BaseCommand):
         # ── LOINC codes that should go to Measurement (labs) ────────────
         # Everything else goes to Observation
         MEASUREMENT_LOINC = {
-            '718-7', '4544-3', '6690-2', '789-8', '777-3', '751-8', '731-0', '742-7',
-            '26499-4', '17861-6', '2000-8', '2160-0', '2164-2', '33914-3', '69405-9',
+            '718-7', '59260-0', '4544-3', '6690-2', '789-8', '777-3', '751-8', '731-0', '742-7',
+            '26499-4', '17861-6', '2000-8', '2160-0', '14682-9', '2164-2', '33914-3', '69405-9',
             '3094-0', '2951-2', '2823-3', '19123-9', '2601-3', '2777-1',
             '1975-2', '1968-7', '1742-6', '1920-8', '6768-6', '1751-7', '2885-2',
             '1754-1', '1952-1', '1988-5', '4537-7', '30341-2',  # 48346-3 was not a LOINC code
@@ -639,9 +643,17 @@ class Command(BaseCommand):
                     m_concept = self._get_concept(cache, 'LOINC', obs_loinc)
                     if m_concept is None:
                         m_concept = concept_0
+                    # `>5 mmol/L` is a bound, not a result of 5. The wording
+                    # says so where no operator concept is loaded.
+                    comparator = _obs_comparator(obs)
+                    operator = (self._get_concept_by_id(cache, _OPERATOR_IDS.get(comparator))
+                                if comparator else None)
+                    if comparator:
+                        val_str = f"{comparator}{obs['valueQuantity'].get('value')}"
                     measurements.append(Measurement(
                         measurement_id=m_pk,
                         person_id=person_id,
+                        operator_concept=operator,
                         measurement_concept=m_concept,
                         measurement_date=obs_date_val,
                         measurement_datetime=timezone.make_aware(obs_datetime)
@@ -1231,6 +1243,12 @@ def _observation_effective_time(obs):
         return effective_date, None
 
 
+def _obs_comparator(obs):
+    """The FHIR ``valueQuantity.comparator``, or '' for an exact result."""
+    comparator = str((obs.get('valueQuantity') or {}).get('comparator') or '').strip()
+    return '' if comparator == '=' else comparator
+
+
 def _extract_obs_value(obs):
     """Extract numeric value, string value, and unit from a FHIR Observation."""
     val_num = None
@@ -1245,7 +1263,8 @@ def _extract_obs_value(obs):
                 val_num = Decimal(str(raw))
             except (InvalidOperation, TypeError, ValueError):
                 pass
-        unit = vq.get('unit', '')
+        # The display unit is optional in FHIR; the coded one names it too.
+        unit = vq.get('unit') or vq.get('code') or ''
     elif 'valueInteger' in obs:
         try:
             val_num = Decimal(obs['valueInteger'])

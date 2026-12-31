@@ -16,8 +16,9 @@ derivation's rules for age (from the full date of birth), disease (the shared
 disease-title rule), stage (R-ISS before the overall stage group, so a myeloma
 patient's stage is the one the projection holds; the two extra subqueries run
 for every patient, also in a cohort with no R-ISS) blood counts (only with
-a readable unit) and the labs PROMOP keeps as a reported pair (hemoglobin,
-creatinine, calcium, bilirubin and albumin, converted from their stored unit). It takes the newest row of a code as stored, where the
+a readable unit), the labs PROMOP keeps as a reported pair (hemoglobin,
+creatinine, calcium, bilirubin and albumin) and creatinine clearance, each
+converted from its stored unit. It takes the newest row of a code as stored, where the
 derivation skips a blank row or one entered in error; it is not a
 second implementation of the whole derivation, so the command does not assume
 the two agree: it reports, per field, how many patients each path returned a
@@ -93,14 +94,16 @@ from omop_core.services.creatinine_units import (
     normalize_unit as normalize_creatinine_unit,
 )
 from omop_core.services.hemoglobin_units import (
-    DEFAULT_UNIT as HEMOGLOBIN_DEFAULT_UNIT,
     canonical_from_pair as hemoglobin_canonical_from_pair,
     canonical_in_range as hemoglobin_canonical_in_range,
-    normalize_unit as normalize_hemoglobin_unit,
+    imported_pair as hemoglobin_imported_pair,
 )
 from omop_core.services.patient_record_service import (
     STAGE_BOOLEAN_ANSWERS,
     _LOINC_CODE_RE,
+    _clearance_canonical,
+    _operator_is_bounded,
+    _resolve_hemoglobin_unit,
     _resolve_reported_unit,
     resolve_lab_code_fields,
 )
@@ -373,8 +376,10 @@ def _latest_measurement_pair_subquery(concept_codes):
     ``_measurement_code`` uses: a LOINC-shaped concept code names the
     measurement, and only a concept that is not LOINC-shaped defers to the
     source value. Matching either column, as this query did before #2475, read a
-    row whose concept is 59260-0 (moles/volume) through a 718-7 source value as
-    g/dL hemoglobin.
+    row through a source value that names a different analyte. The payload keeps
+    both identifiers: a molar code in either one has no default unit (#3423).
+    A row that states no number still wins its day here, where the derivation
+    prefers a usable result of the same day.
 
     The number builders use the same effective code. The text fields follow
     their own extractors instead: stage reads concept or source value, the
@@ -396,6 +401,13 @@ def _latest_measurement_pair_subquery(concept_codes):
                 concept_code='unit_concept__concept_code',
                 concept_vocabulary='unit_concept__vocabulary_id',
                 source_value='value_source_value',
+                test_concept_id='measurement_concept_id',
+                test_code='measurement_concept__concept_code',
+                test_source='measurement_source_value',
+                text='value_as_string',
+                operator_id='operator_concept_id',
+                operator_code='operator_concept__concept_code',
+                operator_name='operator_concept__concept_name',
             ),
         ).values('measurement_payload')[:1]
     )
@@ -413,10 +425,19 @@ def _reading(payload):
             concept_code=payload.get('concept_code'),
         ) if concept_id is not None else None),
         value_source_value=payload.get('source_value'),
+        value_as_string=payload.get('text'),
+        measurement_source_value=payload.get('test_source'),
+        measurement_concept_id=payload.get('test_concept_id'),
+        measurement_concept=SimpleNamespace(concept_code=payload.get('test_code')),
+        operator_concept=(SimpleNamespace(
+            concept_id=payload['operator_id'],
+            concept_code=payload.get('operator_code'),
+            concept_name=payload.get('operator_name'),
+        ) if payload.get('operator_id') is not None else None),
     )
 
 
-def _canonical_pair(payload, normalize, default_unit, from_pair, in_range):
+def _canonical_pair(payload, resolve_unit, from_pair, in_range, reads_bounds=False):
     """A measurement payload in its canonical unit, or None (no evidence).
 
     Read exactly as the derivation does: first put the number back in
@@ -424,21 +445,30 @@ def _canonical_pair(payload, normalize, default_unit, from_pair, in_range):
     ``unit_concept``'s, #2249), then resolve the reported unit and convert.
     A unit that cannot be proven is no evidence, not a number to guess, and so
     is a canonical the destination column cannot hold (``in_range``, the same
-    predicate the derivation applies after conversion, #2475).
+    predicate the derivation applies after conversion, #2475). A stated
+    comparison is no evidence either, except for a field whose derivation keeps
+    its number (``reads_bounds``).
     """
     if not payload:
         return None
     reading = _reading(payload)
     sent = value_in_source_unit(reading)
-    if sent is None:
+    if sent is None or (_operator_is_bounded(reading) and not reads_bounds):
         return None
-    _reported, code = _resolve_reported_unit(reading, normalize, default_unit)
+    reading.value_as_number = sent
+    _reported, code = resolve_unit(reading)
     if code is None:
         return None
     recognised, canonical = from_pair(sent, code)
     if not recognised or not in_range(canonical):
         return None
     return canonical
+
+
+def _chemistry_unit_resolver(field):
+    return lambda reading: _resolve_reported_unit(
+        reading, lambda unit: normalize_chemistry_unit(field, unit),
+        CHEMISTRY_PAIRS[field]['canonical_unit'])
 
 
 def _canonical_blood_count(payload):
@@ -593,8 +623,6 @@ def omop_trial_queryset(code_fields=None):
             stage=_stage_expression(),
             ecog_performance_status=_latest_observation_number_name_subquery(['ecog'], IntegerField()),
             karnofsky_performance_score=_latest_observation_number_name_subquery(['karnofsky'], IntegerField()),
-            # Not 59260-0: it is moles/volume, the canonical field does not read
-            # it, and a unitless one in the g/dL default is a false anemia.
             hemoglobin_g_dl=_latest_measurement_pair_subquery(
                 _codes_for(code_fields, 'hemoglobin_g_dl')),
             platelet_count_thousand_per_ul=_latest_blood_count_subquery(
@@ -604,9 +632,8 @@ def omop_trial_queryset(code_fields=None):
             wbc_count_thousand_per_ul=_latest_blood_count_subquery(['6690-2']),
             serum_creatinine_mg_dl=_latest_measurement_pair_subquery(
                 _codes_for(code_fields, 'serum_creatinine_mg_dl')),
-            creatinine_clearance_ml_min=_latest_measurement_number_subquery(
-                _codes_for(code_fields, 'creatinine_clearance_ml_min'),
-                DecimalField(max_digits=6, decimal_places=1)),
+            creatinine_clearance_ml_min=_latest_measurement_pair_subquery(
+                _codes_for(code_fields, 'creatinine_clearance_ml_min')),
             serum_calcium_mg_dl=_latest_measurement_pair_subquery(
                 _codes_for(code_fields, 'serum_calcium_mg_dl')),
             bilirubin_total_mg_dl=_latest_measurement_pair_subquery(
@@ -664,8 +691,9 @@ def _fetch_omop_trial_row(person_id, code_fields=None):
         'ecog_performance_status': row['ecog_performance_status'],
         'karnofsky_performance_score': row['karnofsky_performance_score'],
         'hemoglobin_g_dl': _canonical_pair(
-            row['hemoglobin_g_dl'], normalize_hemoglobin_unit,
-            HEMOGLOBIN_DEFAULT_UNIT, hemoglobin_canonical_from_pair,
+            row['hemoglobin_g_dl'], _resolve_hemoglobin_unit,
+            lambda value, unit: hemoglobin_canonical_from_pair(
+                *hemoglobin_imported_pair(value, unit)),
             hemoglobin_canonical_in_range),
         'platelet_count_thousand_per_ul': _canonical_blood_count(row['platelet_count_thousand_per_ul']),
         'anc_thousand_per_ul': _canonical_blood_count(row['anc_thousand_per_ul']),
@@ -673,30 +701,32 @@ def _fetch_omop_trial_row(person_id, code_fields=None):
         # cell count with no readable unit is not a value in 10^3/uL.
         'wbc_count_thousand_per_ul': _canonical_wbc(row['wbc_count_thousand_per_ul']),
         'serum_creatinine_mg_dl': _canonical_pair(
-            row['serum_creatinine_mg_dl'], normalize_creatinine_unit,
-            CREATININE_DEFAULT_UNIT, creatinine_canonical_from_pair,
+            row['serum_creatinine_mg_dl'],
+            lambda reading: _resolve_reported_unit(
+                reading, normalize_creatinine_unit, CREATININE_DEFAULT_UNIT),
+            creatinine_canonical_from_pair,
             creatinine_canonical_in_range),
-        'creatinine_clearance_ml_min': row['creatinine_clearance_ml_min'],
+        'creatinine_clearance_ml_min': (
+            _clearance_canonical(_reading(row['creatinine_clearance_ml_min']))
+            if row['creatinine_clearance_ml_min'] else None),
         'serum_calcium_mg_dl': _canonical_pair(
             row['serum_calcium_mg_dl'],
-            lambda unit: normalize_chemistry_unit('serum_calcium_mg_dl', unit),
-            CHEMISTRY_PAIRS['serum_calcium_mg_dl']['canonical_unit'],
+            _chemistry_unit_resolver('serum_calcium_mg_dl'),
             lambda value, unit: chemistry_canonical_from_pair(
                 'serum_calcium_mg_dl', value, unit),
             lambda value: chemistry_canonical_in_range('serum_calcium_mg_dl', value)),
         'bilirubin_total_mg_dl': _canonical_pair(
             row['bilirubin_total_mg_dl'],
-            lambda unit: normalize_chemistry_unit('bilirubin_total_mg_dl', unit),
-            CHEMISTRY_PAIRS['bilirubin_total_mg_dl']['canonical_unit'],
+            _chemistry_unit_resolver('bilirubin_total_mg_dl'),
             lambda value, unit: chemistry_canonical_from_pair(
                 'bilirubin_total_mg_dl', value, unit),
-            lambda value: chemistry_canonical_in_range('bilirubin_total_mg_dl', value)),
+            lambda value: chemistry_canonical_in_range('bilirubin_total_mg_dl', value),
+            reads_bounds=True),
         'ast_u_l': row['ast_u_l'],
         'alt_u_l': row['alt_u_l'],
         'albumin_g_dl': _canonical_pair(
             row['albumin_g_dl'],
-            lambda unit: normalize_chemistry_unit('albumin_g_dl', unit),
-            CHEMISTRY_PAIRS['albumin_g_dl']['canonical_unit'],
+            _chemistry_unit_resolver('albumin_g_dl'),
             lambda value, unit: chemistry_canonical_from_pair(
                 'albumin_g_dl', value, unit),
             lambda value: chemistry_canonical_in_range('albumin_g_dl', value)),

@@ -136,7 +136,9 @@ _UNIT_WORDS = {
     'microliters': 'uL', 'microliter': 'uL', 'microlitres': 'uL', 'microlitre': 'uL',
     'liters': 'L', 'liter': 'L', 'litres': 'L', 'litre': 'L',
     'millimoles': 'mmol', 'millimole': 'mmol', 'micromoles': 'umol', 'micromole': 'umol',
-    'micromols': 'umol', 'micromol': 'umol',
+    'micromols': 'umol', 'micromol': 'umol', 'mcmol': 'umol',
+    'umoles': 'umol', 'umole': 'umol', 'umols': 'umol',
+    'mmoles': 'mmol', 'mmole': 'mmol', 'mmols': 'mmol',
     'nanomoles': 'nmol', 'nanomole': 'nmol', 'per': '/',
 }
 _UNIT_WORD = re.compile(r'[a-z]+')
@@ -488,6 +490,18 @@ def measurement_stored_unit(measurement):
 def is_unproven(measurement):
     """True when no unit can be shown for value_as_number: show neither it nor its range."""
     return _reading(**_reading_args(measurement))[0] == _UNKNOWN
+
+
+def number_is_as_sent(measurement):
+    """Whether ``value_source_value`` shows value_as_number was not converted.
+
+    For a row whose text and unit concept name units ``UNIT_GROUPS`` does not
+    relate (mass and moles, two flow rates), which ``_reading`` leaves as sent.
+    """
+    sent = _sent_number(measurement.value_source_value)
+    if sent is None or measurement.value_as_number is None:
+        return False
+    return Decimal(str(measurement.value_as_number)) in {sent, _as_stored(sent)}
 
 
 def value_in_source_unit(measurement):

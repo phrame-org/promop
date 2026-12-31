@@ -5,9 +5,14 @@ from pathlib import Path
 
 import pytest
 
-from omop_core.models import FieldConceptMapping, SourceCodeConceptMapping
+from omop_core.models import (
+    Concept, FieldConceptMapping, FieldConceptMappingConcept, SourceCodeConceptMapping,
+)
 from omop_core.mapping.code_resolution import resolve_source_code
-from omop_core.services.patient_record_service import _LOINC_LAB_FIELDS
+from omop_core.services.field_concept_resolution import resolve_field_concept_mappings
+from omop_core.services.patient_record_service import (
+    _LOINC_LAB_FIELDS, resolve_lab_code_fields,
+)
 from tests.factories import ConceptFactory, VocabularyFactory
 from tests.migration_utils import run_data_migration
 
@@ -16,6 +21,8 @@ pytestmark = pytest.mark.django_db
 seed = importlib.import_module('omop_core.migrations.0285_approve_lab_extractor_aliases')
 calcium_seed = importlib.import_module(
     'omop_core.migrations.0423_approve_calcium_aliases')
+molar_seed = importlib.import_module(
+    'omop_core.migrations.0432_attach_molar_crab_lab_concepts')
 
 
 def test_alias_seed_covers_every_real_approved_extractor_alias():
@@ -28,7 +35,12 @@ def test_alias_seed_covers_every_real_approved_extractor_alias():
     # 0285 is applied history and still names the generator's old urine M-spike
     # code, which is not LOINC; 0385 retires that alias and the table dropped it.
     retired_by_0385 = {'32730-5'}
-    aliases = set(seed.ALIASES) | set(calcium_seed.ALIASES)
+    # The molar CRAB codes are additional concepts of their field, not aliases.
+    molar = {code for _, code in molar_seed.MOLAR_CONCEPTS.values()}
+    assert {row['field_name']: [e['concept_code'] for e in row['additional_concepts']]
+            for row in fixture['mappings'] if row.get('additional_concepts')} == {
+        field: [code] for field, (_, code) in molar_seed.MOLAR_CONCEPTS.items()}
+    aliases = set(seed.ALIASES) | set(calcium_seed.ALIASES) | molar
     assert aliases - retired_by_0385 == expected
     assert retired_by_0385 <= set(seed.ALIASES)
 
@@ -208,3 +220,117 @@ def test_calcium_mapping_seed_uses_a_distinct_projection_key_on_collision():
     assert mapping.concept_code == '17863-2'
     assert mapping.source_value
     assert mapping.source_value != '17863-2'
+
+
+def _seed_molar():
+    run_data_migration('0432_attach_molar_crab_lab_concepts', 'attach_molar_concepts')
+
+
+@pytest.fixture
+def crab_mappings():
+    """The three approved mass mappings and every LOINC concept involved."""
+    loinc = VocabularyFactory(vocabulary_id='LOINC')
+    mappings = {}
+    for field, (mass, molar) in molar_seed.MOLAR_CONCEPTS.items():
+        ConceptFactory(concept_code=molar, vocabulary=loinc)
+        mappings[field] = FieldConceptMapping.objects.create(
+            field_name=field, status='approved', vocabulary_id='LOINC',
+            concept=ConceptFactory(concept_code=mass, vocabulary=loinc),
+            concept_code='', omop_table='measurement', source_value=mass,
+        )
+    return mappings
+
+
+def _attached():
+    return set(FieldConceptMappingConcept.objects.values_list(
+        'mapping__field_name', 'concept__concept_code', 'status'))
+
+
+def test_the_molar_concepts_are_attached_once(crab_mappings):
+    """The mapping is matched by its concept, so a blank code column is fine."""
+    _seed_molar()
+    _seed_molar()
+
+    assert _attached() == {
+        ('serum_calcium_mg_dl', '2000-8', 'approved'),
+        ('serum_creatinine_mg_dl', '14682-9', 'approved'),
+        ('hemoglobin_g_dl', '59260-0', 'approved'),
+    }
+    routes = resolve_lab_code_fields()
+    assert {code: routes[code][0] for code in ('2000-8', '14682-9', '59260-0')} == {
+        '2000-8': 'serum_calcium_mg_dl', '14682-9': 'serum_creatinine_mg_dl',
+        '59260-0': 'hemoglobin_g_dl'}
+    assert not SourceCodeConceptMapping.objects.exists()
+
+
+@pytest.mark.parametrize('source_value', ['', '59260-0', 'LAB-A'])
+def test_the_molar_seed_respects_the_curator(crab_mappings, source_value):
+    """A rejected concept stays rejected, a re-pointed field gets nothing, and
+    neither the migration nor a later vocabulary load turns them back on."""
+    hemoglobin = crab_mappings['hemoglobin_g_dl']
+    FieldConceptMappingConcept.objects.create(
+        mapping=hemoglobin, status='rejected', source_value=source_value,
+        concept=Concept.objects.get(concept_code='59260-0'))
+    calcium = crab_mappings['serum_calcium_mg_dl']
+    calcium.concept = ConceptFactory(
+        concept_code='49765-1', vocabulary=VocabularyFactory(vocabulary_id='LOINC'))
+    calcium.save()
+
+    _seed_molar()
+    resolve_field_concept_mappings()
+
+    assert _attached() == {('serum_creatinine_mg_dl', '14682-9', 'approved'),
+                           ('hemoglobin_g_dl', '59260-0', 'rejected')}
+    assert '59260-0' not in resolve_lab_code_fields()
+
+
+def test_a_vocabulary_load_attaches_them_on_a_fresh_install(crab_mappings):
+    """Migrations run before the vocabulary there, so 0432 finds no concept."""
+    assert resolve_field_concept_mappings(dry_run=True).attached == 3
+    assert not _attached()
+    assert resolve_field_concept_mappings().attached == 3
+    assert resolve_field_concept_mappings().attached == 0
+    assert '14682-9' in resolve_lab_code_fields()
+
+
+@pytest.mark.parametrize('attach', [_seed_molar, resolve_field_concept_mappings])
+@pytest.mark.parametrize('status, served', [('proposed', True), ('rejected', False)])
+def test_a_mapping_awaiting_approval_gets_its_molar_concept(
+        crab_mappings, attach, status, served):
+    """Routing reads it once the mapping is approved, with no later step."""
+    mapping = crab_mappings['hemoglobin_g_dl']
+    FieldConceptMapping.objects.filter(pk=mapping.pk).update(status=status)
+    attach()
+    assert mapping.additional_concepts.exists() is served
+    FieldConceptMapping.objects.filter(pk=mapping.pk).update(status='approved')
+    assert ('59260-0' in resolve_lab_code_fields()) is served
+
+
+def test_a_dry_run_counts_what_unresolved_mappings_would_get(crab_mappings):
+    FieldConceptMapping.objects.update(concept=None)
+    for mapping in crab_mappings.values():
+        FieldConceptMapping.objects.filter(pk=mapping.pk).update(
+            concept_code=mapping.source_value)
+    assert resolve_field_concept_mappings(dry_run=True).attached == 3
+    assert resolve_field_concept_mappings().attached == 3
+
+
+@pytest.mark.parametrize('field, mass, extra, source_value, routed', [
+    ('hemoglobin_g_dl', '718-7', '20509-6', '', True),
+    ('hemoglobin_g_dl', '718-7', '20509-6', '20509-6', True),
+    # A code cannot say "only as LAB-A spells it".
+    ('hemoglobin_g_dl', '718-7', '20509-6', 'LAB-A', False),
+    # The glucose reader does not convert units: 5.5 mmol/L would be 5.5 mg/dL.
+    ('glucose_mg_dl', '2345-7', '14749-6', '', False),
+])
+def test_an_additional_concept_is_routed_where_its_unit_is_read(
+        field, mass, extra, source_value, routed):
+    loinc = VocabularyFactory(vocabulary_id='LOINC')
+    mapping = FieldConceptMapping.objects.create(
+        field_name=field, status='approved', vocabulary_id='LOINC', concept_code=mass,
+        concept=ConceptFactory(concept_code=mass, vocabulary=loinc),
+        omop_table='measurement', source_value=mass)
+    FieldConceptMappingConcept.objects.create(
+        mapping=mapping, status='approved', source_value=source_value,
+        concept=ConceptFactory(concept_code=extra, vocabulary=loinc))
+    assert (extra in resolve_lab_code_fields()) is routed

@@ -41,6 +41,9 @@ def lab_field_mappings(db):
             vocabulary=vocabulary, concept_name=f"LOINC {row['concept_code']}",
             **kwargs,
         )
+        for extra in row.get('additional_concepts', ()):
+            ConceptFactory(concept_code=extra['concept_code'], vocabulary=vocabulary,
+                           concept_name=f"LOINC {extra['concept_code']}")
     apply_payload({'mappings': rows}, tables=('mappings',))
     run_data_migration('0285_approve_lab_extractor_aliases', 'approve_aliases')
     # 0285 also approved an alias for 32730-5, a code no LOINC release has;
