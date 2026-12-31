@@ -517,6 +517,12 @@ def _ingest(device, provider, device_type, batch):
             return None, None       # disconnected while this request was read
         if not record_permitted(person):
             return None, outcome    # the record is off: nothing is kept
+        # Sleep of nights already counted by the day it started stays there.
+        if any(reading.started for reading in readings):
+            if row.sleep_dated_by_night_after is None:
+                row.sleep_dated_by_night_after = open_wearables.last_start_dated_night(row)
+            readings = open_wearables.date_as_counted(readings, row.sleep_dated_by_night_after)
+            watch_readings = open_wearables.date_as_counted(watch_readings, row.sleep_dated_by_night_after)
         # Before the phone's own count, which adds these records to its days: a day
         # the phone already holds the watch's records for is not the watch's to begin.
         watch_readings, watch_spans = open_wearables.watch_days_to_count(row, watch_readings, watch_spans)
@@ -541,7 +547,8 @@ def _ingest(device, provider, device_type, batch):
             if held is None or batch.newest > held:
                 synced[provider] = batch.newest.isoformat()
             row.synced_until = synced
-        row.save(update_fields=['last_sync_at', 'synced_until', 'unrecognized_types'])
+        row.save(update_fields=['last_sync_at', 'synced_until', 'unrecognized_types',
+                                'sleep_dated_by_night_after'])
     results = [found for found in (result, watch_result) if found is not None]
     if not results:
         return None, outcome
