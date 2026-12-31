@@ -3320,6 +3320,19 @@ class PreExistingConditionCategory(VocabularyLookup):
 
 
 class Disease(VocabularyLookup):
+    # Phase 2 taxonomy identity (#3097/#2968). ``code`` remains the therapy and
+    # import natural key; ``taxonomy_code`` is the immutable ``dx-*`` key.
+    taxonomy_code = models.CharField(max_length=10, unique=True, null=True, blank=True)
+    category = models.ForeignKey(
+        'DiseaseCategoryChoice', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='diseases',
+    )
+    acronym = models.CharField(max_length=20, blank=True, default='')
+    active = models.BooleanField(
+        default=False,
+        help_text='Selectable in the Phase 6 onward disease picker.',
+    )
+
     class Meta:
         db_table = 'vocabulary_disease'
 
@@ -3337,6 +3350,14 @@ class DiseaseCategoryChoice(models.Model):
     """User-manageable disease category choices (replaces the hardcoded enum for validation)."""
     code = models.CharField(max_length=30, unique=True)
     label = models.CharField(max_length=120)
+    selectable = models.BooleanField(
+        default=True,
+        help_text='Shown in the disease picker from Phase 6 onward.',
+    )
+    published = models.BooleanField(
+        default=True,
+        help_text='Exposed by category and relevance read APIs.',
+    )
 
     class Meta:
         db_table = 'disease_category_choice'
@@ -3356,6 +3377,45 @@ class DiseaseCategoryMapping(models.Model):
 
     def __str__(self):
         return f'{self.disease_name} → {self.category}'
+
+
+class DiseaseAlias(models.Model):
+    """A reviewed spelling or code for one Disease, scoped by namespace.
+
+    Namespaces keep the same spelling meaningful in different contexts:
+    ``diagnosis`` (crosswalk diagnosis spellings, ``dx-*`` keys and approved
+    acronyms), ``terminology`` (valid clinical terminology codes) and later
+    ``category``, ``catalog``, ``trial`` and ``episode_slug``. Lookup folds
+    case and whitespace through ``normalized_name``; the accepted display
+    spelling stays on ``name``.
+    """
+    disease = models.ForeignKey(Disease, on_delete=models.CASCADE, related_name='aliases')
+    namespace = models.CharField(max_length=20)
+    name = models.TextField()
+    normalized_name = models.TextField()
+    provenance = models.CharField(max_length=60, blank=True, default='')
+
+    class Meta:
+        db_table = 'disease_alias'
+        ordering = ['namespace', 'normalized_name']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['namespace', 'normalized_name'],
+                name='uq_disease_alias_namespace_normalized_name',
+            ),
+        ]
+
+    def save(self, *args, **kwargs):
+        self.normalized_name = normalize_disease_alias(self.name)
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f'{self.namespace}: {self.name} → {self.disease_id}'
+
+
+def normalize_disease_alias(value) -> str:
+    """Fold case and whitespace for DiseaseAlias lookup."""
+    return ' '.join(str(value or '').strip().casefold().split())
 
 
 class ChronicConditionOverride(models.Model):

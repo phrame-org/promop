@@ -2199,20 +2199,27 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
             org_options.append({'value': '__unassigned__', 'label': 'Unassigned'})
 
         from omop_core.models import DiseaseCategory, DiseaseCategoryChoice, DiseaseCategoryMapping
-        rows = list(DiseaseCategoryChoice.objects.values_list('label', flat=True))
-        diseases = sorted(set(rows or [c.label for c in DiseaseCategory]) | set(
+        published = DiseaseCategoryChoice.objects.filter(published=True)
+        category_rows = list(published.values('code', 'label'))
+        managed = DiseaseCategoryChoice.objects.exists()
+        if managed:
+            published_labels = [r['label'] for r in category_rows]
+            disease_categories = [
+                {'value': r['code'], 'label': r['label']} for r in category_rows
+            ]
+        else:
+            published_labels = [c.label for c in DiseaseCategory]
+            disease_categories = [{'value': c.value, 'label': c.label} for c in DiseaseCategory]
+        diseases = sorted(set(published_labels) | set(
             queryset.exclude(disease__isnull=True).exclude(disease='')
             .values_list('disease', flat=True).distinct()))
 
-        # Categories as {value, label} objects
-        category_rows = list(DiseaseCategoryChoice.objects.values('code', 'label'))
-        if category_rows:
-            disease_categories = [{'value': r['code'], 'label': r['label']} for r in category_rows]
-        else:
-            disease_categories = [{'value': c.value, 'label': c.label} for c in DiseaseCategory]
-
-        # Diseases grouped by category code
+        # Diseases grouped by category code. When managed categories exist,
+        # keep mappings for unpublished categories out of the legacy picker.
         mapping_rows = DiseaseCategoryMapping.objects.values_list('category', 'disease_name')
+        if managed:
+            published_codes = {r['code'] for r in category_rows}
+            mapping_rows = mapping_rows.filter(category__in=published_codes)
         diseases_by_category = {}
         for cat_code, disease_name in mapping_rows:
             diseases_by_category.setdefault(cat_code, []).append(disease_name)
@@ -13478,6 +13485,12 @@ from omop_core.services.pre_existing_conditions import REMOVED_CATEGORY_CODES as
 #: ``option_sources`` so the services that read lookups do not import this module.
 _VOCABULARY_REGISTRY = {slug: getattr(_omop_models, name) for slug, name in VOCABULARY_MODELS.items()}
 
+# The nine Disease rows existing consumers already see; Phase 2 adds 19 inactive
+# taxonomy rows that stay out of the legacy vocabulary picker until activated.
+_LEGACY_DISEASE_CODES = frozenset({
+    'C9335', 'C3242', 'C3209', 'C2987', 'MCL', 'DLBCL', 'C4872', 'C5105', 'other',
+})
+
 
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
@@ -13496,6 +13509,10 @@ def vocabulary_list(request, model_name):
         # A category this release removed stays out of every picker even when
         # `copy_reference_data` brings its row back from an older instance.
         entries = entries.exclude(code__in=_REMOVED_CATEGORY_CODES)
+    if model.__name__ == 'Disease':
+        entries = entries.filter(
+            Q(active=True) | Q(taxonomy_code__isnull=True) | Q(code__in=_LEGACY_DISEASE_CODES)
+        )
     items = list(entries.values('code', 'title', 'source_name', 'source_url').order_by(order_field))
     return Response(items)
 
@@ -13950,7 +13967,11 @@ def disease_therapy_regimen_detail(request, pk):
 
 
 def _valid_category_codes() -> set[str]:
-    """Return valid category codes from the DB table, falling back to the enum."""
+    """Return writable category codes: published only, falling back to the enum.
+
+    The mapping list stays complete for curators, but a write to an unpublished
+    Phase 2 category would change live patient classification before Phase 6.
+    """
     from omop_core.services import disease_profiles
     try:
         return disease_profiles.category_codes()
@@ -13967,9 +13988,12 @@ def disease_category_list(request):
     POST /api/v1/disease-categories/  {"code": "DLBCL", "label": "Diffuse Large B-Cell Lymphoma"}
     """
     if request.method == 'GET':
-        rows = DiseaseCategoryChoice.objects.all()
+        rows = DiseaseCategoryChoice.objects.filter(published=True)
         if not rows.exists():
-            # Fallback: return enum choices when the table is empty (pre-migration)
+            # Fallback only when the managed table itself is empty (pre-migration);
+            # an all-unpublished managed table yields an empty published list.
+            if DiseaseCategoryChoice.objects.exists():
+                return Response([])
             return Response([
                 {'value': c.value, 'label': c.label} for c in DiseaseCategory
             ])
@@ -14034,6 +14058,14 @@ def disease_category_detail(request, code):
     if in_use:
         return Response(
             {'detail': f'Cannot delete: {in_use} mapping(s) use this category'},
+            status=status.HTTP_409_CONFLICT,
+        )
+    # Nor one assigned to a taxonomy Disease: SET_NULL would silently drop the
+    # reviewed category link from every disease.
+    disease_count = Disease.objects.filter(category=obj).count()
+    if disease_count:
+        return Response(
+            {'detail': f'Cannot delete: {disease_count} disease(s) use this category'},
             status=status.HTTP_409_CONFLICT,
         )
     # Nor one whose extension still has fields: they would be scoped to a
@@ -14144,6 +14176,13 @@ def disease_category_mapping_detail(request, pk):
         disease_name = disease_name.strip()
         if not disease_name:
             return Response({'detail': 'disease_name cannot be empty'}, status=status.HTTP_400_BAD_REQUEST)
+        if category is None:
+            valid_categories = _valid_category_codes()
+            if obj.category not in valid_categories:
+                return Response(
+                    {'detail': f'category must be one of {sorted(valid_categories)}'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
         dup = DiseaseCategoryMapping.objects.filter(disease_name__iexact=disease_name).exclude(pk=pk)
         if dup.exists():
             return Response(

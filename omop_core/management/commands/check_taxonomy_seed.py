@@ -4,8 +4,11 @@ The `fresh_migrate` CI leg applies every migration to an empty database. That
 proves the graph runs, but not that the disease taxonomy seed is the one the
 code expects. This command asserts the seed a fresh instance gets:
 
-* the nine existing `Disease` natural keys;
-* the seven seeded disease-category codes;
+* the nine existing + 19 new `Disease` natural keys, with the reviewed
+  `dx-*` taxonomy codes and all rows inactive in Phase 2;
+* the eleven seeded disease-category codes: the seven legacy codes visible
+  and the four Phase 2 categories hidden;
+* the reviewed diagnosis and terminology `DiseaseAlias` rows;
 * every `SEED_DISEASE_FIELDS` `disease-tab-seed v1` field/disease pair
   (99 on current cb-v2: BC 31, CLL 21, FL 13, MCL 8, MM 26);
 * the two breast attribute columns on the record and its provisional mirror,
@@ -26,18 +29,17 @@ from omop_core.models import (
     PatientRecord,
     PatientRecordProvisional,
 )
-from omop_core.services import disease_profiles
+from omop_core.services import disease_profiles, disease_taxonomy
 
-# The nine rows seeded by 0056/0057/0178/0221. `other` is the historical
-# sentinel, not a picker diagnosis.
-EXPECTED_DISEASE_CODES = frozenset({
-    'C2987', 'C3209', 'C3242', 'C4872', 'C5105', 'C9335', 'DLBCL', 'MCL', 'other',
-})
+EXPECTED_DISEASE_CODES = frozenset(meta['code'] for meta in disease_taxonomy.diseases())
+EXPECTED_TAXONOMY_CODES = frozenset(disease_taxonomy.taxonomy_codes())
 
-# 0321 seeds six; 0325 adds DLBCL.
+# 0321 seeds six; 0325 adds DLBCL; Phase 2 seeds the four reviewed categories.
 EXPECTED_CATEGORY_CODES = frozenset({
     'BC', 'CLL', 'DLBCL', 'FL', 'MCL', 'MM', 'Other',
+    'BN', 'PCD', 'BCL', 'CLLR',
 })
+PHASE2_CATEGORIES = frozenset({'BN', 'PCD', 'BCL', 'CLLR'})
 
 BREAST_COLUMNS = ('breast_tumor_laterality', 'breast_tumor_location')
 
@@ -56,6 +58,20 @@ class Command(BaseCommand):
                    sorted(disease_codes - EXPECTED_DISEASE_CODES))
             )
 
+        taxonomy_codes = set(
+            Disease.objects.exclude(taxonomy_code__isnull=True)
+            .values_list('taxonomy_code', flat=True)
+        )
+        if taxonomy_codes != EXPECTED_TAXONOMY_CODES:
+            errors.append(
+                'Disease taxonomy codes differ: missing=%s extra=%s'
+                % (sorted(EXPECTED_TAXONOMY_CODES - taxonomy_codes),
+                   sorted(taxonomy_codes - EXPECTED_TAXONOMY_CODES))
+            )
+        active = set(Disease.objects.filter(active=True).values_list('code', flat=True))
+        if active:
+            errors.append('Phase 2 diseases must be inactive: %s' % sorted(active))
+
         category_codes = set(DiseaseCategoryChoice.objects.values_list('code', flat=True))
         if category_codes != EXPECTED_CATEGORY_CODES:
             errors.append(
@@ -63,6 +79,42 @@ class Command(BaseCommand):
                 % (sorted(EXPECTED_CATEGORY_CODES - category_codes),
                    sorted(category_codes - EXPECTED_CATEGORY_CODES))
             )
+        legacy_codes = EXPECTED_CATEGORY_CODES - PHASE2_CATEGORIES
+        legacy_visible = set(
+            DiseaseCategoryChoice.objects.filter(
+                code__in=sorted(legacy_codes), selectable=True, published=True,
+            ).values_list('code', flat=True)
+        )
+        if legacy_visible != legacy_codes:
+            errors.append('Legacy disease categories must stay visible: hidden=%s'
+                          % sorted(legacy_codes - legacy_visible))
+        phase2_visible = set(
+            DiseaseCategoryChoice.objects.filter(code__in=sorted(PHASE2_CATEGORIES))
+            .filter(selectable=True).values_list('code', flat=True)
+        )
+        phase2_published = set(
+            DiseaseCategoryChoice.objects.filter(code__in=sorted(PHASE2_CATEGORIES))
+            .filter(published=True).values_list('code', flat=True)
+        )
+        if phase2_visible or phase2_published:
+            errors.append('Phase 2 categories must stay hidden: selectable=%s published=%s'
+                          % (sorted(phase2_visible), sorted(phase2_published)))
+
+        from omop_core.models import DiseaseAlias
+        diagnosis_count = DiseaseAlias.objects.filter(namespace='diagnosis').count()
+        terminology_count = DiseaseAlias.objects.filter(namespace='terminology').count()
+        if diagnosis_count != len(disease_taxonomy.diagnosis_aliases()):
+            errors.append('diagnosis alias count differs: expected=%d actual=%d'
+                          % (len(disease_taxonomy.diagnosis_aliases()), diagnosis_count))
+        if terminology_count != len(disease_taxonomy.terminology_aliases()):
+            errors.append('terminology alias count differs: expected=%d actual=%d'
+                          % (len(disease_taxonomy.terminology_aliases()), terminology_count))
+        legacy_terminology = DiseaseAlias.objects.filter(
+            namespace='terminology',
+            normalized_name__in=['c2987', 'c4872', 'c5105'],
+        ).count()
+        if legacy_terminology:
+            errors.append('legacy wrong NCIt codes must not be terminology aliases')
 
         expected_pairs = {
             (field_name, code)

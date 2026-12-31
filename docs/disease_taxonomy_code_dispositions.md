@@ -1,9 +1,11 @@
 # Disease.code allocation and existing-row dispositions (#3098)
 
-Status: proposed Phase 1 decision record, 2026-12-07. This document changes no
-schema, seed, or patient data. Phase 2 remains blocked on the clinical sign-off
-in #3097, the progression/catch-all rule in #3099, and the migration
-graph/upgrade decision in #3100.
+Status: Phase 1 decision record (2026-12-07), updated after clinical sign-off
+in #3097 (2026-12-21). Phase 2 schema, seed, aliases and tests are implemented
+on `cb-v2` (migrations `0435`/`0436`, depending on the `0434` cb-v2/dev merge
+migration from #3100/#3102). The remaining engineering slice of #3098
+(`#3113`) is open. The reviewed decisions are applied in
+`docs/disease_taxonomy_crosswalk.csv` and `docs/disease_taxonomy_codes.csv`.
 
 Related: #2968 (epic), #3064 (Phase 1 crosswalk, baseline and CSV), #3097
 (clinical names), #3099 (progression and scope), #3100 (lineage), #3113
@@ -56,7 +58,7 @@ the disposition, not a guarantee that the rows already exist.
 | PCD | `dx-emp` | Extramedullary Plasmacytoma | EMP | `C4002` | NCIt candidate (preferred: Extraosseous Plasmacytoma; synonym: Extramedullary Plasmacytoma) | needs terminology review | Unsupported | false | true | new |
 | PCD | `dx-al` | AL Amyloidosis | AL | `C158963` | NCIt candidate (preferred) | needs terminology review | Unsupported | false | true | new |
 | PCD | `dx-poems` | POEMS Syndrome | POEMS | `C80303` | NCIt candidate (preferred) | needs terminology review | Unsupported | false | true | new |
-| PCD | `dx-pcn` | Plasma Cell Neoplasm, Unspecified | PCN | `LOCAL-PCN-NOS` | local proposal; no exact NCIt entity (C4665 Plasma Cell Neoplasm is adjacent, not the residual bucket) | needs terminology review | Unsupported | false | true | new |
+| PCD | `dx-pcn` | Plasma Cell Neoplasm, Unspecified | PCN | `C4665` | NCIt approved by #3097 (Plasma Cell Neoplasm; broader than NOS, retained as distinct taxonomy identifier) | approved | Unsupported | false | true | new |
 | BCL | `dx-fl` | Follicular Lymphoma | FL | `C3209` | NCIt (preferred) | approved (existing) | Existing | false | true | keep code/title/PK |
 | BCL | `dx-flbcl` | Follicular Large B-Cell Lymphoma | FLBCL | `C7192` | NCIt candidate (preferred: Grade 3b Follicular Lymphoma; synonym: FLBCL / Follicular Large B-Cell Lymphoma) | needs terminology review | Unsupported | false | true | new |
 | BCL | `dx-lbcl` | Large B-Cell Lymphoma, Unspecified | LBCL | `LOCAL-LBCL-NOS` | local proposal; NCIt C8851 is DLBCL, not this residual bucket | needs terminology review | Unsupported | false | true | new |
@@ -68,7 +70,7 @@ the disposition, not a guarantee that the rows already exist.
 | BCL | `dx-bl` | Burkitt Lymphoma | BL | `C2912` | NCIt candidate (preferred) | needs terminology review | Unsupported | false | true | new |
 | BCL | `dx-lpl` | Lymphoplasmacytic Lymphoma | LPL | `C3212` | NCIt candidate (preferred) | needs terminology review | Unsupported | false | true | new |
 | BCL | `dx-bcl-oth` | Other Specified B-Cell Lymphoma | BCL-other | `LOCAL-BCL-OTHER` | local proposal; no exact NCIt entity | needs terminology review | Unsupported | false | true | new |
-| BCL | `dx-bcl-nos` | B-Cell Lymphoma, Unspecified | BCL-NOS | `LOCAL-BCL-NOS` | local proposal; C3457 / C80280 are broader or DLBCL-specific | needs terminology review | Unsupported | false | true | new |
+| BCL | `dx-bcl-nos` | B-Cell Lymphoma, Unspecified | BCL-NOS | `C3457` | NCIt approved by #3097 (B-Cell Non-Hodgkin Lymphoma; do not infer a subtype) | approved | Unsupported | false | true | new |
 | CLLR | `dx-cll` | Chronic Lymphocytic Leukemia | CLL | `C2987` | existing legacy code; current NCIt C2987 is Diarrhea, CLL is C3163. The code stays for therapy/import compatibility. | approved (existing) | Existing | false | true | keep code; keep stored title `CLL`, full name becomes a display alias |
 | CLLR | `dx-sll` | Small Lymphocytic Lymphoma | SLL | `C7540` | NCIt candidate (preferred; `SLL` acronym) | needs terminology review | Unsupported | false | true | new |
 | CLLR | `dx-mbl` | Monoclonal B-Cell Lymphocytosis, CLL-Type | MBL | `C199373` | NCIt candidate (preferred: Monoclonal B-Cell Lymphocytosis, Chronic Lymphocytic Leukemia Type) | needs terminology review | Unsupported | false | true | new |
@@ -164,7 +166,7 @@ NCIt codes. Phase 2 should correct only the provenance metadata:
 | Code | Phase 2 `source_name` | Phase 2 `source_url` |
 |---|---|---|
 | `C2987` | `Legacy HealthTree code (current NCIt C2987 is Diarrhea; CLL is C3163)` | NCIt browser |
-| `C4872` | `Legacy HealthTree code (current NCIt C4872 is Breast Carcinoma; lung carcinoma is C4878)` | NCIt browser |
+| `C4872` | `Legacy HealthTree code (current NCIt C4872 is Breast Carcinoma; lung carcinoma is C7377)` | NCIt browser |
 | `MCL` | `HealthTree local code (NCIt equivalent C4337)` | NCIt browser |
 | `DLBCL` | `HealthTree local code (NCIt equivalent C8851)` | NCIt browser |
 | `other` | `HealthTree sentinel` | blank |
@@ -177,15 +179,17 @@ is verified, the display name is a #3097 decision.
 
 ### 4.3 Local codes are deliberate
 
-Four rows use `LOCAL-*` because no exact NCIt entity exists for the residual
-bucket:
+Two rows keep local codes after the #3097 clinical review; the other two
+residual buckets now use the approved NCIt codes:
 
 | Local code | Why not NCIt | Adjacent code that must not be used |
 |---|---|---|
-| `LOCAL-PCN-NOS` | "Plasma Cell Neoplasm, Unspecified" is a residual bucket. `C4665` is Plasma Cell Neoplasm, a real entity; using it would over-claim the unspecified bucket. | `C4665` |
 | `LOCAL-LBCL-NOS` | "Large B-Cell Lymphoma, Unspecified" is broader than DLBCL; `C8851` is DLBCL. | `C8851` |
 | `LOCAL-BCL-OTHER` | "Other Specified B-Cell Lymphoma" has no exact NCIt entity; the nearest terms are specific subtypes. | `C3457`, `C80291` |
-| `LOCAL-BCL-NOS` | "B-Cell Lymphoma, Unspecified" is a residual bucket; `C3457` is B-Cell Non-Hodgkin Lymphoma and `C80280` is DLBCL NOS. | `C3457`, `C80280` |
+
+`Plasma Cell Neoplasm, Unspecified` now uses `C4665` and `B-Cell Lymphoma,
+Unspecified` uses `C3457`, both approved by #3097; they remain distinct
+taxonomy buckets so terminology hierarchy never auto-equates them.
 
 `LOCAL-*` values are documented local codes, not NCIt codes. `Disease.code`
 accepts them (TextField), and the `dx-*` key stays the identity; a later

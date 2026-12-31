@@ -347,7 +347,9 @@ def test_provenance_is_recorded_for_created_lines_only(etl, person):
     # Line 1 already existed, so this request created only line 2.
     assert [(r.object_id, r.target_patient_id) for r in episode_records] == [
         (_lines(person)[2].episode_id, str(person.person_id))]
-    assert not ProvenanceRecord.objects.filter(object_id=_lines(person)[1].episode_id).exists()
+    assert not ProvenanceRecord.objects.filter(
+        content_type=episode_type, object_id=_lines(person)[1].episode_id,
+    ).exists()
     line_2_observation = Observation.objects.get(person=person, observation_source_value='LOT-2-outcome')
     assert list(observation_records.values_list('object_id', flat=True)) == [line_2_observation.pk]
 

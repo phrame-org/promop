@@ -27,6 +27,7 @@ from omop_core.models import (
     ConceptMappingDone,
     ConceptMappingNote,
     ConceptMappingPriority,
+    DiseaseAlias,
     DiseaseCategoryChoice,
     DiseaseCategoryMapping,
     DiseaseTherapyRegimen,
@@ -124,7 +125,11 @@ def copied_tables() -> list[ReferenceTable]:
         any(f.related_model in models for f in m._meta.concrete_fields), m._meta.label,
     ))
     tables = [
+        # Disease.category points at a category choice, so copy categories
+        # before Disease and the rest of the lookup vocabulary.
+        ReferenceTable(DiseaseCategoryChoice, ('code',)),
         *(ReferenceTable(m, ('code',)) for m in lookups),
+        ReferenceTable(DiseaseAlias, ('namespace', 'normalized_name')),
         ReferenceTable(TherapyRegimenComponent, ('regimen', 'component')),
         ReferenceTable(TherapyComponentClassLink, ('component', 'therapy_class')),
         ReferenceTable(DiseaseTherapyRegimen, ('disease', 'round', 'regimen')),
@@ -139,7 +144,6 @@ def copied_tables() -> list[ReferenceTable]:
         ReferenceTable(ConceptMappingPriority, ('concept',)),
         ReferenceTable(ConceptMappingDone, ('concept',)),
         ReferenceTable(ConceptMappingNote, ('concept',)),
-        ReferenceTable(DiseaseCategoryChoice, ('code',)),
         ReferenceTable(DiseaseCategoryMapping, ('disease_name',)),
         ReferenceTable(ChronicConditionOverride, ('code',)),
     ]
