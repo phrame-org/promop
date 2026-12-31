@@ -36,7 +36,7 @@ from rest_framework.response import Response
 from rest_framework.throttling import UserRateThrottle
 
 from omop_core.models import GarminConnection, Person, WearableUpload
-from omop_core.services import garmin_oauth
+from omop_core.services import garmin_oauth, workouts
 from patient_portal.consent import RECORD_OFF, record_permitted
 
 from .permissions import is_interactive_session
@@ -371,7 +371,7 @@ def _keep_tokens_alive(garmin_user_id):
                                 'refresh_expires_at', 'tokens_updated_at'])
 
 
-def _ingest(garmin_user_id, samples, readings):
+def _ingest(garmin_user_id, samples, readings, sessions=()):
     """Write one pushed user's data to the patient connected as that user.
 
     Returns the person to re-derive, or None when nothing changed. The record
@@ -405,6 +405,9 @@ def _ingest(garmin_user_id, samples, readings):
         row.day_readings, averaged = garmin_oauth.merge_readings(row.day_readings, readings, today)
         row.last_push_at = timezone.now()
         row.save(update_fields=['day_readings', 'last_push_at'])
+        # The patient is locked, as workouts.store asks. Listed sessions need no
+        # re-derivation: the day's minutes are a sample, written below.
+        workouts.store(person, sessions)
         samples = list(samples) + averaged
         if not samples:
             return None
@@ -487,7 +490,8 @@ def webhook(request, secret):
 
     # One query says which of the body's users are connected here; the rest
     # cost nothing more, however many a body names.
-    named = (set(push.samples) | set(push.readings) | set(push.permissions)) - push.deregistered
+    pushed = set(push.samples) | set(push.readings) | set(push.workouts)
+    named = (pushed | set(push.permissions)) - push.deregistered
     known = set(GarminConnection.objects.filter(garmin_user_id__in=named)
                 .values_list('garmin_user_id', flat=True)) if named else set()
 
@@ -495,10 +499,11 @@ def webhook(request, secret):
         GarminConnection.objects.filter(garmin_user_id=garmin_user_id).update(
             permissions=push.permissions[garmin_user_id])
 
-    for garmin_user_id in sorted(known & (set(push.samples) | set(push.readings))):
+    for garmin_user_id in sorted(known & pushed):
         try:
             person = _ingest(garmin_user_id, push.samples.get(garmin_user_id, []),
-                             push.readings.get(garmin_user_id, {}))
+                             push.readings.get(garmin_user_id, {}),
+                             push.workouts.get(garmin_user_id, []))
         except Exception:
             failed = True
             logger.exception('garmin_push_failed')

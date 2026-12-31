@@ -1645,6 +1645,31 @@ spelling), `PatientSourceCodesTab.wearables.test.tsx`,
 
 ---
 
+## Wearables — AI Permission (Section Notes and Workout Tips)
+
+Both features below send a patient's figures to Anthropic, so both are **off until the
+patient turns them on** (`patient_portal/ai_consent.py`). The answer is the consent v2
+purpose `ai_insights` ([consent-v2.md](docs/consent-v2.md)): history, ledger, export and
+staff withdrawal as any permission. The purpose and its text 1.0 are created at the first
+grant, so there is no migration or data load; a deployment switches both features off by
+making the purpose inactive.
+
+- **The gate is in the services** (`summaries()`, `insights()`), so every route has it.
+  Without a grant nothing is read, sent or served from the cache, and the answer is the
+  existing `available: false` shape. A new path that sends patient data to an AI service
+  must ask `ai_consent.granted(person)` first.
+- **Routes**, both answering `{available, granted}` to `GET` and `POST {"granted": bool}`:
+  `/api/v1/ai-consent/` (the patient signed in, own record only; never staff or a token
+  delegated to an application) and `/api/v1/sdk/users/<user_id>/ai-consent/` (phone
+  token). `available` is false where no key is configured or the purpose is inactive.
+  A record that is off may still withdraw.
+- **The Wearables tab** shows the switch and its disclosure on the patient's own record
+  (`AiConsentCard.tsx`). **Change what is sent and you change the disclosure**, there and
+  in `ai_consent.TEXT` (a deployment that already created 1.0 needs a new version).
+
+Tests: `tests/test_ai_consent.py`, `patient_portal.tests.OpenWearablesEndpointTest`,
+`AiConsentCard.test.tsx`.
+
 ## Wearables — Section Summaries Written by Claude
 
 Beside each 30-day section's name on the Wearables tab is a text bubble: one or two
@@ -2268,7 +2293,9 @@ Reader: `omop_core/services/garmin_connect.py`. Writer, shared with
     saved key except a sync its patient starts; do not add a scheduled read
     as a side effect.
 - **Garmin's error text is not relayed** to the patient or the log; failures
-  are fixed wording by status (`GarminSyncError`): 400 a refused key, 429 a
+  are fixed wording by status (`GarminSyncError`): 400 a refused key (the key
+  exchange answering 401, 403 or 404; a 404 has its own wording and keeps a
+  saved key), 429 a
   rate limit, 424 Garmin unreachable or slow (not a 5xx, which is reported as
   this deployment's error), 502 an answer the reader cannot parse.
 - **The person, signed in, on their own record.** The action's
@@ -5634,7 +5661,8 @@ Run generator:
   or backend test results; code changes must pass the applicable application
   suites. `Security gates` remains a separate required check.
 - Root Markdown/reStructuredText/AsciiDoc, documentation under `docs/`, and
-  Markdown documentation under `.github/` qualify. Code, tests, configuration,
+  Markdown documentation under `.github/` qualify, as do `LICENSE`, `NOTICE` and
+  `CITATION.cff` (citation metadata). Code, tests, configuration,
   dependency files, and runtime data do not qualify, even when changed alongside
   docs. The three generated crossmap Markdown artifacts under `docs/` are runtime
   data and continue to require CI.

@@ -578,6 +578,32 @@ All use `_OmopFilterMixin`:
 
 All support: GET (list + retrieve), POST (create), PUT/PATCH (update), DELETE.
 
+**Reading a patient's whole table.** A list with no paging parameter is one bare
+array, and Cloud Run drops a response over 32 MiB (a 500 with no response body),
+which a patient with many measurements reaches. `?page_size=N` (or `?limit=N`, at
+most 1000) pages by number, but a row deleted between two page requests shifts
+the rest, and one row is skipped. A reader that diffs its read against a source,
+and deletes what it did not see, must page by id instead (#3401):
+
+```
+GET /api/v1/measurements/?person_id=X&measurement_id__gt=0&page_size=1000
+GET /api/v1/measurements/?person_id=X&measurement_id__gt=<last id read>&page_size=1000
+... until a page is empty
+```
+
+`<pk>__gt` (`condition_occurrence_id__gt`, `drug_exposure_id__gt`,
+`measurement_id__gt`, `observation_id__gt`, `procedure_occurrence_id__gt`,
+`episode_id__gt`) returns the rows after that id in ascending id order, overriding
+the date order a date filter would otherwise give, and combines with every other
+filter. Every row that matches the request's filters for the whole read is
+returned, whatever is inserted or deleted meanwhile; a row created, deleted or
+changed into or out of the filters during the read may or may not be in it.
+Rows marked entered in error match only with `include_erroneous=true`. Stop on
+an empty page, not a short one: `page_size` above 1000 is cut to 1000. Take
+page 1 of each request and do not follow `next` (a page number); `count` is
+about the rows left after the id, counted just before they are read. Anything
+but a non-negative integer is a 400.
+
 ### Detailed FHIR-to-OMOP CRUD sample
 
 See [`docs/examples/fhir_omop_crud.py`](examples/fhir_omop_crud.py) for a
