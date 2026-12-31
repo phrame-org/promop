@@ -14176,6 +14176,13 @@ def disease_category_mapping_detail(request, pk):
         disease_name = disease_name.strip()
         if not disease_name:
             return Response({'detail': 'disease_name cannot be empty'}, status=status.HTTP_400_BAD_REQUEST)
+        if category is None:
+            valid_categories = _valid_category_codes()
+            if obj.category not in valid_categories:
+                return Response(
+                    {'detail': f'category must be one of {sorted(valid_categories)}'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
         dup = DiseaseCategoryMapping.objects.filter(disease_name__iexact=disease_name).exclude(pk=pk)
         if dup.exists():
             return Response(

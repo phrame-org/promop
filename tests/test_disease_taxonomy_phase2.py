@@ -467,18 +467,81 @@ def test_migration_rollback_reapply_keeps_referenced_category(taxonomy):
         disease_name='Installation PCD mapping', category='PCD',
     )
     migration.unseed(django_apps, _DummySchemaEditor())
-    assert DiseaseCategoryChoice.objects.filter(code='PCD').exists()
-    assert not DiseaseCategoryChoice.objects.filter(
-        code__in=['BN', 'BCL', 'CLLR'],
-    ).exists()
+    assert DiseaseCategoryChoice.objects.filter(code__in=list(frozen.CATEGORIES)).count() == 4
     Disease.objects.filter(taxonomy_code__isnull=False).update(taxonomy_code=None)
     Disease.objects.update(category=None, acronym='')
-    DiseaseCategoryChoice.objects.filter(code='PCD').update(selectable=True, published=True)
+    DiseaseCategoryChoice.objects.filter(code__in=list(frozen.CATEGORIES)).update(
+        selectable=True, published=True,
+    )
 
     migration.seed(django_apps, _DummySchemaEditor())
     pcd = DiseaseCategoryChoice.objects.get(code='PCD')
     assert not pcd.selectable and not pcd.published
     assert DiseaseCategoryMapping.objects.filter(pk=mapping.pk, category='PCD').exists()
+
+
+def test_migration_replay_rejects_installation_category_after_rollback(taxonomy):
+    migration = _migration_module()
+    migration.unseed(django_apps, _DummySchemaEditor())
+    assert not DiseaseCategoryChoice.objects.filter(code__in=list(frozen.CATEGORIES)).exists()
+    DiseaseCategoryChoice.objects.create(
+        code='PCD', label=frozen.CATEGORIES['PCD']['label'],
+    )
+    DiseaseCategoryMapping.objects.create(
+        disease_name='Installation PCD mapping', category='PCD',
+    )
+    with pytest.raises(RuntimeError, match='category collision'):
+        migration.seed(django_apps, _DummySchemaEditor())
+
+
+def test_migration_first_run_without_legacy_provenance_succeeds(taxonomy):
+    migration = _migration_module()
+    Disease.objects.filter(code__in=['C2987', 'C4872', 'C5105']).update(
+        source_name='NCI Thesaurus (NCIt)',
+    )
+    DiseaseCategoryChoice.objects.filter(code__in=list(frozen.CATEGORIES)).delete()
+    migration.seed(django_apps, _DummySchemaEditor())
+    for code in frozen.CATEGORIES:
+        category = DiseaseCategoryChoice.objects.get(code=code)
+        assert not category.selectable and not category.published
+    assert 'Legacy HealthTree code' in Disease.objects.get(code='C2987').source_name
+
+
+def test_migration_rejects_pre_existing_exact_row_without_seed_ownership(taxonomy):
+    migration = _migration_module()
+    meta = next(m for m in frozen.DISEASES if m['code'] == 'C7149')
+    Disease.objects.filter(code='C7149').delete()
+    Disease.objects.filter(code__in=['C2987', 'C4872', 'C5105']).update(
+        source_name='NCI Thesaurus (NCIt)',
+    )
+    Disease.objects.create(
+        code='C7149', title='Smoldering Multiple Myeloma',
+        source_name=meta['source_name'], source_url=meta['source_url'],
+    )
+    with pytest.raises(RuntimeError, match='pre-flight collision'):
+        migration.seed(django_apps, _DummySchemaEditor())
+
+
+def test_migration_replay_independent_of_copied_legacy_provenance(taxonomy):
+    migration = _migration_module()
+    disease = Disease.objects.get(code='C7149')
+    outcome = TherapyOutcome.objects.create(
+        code='TEST-SMM', title='Test SMM outcome', value='Test SMM',
+    )
+    outcome.diseases.add(disease)
+    migration.unseed(django_apps, _DummySchemaEditor())
+    Disease.objects.filter(taxonomy_code__isnull=False).update(taxonomy_code=None)
+    Disease.objects.update(category=None, acronym='')
+    # A reference copy from an older instance can restore the original NCIt
+    # labels on the legacy rows while the referenced taxonomy row survives.
+    Disease.objects.filter(code__in=['C2987', 'C4872', 'C5105']).update(
+        source_name='NCI Thesaurus (NCIt)',
+    )
+
+    migration.seed(django_apps, _DummySchemaEditor())
+    disease.refresh_from_db()
+    assert disease.taxonomy_code == 'dx-smm'
+    assert list(outcome.diseases.values_list('pk', flat=True)) == [disease.pk]
 
 
 def test_migration_rejects_category_label_collision(taxonomy):
@@ -581,6 +644,13 @@ def test_hidden_new_categories_are_not_exposed_to_existing_readers(taxonomy):
     response = client.post(
         '/api/v1/disease-category-mappings/',
         {'disease_name': 'Hidden PCD API mapping', 'category': 'PCD'},
+        format='json',
+    )
+    assert response.status_code == 400
+    hidden_mapping = DiseaseCategoryMapping.objects.get(disease_name='Hidden PCD mapping')
+    response = client.patch(
+        f'/api/v1/disease-category-mappings/{hidden_mapping.pk}/',
+        {'disease_name': 'Hidden PCD renamed'},
         format='json',
     )
     assert response.status_code == 400

@@ -50,6 +50,15 @@ def _category_has_external_refs(apps, db_alias, category, reviewed_codes):
     )
 
 
+def _disease_is_referenced(apps, db_alias, disease):
+    RegimenLink = apps.get_model('omop_core', 'DiseaseTherapyRegimen')
+    Outcome = apps.get_model('omop_core', 'TherapyOutcome')
+    return (
+        RegimenLink.objects.using(db_alias).filter(disease=disease).exists()
+        or Outcome.objects.using(db_alias).filter(diseases=disease).exists()
+    )
+
+
 def seed(apps, schema_editor):
     db_alias = schema_editor.connection.alias
     Category = apps.get_model('omop_core', 'DiseaseCategoryChoice')
@@ -57,9 +66,14 @@ def seed(apps, schema_editor):
     Alias = apps.get_model('omop_core', 'DiseaseAlias')
 
     reviewed_codes = {meta['code'] for meta in DISEASES}
-    # `source_name` on the legacy rows survives a 0435 column rollback and is
-    # the ownership marker that distinguishes migration remnants from a fresh
-    # installation row.
+    # Positive prior-seed evidence: the reviewed provenance on a legacy row, or
+    # a retained referenced taxonomy row whose own provenance survived a copy.
+    def _source_matches(row, meta):
+        return (
+            (row.source_name or '') == (meta['source_name'] or '')
+            and (row.source_url or '') == (meta['source_url'] or '')
+        )
+
     seed_provenance = any(
         Disease.objects.using(db_alias).filter(
             code=meta['code'], source_name=meta['source_name'],
@@ -67,6 +81,18 @@ def seed(apps, schema_editor):
         for meta in DISEASES
         if meta['code'] in {'C2987', 'C4872', 'C5105'}
     )
+    if not seed_provenance:
+        for meta in DISEASES:
+            if meta['existing'] or not meta.get('taxonomy_code'):
+                continue
+            row = Disease.objects.using(db_alias).filter(
+                code=meta['code'], title=meta['stored_title'],
+            ).first()
+            if row is not None and _source_matches(row, meta) and _disease_is_referenced(
+                apps, db_alias, row,
+            ):
+                seed_provenance = True
+                break
     taxonomy_to_code = {
         meta['taxonomy_code']: meta['code']
         for meta in DISEASES if meta.get('taxonomy_code')
@@ -116,12 +142,11 @@ def seed(apps, schema_editor):
             exact = row.code == code and row.title == title
             verified_existing = exact and meta['existing']
             provenance_replay = (
-                seed_provenance
-                and exact
+                exact
                 and not meta['existing']
                 and meta.get('taxonomy_code')
-                and (row.source_name or '') == (meta['source_name'] or '')
-                and (row.source_url or '') == (meta['source_url'] or '')
+                and _source_matches(row, meta)
+                and _disease_is_referenced(apps, db_alias, row)
             )
             replay = exact and meta.get('taxonomy_code') and (
                 row.taxonomy_code == meta['taxonomy_code'] or provenance_replay
@@ -142,20 +167,22 @@ def seed(apps, schema_editor):
     installed_categories = {
         row.code: row for row in Category.objects.using(db_alias).all()
     }
-    for code, meta in CATEGORIES.items():
-        existing_category = installed_categories.get(code)
-        if existing_category is None:
-            continue
-        if existing_category.label != meta['label']:
+    existing_reviewed = {
+        code: installed_categories[code]
+        for code in CATEGORIES if code in installed_categories
+    }
+    if existing_reviewed:
+        if len(existing_reviewed) != len(CATEGORIES) or not seed_provenance:
             raise RuntimeError(
-                'Disease taxonomy pre-flight category collision: %s is %r, reviewed %r'
-                % (code, existing_category.label, meta['label'])
+                'Disease taxonomy pre-flight category collision: %s already exist '
+                'outside a previous seed' % sorted(existing_reviewed)
             )
-        if not seed_provenance:
-            raise RuntimeError(
-                'Disease taxonomy pre-flight category collision: %s already exists '
-                'outside a previous seed' % code
-            )
+        for code, meta in CATEGORIES.items():
+            if existing_reviewed[code].label != meta['label']:
+                raise RuntimeError(
+                    'Disease taxonomy pre-flight category collision: %s is %r, reviewed %r'
+                    % (code, existing_reviewed[code].label, meta['label'])
+                )
 
     # Four new categories are seeded hidden. Pre-existing rows (BC/MM/FL/CLL/
     # MCL/DLBCL/Other and installation categories PC/LEU) keep their visible
@@ -286,20 +313,25 @@ def unseed(apps, schema_editor):
         row.delete()
 
     reviewed_codes = {meta['code'] for meta in DISEASES}
-    for code in CATEGORIES:
-        category = Category.objects.using(db_alias).filter(code=code).first()
-        if category is None:
-            continue
-        if _category_has_external_refs(apps, db_alias, category, reviewed_codes):
-            logger.warning(
-                'Disease taxonomy rollback kept category %s: installation rows reference it',
-                code,
-            )
-            continue
-        Disease.objects.using(db_alias).filter(
-            category_id=category.id, code__in=reviewed_codes,
-        ).update(category=None)
-        category.delete(using=db_alias)
+    categories = list(
+        Category.objects.using(db_alias).filter(code__in=list(CATEGORIES))
+    )
+    if any(
+        _category_has_external_refs(apps, db_alias, category, reviewed_codes)
+        for category in categories
+    ):
+        # Keep the full reviewed category set as the rollback remnant marker so
+        # reapply can distinguish it from a fresh installation category.
+        logger.warning(
+            'Disease taxonomy rollback kept reviewed categories %s: installation rows reference them',
+            sorted(category.code for category in categories),
+        )
+    else:
+        for category in categories:
+            Disease.objects.using(db_alias).filter(
+                category_id=category.id, code__in=reviewed_codes,
+            ).update(category=None)
+            category.delete(using=db_alias)
 
 
 class Migration(migrations.Migration):
