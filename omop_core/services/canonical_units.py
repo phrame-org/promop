@@ -545,6 +545,19 @@ def measurement_range_in_source_unit(measurement):
     return restore(measurement.range_low), restore(measurement.range_high)
 
 
+def convert_bound(bound, source, target):
+    """A reference bound in *target* at the column's scale, None when unprovable."""
+    if bound is None or not source or not target:
+        return None
+    source, target = unit_code(source), unit_code(target)
+    if source != target:
+        try:
+            bound = convert(bound, source, target, _find_property(source, target))
+        except ValueError:
+            return None
+    return _as_stored(bound)
+
+
 # ---------------------------------------------------------------------------
 # Write-time unit normalization
 # ---------------------------------------------------------------------------

@@ -859,8 +859,14 @@ def project_single_value(person, field_name, value, projection, *, acknowledge_e
             # An import's `>` was about the number this replaces; `=` states no bound.
             replaces_bound = False
             if target == 'measurement':
-                from omop_core.services.patient_record_service import _operator_is_bounded
+                from omop_core.services.patient_record_service import (
+                    _operator_is_bounded, reference_range_in_unit,
+                )
                 replaces_bound = _operator_is_bounded(instance)
+                # Read before the unit below changes what the bounds are in.
+                moved_range = reference_range_in_unit(
+                    instance, field_name, unit_source,
+                    assumed=None if projection.get('unit_from') else unit_source)
             if replaces_bound:
                 answer_fields += ('operator_concept_id',)
             previous = {f: getattr(instance, f) for f in answer_fields} if val_num else {}
@@ -891,6 +897,8 @@ def project_single_value(person, field_name, value, projection, *, acknowledge_e
                             instance.value_as_number = float(value)
                         except (ValueError, TypeError):
                             instance.value_as_string = str(value)
+                if target == 'measurement':
+                    instance.range_low, instance.range_high = moved_range
                 instance.unit_source_value = unit_source or None
                 instance.unit_concept_id = unit_concept_id or None
             datetime_field = date_field.replace('_date', '_datetime')
