@@ -7,7 +7,7 @@ import importlib
 import pytest
 from django.apps import apps
 
-from omop_core.models import Concept, ConceptClass, Domain, Vocabulary
+from omop_core.models import Concept, ConceptClass, Domain, FieldConceptMapping, Vocabulary
 from omop_core.services.pk import next_pk
 from tests.factories import ConceptFactory
 
@@ -45,7 +45,7 @@ def test_an_unrelated_concept_on_the_id_keeps_it_and_the_marker_goes_above_every
     migration.seed_bcma_marker(apps, None)
 
     marker = _marker()
-    assert marker.pk == highest_id + 1
+    assert marker.pk > highest_id
     assert (marker.concept_name, marker.source, marker.standard_concept) == (
         'BCMA protein expression', 'HealthKey', None)
     occupant.refresh_from_db()
@@ -63,6 +63,7 @@ def test_the_marker_already_under_another_id_is_kept():
     Concept.objects.filter(pk=BCMA_ID).delete()
     elsewhere = ConceptFactory(concept_id=BCMA_ID + 5, concept_code=BCMA_CODE,
                                concept_name='BCMA protein expression',
+                               standard_concept=None, source='HealthKey',
                                domain=Domain.objects.get(domain_id='Measurement'),
                                concept_class=ConceptClass.objects.get(concept_class_id='Lab Test'),
                                vocabulary=Vocabulary.objects.get(vocabulary_id='phrame-genomics'))
@@ -71,16 +72,42 @@ def test_the_marker_already_under_another_id_is_kept():
     assert not Concept.objects.filter(pk=BCMA_ID).exists()
 
 
-def test_the_code_with_another_meaning_stops_the_migration_by_name():
+@pytest.mark.parametrize('change', [
+    {'concept_name': 'Something else'}, {'standard_concept': 'S'},
+    {'invalid_reason': 'D'}, {'source': 'Athena'},
+])
+def test_the_code_with_another_identity_stops_the_migration_by_name(change):
     migration.seed_bcma_marker(apps, None)
-    Concept.objects.filter(pk=BCMA_ID).update(concept_name='Something else')
-    with pytest.raises(RuntimeError, match='Something else'):
+    Concept.objects.filter(pk=BCMA_ID).update(**change)
+    with pytest.raises(RuntimeError, match='bcma-expression already exists under a different identity'):
         migration.seed_bcma_marker(apps, None)
 
 
-def test_the_reverse_removes_a_marker_that_moved_and_leaves_the_occupant():
-    occupant = ConceptFactory(concept_id=BCMA_ID, concept_code='LOCAL-MINT-44')
+def test_the_later_mints_also_step_over_an_occupied_id():
+    """A marker that moved can sit on an id a later migration prefers."""
+    later = {
+        '0391_bone_lesion_count_3076': 'seed_bone_lesion_count',
+        '0402_bone_only_metastasis_concept_3068': 'seed_bone_only_metastasis',
+        '0410_lifestyle_self_assessment_3070': 'seed_lifestyle_mappings',
+        '0413_pdl1_assay_clone_version_3125': 'seed_pdl1_assay_concept',
+        '0428_mint_other_chemotherapy_4459': 'mint_other_chemotherapy',
+    }
+    codes = [BCMA_CODE, 'hko:number-of-bone-lesions', 'hko:bone-only-metastasis',
+             'hko:concomitant-medication', 'hko:pd-l1-assay-clone-version',
+             'hkd:other-chemotherapy']
+    FieldConceptMapping.objects.filter(concept__concept_code__in=codes).delete()
+    Concept.objects.filter(concept_code__in=codes).delete()
+    # The ids the later migrations prefer are all taken, by a mint or the marker.
+    for offset in (0, 2, 3, 4):
+        ConceptFactory(concept_id=BCMA_ID + offset, concept_code=f'LOCAL-MINT-{offset}')
+    highest_id = Concept.objects.order_by('-pk').first().pk
+
     migration.seed_bcma_marker(apps, None)
-    migration.unseed_bcma_marker(apps, None)
-    assert not Concept.objects.filter(vocabulary_id='phrame-genomics', concept_code=BCMA_CODE).exists()
-    assert Concept.objects.filter(pk=occupant.pk).exists()
+    for module, seed in later.items():
+        getattr(importlib.import_module(f'omop_core.migrations.{module}'), seed)(apps, None)
+
+    minted = Concept.objects.filter(concept_code__in=codes)
+    assert sorted(minted.values_list('concept_code', flat=True)) == sorted(codes)
+    assert _marker().pk > highest_id
+    for offset in (0, 2, 3, 4):
+        assert Concept.objects.get(pk=BCMA_ID + offset).concept_code == f'LOCAL-MINT-{offset}'

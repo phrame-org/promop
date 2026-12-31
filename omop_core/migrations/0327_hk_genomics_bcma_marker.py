@@ -20,7 +20,8 @@ two definitions stay identical.
 from datetime import date
 
 from django.db import migrations
-from django.db.models import Max
+
+from omop_core.services.pk import next_pk
 
 
 # (preferred concept_id, concept_code, concept_name)
@@ -30,17 +31,19 @@ _CONCEPTS = (
 
 
 def _vacant_concept_id(Concept, preferred):
-    """``preferred`` when it is free, else the first id above every concept here.
+    """``preferred`` when it is free, else the next id from the concept sequence.
 
-    Runtime minting (``omop_core.services.pk.next_pk``) hands out local ids from
-    ``MAX(concept_id)`` up, so an instance can already hold the preferred id
-    under an unrelated concept (#2427). HealthKey ids are not expected to agree
-    across instances, the code is the key (as in 0385 and 0391): EXACT turns the
-    marker code into an id with its own table and never reads this one.
+    Runtime minting hands out local ids above ``MAX(concept_id)``, so an instance
+    can already hold the preferred id under an unrelated concept (#2427). Drawing
+    from the same sequence keeps a mint made during the deploy off this id.
+
+    HealthKey ids are not expected to agree across instances, the code is the key
+    (as in 0385 and 0391): EXACT turns the marker code into an id with its own
+    table and never reads this one.
     """
     if not Concept.objects.filter(pk=preferred).exists():
         return preferred
-    return Concept.objects.aggregate(top=Max('concept_id'))['top'] + 1
+    return next_pk(Concept, 'concept_id')
 
 
 def seed_bcma_marker(apps, schema_editor):
@@ -87,6 +90,9 @@ def seed_bcma_marker(apps, schema_editor):
             concept.concept_name != concept_name
             or concept.domain_id != 'Measurement'
             or concept.concept_class_id != 'Lab Test'
+            or concept.standard_concept
+            or concept.invalid_reason
+            or concept.source not in (None, '', 'HealthKey')
         ):
             raise RuntimeError(
                 f'{concept_code} already exists under a different identity '
@@ -95,27 +101,12 @@ def seed_bcma_marker(apps, schema_editor):
             )
 
 
-def unseed_bcma_marker(apps, schema_editor):
-    """Remove the mint, and the vocabulary if nothing else uses it.
-
-    A Measurement that references the concept protects the delete; that is the
-    correct outcome while the mint is in use.
-    """
-    Concept = apps.get_model('omop_core', 'Concept')
-    Vocabulary = apps.get_model('omop_core', 'Vocabulary')
-
-    Concept.objects.filter(
-        vocabulary_id='phrame-genomics',
-        concept_code__in=[code for _cid, code, _name in _CONCEPTS],
-    ).delete()
-    if not Concept.objects.filter(vocabulary_id='phrame-genomics').exists():
-        Vocabulary.objects.filter(vocabulary_id='phrame-genomics').delete()
-
-
 class Migration(migrations.Migration):
 
     dependencies = [('omop_core', '0326_explicit_negative_answers')]
 
     operations = [
-        migrations.RunPython(seed_bcma_marker, unseed_bcma_marker),
+        # Reverse no-op: the marker may predate this migration on an instance,
+        # and running forward again changes nothing.
+        migrations.RunPython(seed_bcma_marker, migrations.RunPython.noop),
     ]

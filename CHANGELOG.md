@@ -17,7 +17,7 @@ All notable changes to PRomop are documented here.
 
 - **Migration 0327 no longer stops a deploy when concept id 2100007900 is taken** (#2427) — an
   instance that minted local concepts at run time can already hold that id. The BCMA marker then
-  takes the next free id, and the concept that holds 2100007900 is left as it is.
+  takes an id above every existing concept, and the concept that holds 2100007900 is left as it is.
 - **A workout saved to a health store twice is listed once** (#3433) — an app that saves a
   workout to Apple Health or Health Connect again gives it a new id, and the Workouts list showed
   the second copy as another session. Rows with the same source, activity, start and end now count
