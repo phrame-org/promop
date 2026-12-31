@@ -34,6 +34,16 @@ it('edits an existing course, including clearing the end date', async () => {
   await waitFor(() => expect(patch).toHaveBeenCalledWith('/v1/supportive-therapies/7/', expect.objectContaining({ end_date: null })));
   expect(post).not.toHaveBeenCalled();
 });
+it('does not list every regimen for an unsupported diagnosis', async () => {
+  render(<SupportiveTherapyDialog personId={262} diseaseUnsupported onClose={vi.fn()} onSaved={vi.fn()} />);
+  expect(await screen.findByText(
+    /No supportive therapies are available for this diagnosis yet/,
+  )).toBeInTheDocument();
+  expect(get).not.toHaveBeenCalled();
+  expect(screen.getByLabelText('Supportive therapy')).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Save supportive therapy' })).toBeDisabled();
+});
+
 it('keeps the dialog open when saving fails', async () => {
   const onClose = vi.fn();
   patch.mockRejectedValue({ response: { data: { end_date: ['End date cannot precede start date.'] } } });

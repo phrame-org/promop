@@ -21,6 +21,8 @@ interface Props {
   line?: EditableTherapyLine;
   /** Disease code for filtering regimens to this patient's disease. */
   diseaseCode?: string;
+  /** The record names a diagnosis the catalog does not support yet (#3098). */
+  diseaseUnsupported?: boolean;
   onClose: () => void;
   /** Receives the re-derived record so the tab updates without a refetch. */
   onAuthored: (patientInfo: Record<string, unknown>) => void;
@@ -63,6 +65,7 @@ export default function TherapyLineDialog({
   defaultLineNumber,
   line,
   diseaseCode,
+  diseaseUnsupported,
   onClose,
   onAuthored,
   connection,
@@ -77,7 +80,7 @@ export default function TherapyLineDialog({
   const initialMrdStatus = line?.mrd_status ?? '';
   const [mrdStatus, setMrdStatus] = useState<MrdStatus>(initialMrdStatus);
   const [outcomes, setOutcomes] = useState<TherapyOutcomeChoice[]>([]);
-  const [loadingOutcomes, setLoadingOutcomes] = useState(true);
+  const [loadingOutcomes, setLoadingOutcomes] = useState(!diseaseUnsupported);
   const [outcomeError, setOutcomeError] = useState('');
   const [intent, setIntent] = useState(line?.intent ?? '');
   const [discReason, setDiscReason] = useState(line?.discontinuation_reason ?? '');
@@ -100,13 +103,29 @@ export default function TherapyLineDialog({
 
   useEffect(() => {
     let active = true;
-    listTherapyOutcomes(diseaseCode, connection).then((items) => {
-      if (active) setOutcomes(items);
-    }).catch(() => {
-      if (active) setOutcomeError('Could not load outcomes. Close and reopen to retry.');
-    }).finally(() => { if (active) setLoadingOutcomes(false); });
+    (async () => {
+      setOutcomes([]);
+      setOutcome(line?.outcome ?? '');
+      setOutcomeError('');
+      if (diseaseUnsupported) {
+        // A named unsupported diagnosis gets no catalog, not the unscoped
+        // defaults an absent disease receives (#3098). Clear any choices
+        // loaded before the diagnosis changed while the dialog was open.
+        setLoadingOutcomes(false);
+        return;
+      }
+      setLoadingOutcomes(true);
+      try {
+        const items = await listTherapyOutcomes(diseaseCode, connection);
+        if (active) setOutcomes(items);
+      } catch {
+        if (active) setOutcomeError('Could not load outcomes. Close and reopen to retry.');
+      } finally {
+        if (active) setLoadingOutcomes(false);
+      }
+    })();
     return () => { active = false; };
-  }, [diseaseCode, connection]);
+  }, [diseaseCode, diseaseUnsupported, connection, line?.outcome]);
 
   // Regimen picker state
   const [selectedRegimen, setSelectedRegimen] = useState<TherapyRegimen | null>(null);
@@ -152,7 +171,11 @@ export default function TherapyLineDialog({
     }
   }, [line]);
 
+  const regimenRequest = useRef(0);
+  const previousDiseaseCode = useRef(diseaseCode);
+  const previousDiseaseUnsupported = useRef(!!diseaseUnsupported);
   const loadAvailableRegimens = useCallback(async (disease: string, r: string) => {
+    const request = ++regimenRequest.current;
     // Only clear a previously-selected regimen when the round changes after
     // the initial restore has already run. Avoids a flash-of-null on first load.
     if (initialRegimenRestored.current) {
@@ -161,28 +184,45 @@ export default function TherapyLineDialog({
     setLoadingAvailable(true);
     try {
       const regimens = await listTherapyRegimens(disease, r, connection);
+      if (request !== regimenRequest.current) return;
       setAvailableRegimens(regimens);
       restoreLineRegimen(regimens);
     } catch {
+      if (request !== regimenRequest.current) return;
       setAvailableRegimens([]);
       // Still restore on error so the clinician sees the current regimen value.
       restoreLineRegimen([]);
     } finally {
-      setLoadingAvailable(false);
+      if (request === regimenRequest.current) setLoadingAvailable(false);
     }
   }, [restoreLineRegimen, connection]);
 
   useEffect(() => {
     (async () => {
+      const changed = previousDiseaseCode.current !== diseaseCode
+        || previousDiseaseUnsupported.current !== !!diseaseUnsupported;
+      previousDiseaseCode.current = diseaseCode;
+      previousDiseaseUnsupported.current = !!diseaseUnsupported;
+      if (changed) {
+        setSelectedRegimen(null);
+        setAvailableRegimens([]);
+      }
+      if (diseaseUnsupported) {
+        regimenRequest.current += 1;
+        setLoadingAvailable(false);
+        restoreLineRegimen([]);
+        return;
+      }
       if (!diseaseCode) {
         // No disease code — still restore the regimen if editing.
-        await Promise.resolve();
+        regimenRequest.current += 1;
+        setLoadingAvailable(false);
         restoreLineRegimen([]);
         return;
       }
       await loadAvailableRegimens(diseaseCode, round);
     })();
-  }, [diseaseCode, round, loadAvailableRegimens, restoreLineRegimen]);
+  }, [diseaseCode, diseaseUnsupported, round, loadAvailableRegimens, restoreLineRegimen]);
 
   const doRegimenSearch = useCallback(async (q: string) => {
     if (q.trim().length < 2) {
@@ -400,7 +440,10 @@ export default function TherapyLineDialog({
           <label className="text-sm">
             <span className="mb-1 block font-medium">Outcome</span>
             <select
-              disabled={loadingOutcomes || !!outcomeError}
+              disabled={
+                loadingOutcomes || !!outcomeError
+                || (!!diseaseUnsupported && !(editing && outcome))
+              }
               value={outcome} onChange={(e) => setOutcome(e.target.value)}
               className="w-full rounded-md border border-input px-2 py-1.5 text-sm"
             >
@@ -410,6 +453,11 @@ export default function TherapyLineDialog({
                 <option key={o.value} value={o.value}>{o.label}</option>
               ))}
             </select>
+            {diseaseUnsupported && (
+              <span className="mt-1 block text-xs text-muted-foreground">
+                No disease-specific outcomes are available for this diagnosis yet.
+              </span>
+            )}
           </label>
           <label className="text-sm">
             <span className="mb-1 block font-medium">MRD status</span>
@@ -586,7 +634,9 @@ export default function TherapyLineDialog({
                   <p className="text-xs text-muted-foreground mb-1.5">
                     {diseaseCode
                       ? 'No regimens found for this disease and line.'
-                      : 'No disease identified — search by name instead.'}
+                      : diseaseUnsupported
+                        ? 'No disease-specific regimens are available for this diagnosis yet. Search all regimens instead.'
+                        : 'No disease identified — search by name instead.'}
                   </p>
                   <button
                     type="button"

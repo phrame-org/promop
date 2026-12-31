@@ -204,6 +204,92 @@ class TherapyLineViewSet(viewsets.ViewSet):
             'patient_info': self.patient_info_payload(record),
         })
 
+    def _line_disease_for_validation(self, episode):
+        """The diagnosis name a PATCH outcome validates against.
+
+        Uses the same ownership rule as ``primary_disease_ids``: a line without
+        a parent, or whose parent is no longer on the record, is the primary
+        cancer's. A second cancer's slug is resolved through the parent
+        episode's diagnosis concept and the record's condition names, preferring
+        the spelling an installed ``Disease`` row can serve.
+        """
+        from omop_core.models import PatientRecord
+        from omop_core.services.disease_episodes import (
+            condition_names_on_record, disease_key, disease_slug,
+            primary_disease_ids, primary_disease_slug, slug_of,
+        )
+        from omop_core.services.disease_taxonomy import installation_category
+        from omop_core.services.patient_record_service import (
+            _canonicalize_disease, canonical_disease_names,
+        )
+        from omop_core.services.treatment_catalog import (
+            catalog_supported, disease_row, outcomes_for_disease,
+        )
+
+        primary_slug = primary_disease_slug(episode.person)
+        primary_ids = primary_disease_ids(episode.person, primary_slug)
+        if episode.episode_parent_id is not None and episode.episode_parent_id not in primary_ids:
+            parent = (Episode.objects.select_related('episode_object_concept')
+                      .filter(pk=episode.episode_parent_id).first())
+            parent_slug = slug_of(parent) if parent is not None else ''
+            names = condition_names_on_record(episode.person)
+            raw_candidates = []
+            if (parent is not None and parent.episode_object_concept_id
+                    and parent.episode_object_concept_id != 0):
+                concept = parent.episode_object_concept
+                concept_name = getattr(concept, 'concept_name', None)
+                if concept_name:
+                    raw_candidates.append(concept_name)
+            parent_key = disease_key(parent_slug)
+            if parent_key:
+                with canonical_disease_names(names):
+                    for name in sorted(names):
+                        if disease_key(disease_slug(name)) == parent_key:
+                            raw_candidates.append(name)
+            ordered = []
+            seen = set()
+            for name in raw_candidates:
+                text = str(name or '').strip()
+                if text and text.casefold() not in seen:
+                    seen.add(text.casefold())
+                    ordered.append(text)
+            # Legacy installation-category spellings (for example a condition
+            # mapped to PC) may resolve to an installed Disease row through the
+            # curated category title. A reviewed split diagnosis must not be
+            # canonicalized into its parent here.
+            for name in list(ordered):
+                if not installation_category(name):
+                    continue
+                canonical = _canonicalize_disease(name)
+                if canonical and canonical.casefold() not in seen:
+                    seen.add(canonical.casefold())
+                    ordered.append(canonical)
+            for candidate in ordered:
+                if disease_row(candidate) is not None and catalog_supported(candidate):
+                    return candidate
+            for candidate in ordered:
+                if outcomes_for_disease(candidate):
+                    return candidate
+            if ordered:
+                return ordered[0]
+        record = PatientRecord.objects.filter(person=episode.person).only('disease').first()
+        return record.disease if record else ''
+
+    def _line_ownership_slug(self, episode):
+        """The stored Disease Episode key this line belongs to."""
+        from omop_core.services.disease_episodes import (
+            primary_disease_ids, primary_disease_slug, slug_of,
+        )
+        primary_slug = primary_disease_slug(episode.person)
+        primary_ids = primary_disease_ids(episode.person, primary_slug)
+        if episode.episode_parent_id is not None and episode.episode_parent_id not in primary_ids:
+            parent = (Episode.objects.filter(pk=episode.episode_parent_id)
+                      .only('episode_source_value').first())
+            slug = slug_of(parent) if parent is not None else ''
+            if slug:
+                return slug
+        return primary_slug
+
     def partial_update(self, request, pk=None):
         try:
             episode_id = int(pk)
@@ -236,9 +322,35 @@ class TherapyLineViewSet(viewsets.ViewSet):
         payload = dict(request.data)
         payload['person'] = episode.person_id
         payload['line_number'] = episode.episode_number
+        requested = payload.pop('disease', None)
+        has_requested = isinstance(requested, str) and bool(requested.strip())
+        has_outcome = bool(payload.get('outcome'))
+        line_disease = None
+        if has_requested or has_outcome:
+            line_disease = self._line_disease_for_validation(episode)
+        if has_requested:
+            from omop_core.services.disease_episodes import disease_key, disease_slug
+            from omop_core.services.disease_taxonomy import installation_category
+            from omop_core.services.patient_record_service import _disease_name_to_slug
+            line_keys = {
+                disease_key(self._line_ownership_slug(episode)),
+                disease_key(_disease_name_to_slug(str(line_disease or '').strip())),
+            }
+            if installation_category(line_disease):
+                line_keys.add(disease_key(disease_slug(line_disease)))
+            requested_keys = {
+                disease_key(disease_slug(requested)),
+                disease_key(_disease_name_to_slug(str(requested).strip())),
+            }
+            if '' in line_keys or not (requested_keys & line_keys):
+                return Response(
+                    {'disease': 'A therapy line cannot change its cancer.'},
+                    status=status.HTTP_400_BAD_REQUEST)
         from omop_core.services.client_timezone import use_request_timezone
-        serializer = TherapyLineWriteSerializer(
-            data=payload, partial=True, context={'episode': episode})
+        context = {'episode': episode}
+        if line_disease is not None:
+            context['disease'] = line_disease
+        serializer = TherapyLineWriteSerializer(data=payload, partial=True, context=context)
         with use_request_timezone(request):
             serializer.is_valid(raise_exception=True)
         return self._write(

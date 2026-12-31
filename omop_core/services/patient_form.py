@@ -679,7 +679,7 @@ def scope_outcome_options(entries, disease):
         name for name in (
             'first_line_outcome', 'second_line_outcome', 'later_outcome',
         )
-        if name in entries and 'options' in entries[name]
+        if name in entries
     ]
     if not outcome_fields:
         return entries
@@ -689,10 +689,16 @@ def scope_outcome_options(entries, disease):
         {'value': row['value'], 'label': row['label']}
         for row in outcomes_for_disease(disease or '')
     ]
-    return {
-        **entries,
-        **{name: {**entries[name], 'options': options} for name in outcome_fields},
-    }
+    updated = {}
+    for name in outcome_fields:
+        entry = {**entries[name], 'options': options, 'control': 'select'}
+        if options:
+            entry.pop('options_note', None)
+        else:
+            entry['options_note'] = (
+                'No disease-specific outcome catalog is available for this diagnosis yet.')
+        updated[name] = entry
+    return {**entries, **updated}
 
 
 def _pair_write_plan(direct, pair_pending, fact_dates, record):

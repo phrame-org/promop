@@ -175,7 +175,10 @@ class TherapyLineWriteSerializer(serializers.Serializer):
                 MRD_OUTCOME_RETIRED, retired_mrd_outcome_error,
             )
             record = PatientRecord.objects.filter(person=attrs['person']).first()
-            disease = _outcome_disease(attrs, record, self.context)
+            if 'disease' in self.context:
+                disease = self.context['disease']
+            else:
+                disease = _outcome_disease(attrs, record, self.context)
             aliases = outcome_aliases(disease)
             value = attrs['outcome']
             legacy_echo = _has_legacy_outcome(

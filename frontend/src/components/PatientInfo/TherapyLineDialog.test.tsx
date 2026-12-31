@@ -390,6 +390,70 @@ describe('TherapyLineDialog', () => {
     expect((regimenCall![1] as { params: Record<string, unknown> }).params).not.toHaveProperty('disease');
   });
 
+  it('says an unsupported diagnosis has no disease-specific regimens yet', async () => {
+    mockGet.mockResolvedValue({ data: [] });
+    render(
+      <TherapyLineDialog
+        personId={262}
+        defaultLineNumber={1}
+        diseaseUnsupported
+        onClose={onClose}
+        onAuthored={onAuthored}
+      />,
+    );
+
+    expect(await screen.findByText(
+      /No disease-specific regimens are available for this diagnosis yet/,
+    )).toBeInTheDocument();
+    expect(screen.getByLabelText(/outcome/i)).toBeDisabled();
+    expect(screen.getByText(
+      'No disease-specific outcomes are available for this diagnosis yet.',
+    )).toBeInTheDocument();
+    // No disease code means no parent catalog is requested.
+    expect(mockGet.mock.calls.some(
+      ([url]) => typeof url === 'string' && url.includes('therapy-regimens'),
+    )).toBe(false);
+  });
+
+  it('clears stale outcomes and regimens when the diagnosis becomes unsupported', async () => {
+    const rd = { code: 'rd', title: 'Rd', concept_id: 35806112 };
+    mockGet.mockResolvedValue({ data: [rd] });
+    mockOutcomes.mockResolvedValue({ data: [{
+      code: 'VGPR', value: 'Very Good Partial Response',
+      label: 'Very Good Partial Response (VGPR)' }] });
+    const view = (unsupported: boolean) => (
+      <TherapyLineDialog
+        personId={262}
+        defaultLineNumber={1}
+        diseaseCode={unsupported ? undefined : 'C3242'}
+        diseaseUnsupported={unsupported}
+        onClose={onClose}
+        onAuthored={onAuthored}
+      />
+    );
+    const { rerender } = render(view(false));
+    await screen.findByRole('option', { name: 'Very Good Partial Response (VGPR)' });
+    const regimenSelect = await screen.findByLabelText('Select regimen');
+    await waitFor(() => expect(mockGet.mock.calls.some(
+      ([url]) => typeof url === 'string' && url.includes('therapy-regimens'),
+    )).toBe(true));
+    fireEvent.change(regimenSelect, { target: { value: 'rd' } });
+    await waitFor(() => expect(screen.getByText('Rd')).toBeInTheDocument());
+    fireEvent.change(screen.getByLabelText(/outcome/i), {
+      target: { value: 'Very Good Partial Response' } });
+
+    rerender(view(true));
+
+    await waitFor(() => expect(screen.queryByRole('option', {
+      name: 'Very Good Partial Response (VGPR)' })).not.toBeInTheDocument());
+    expect((screen.getByLabelText(/outcome/i) as HTMLSelectElement).value).toBe('');
+    expect(screen.queryByText('Rd')).not.toBeInTheDocument();
+    expect(screen.getByText(
+      /No disease-specific regimens are available for this diagnosis yet/,
+    )).toBeInTheDocument();
+    expect(screen.queryByLabelText('Select regimen')).not.toBeInTheDocument();
+  });
+
   it('pre-selects existing regimen by concept_id when editing', async () => {
     const rd = { code: 'rd', title: 'Rd', concept_id: 35806112 };
     mockGet.mockResolvedValue({ data: [rd] });
@@ -483,6 +547,83 @@ describe('TherapyLineDialog', () => {
     await waitFor(() => expect(mockPatch).toHaveBeenCalled());
     const [, body] = mockPatch.mock.calls.at(-1)!;
     expect((body as { regimen_concept_id: number }).regimen_concept_id).toBe(35806112);
+  });
+
+  it('keeps a searched regimen when the round changes without a diseaseCode', async () => {
+    mockGet.mockResolvedValue({ data: [{ code: 'rd', title: 'Rd', concept_id: 35806112 }] });
+    render(
+      <TherapyLineDialog
+        personId={262}
+        defaultLineNumber={1}
+        onClose={onClose}
+        onAuthored={onAuthored}
+      />,
+    );
+
+    fireEvent.click(screen.getByText(/search all regimens/i));
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    fireEvent.change(screen.getByLabelText('Search regimens'), { target: { value: 'Rd' } });
+    await act(async () => { vi.advanceTimersByTime(400); });
+    vi.useRealTimers();
+    await waitFor(() => expect(screen.getByRole('button', { name: /Rd/ })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /Rd/ }));
+    await waitFor(() => expect(screen.getByLabelText('Clear regimen')).toBeInTheDocument());
+
+    fireEvent.change(screen.getByLabelText(/line number/i), { target: { value: '2' } });
+
+    expect(screen.getByLabelText('Clear regimen')).toBeInTheDocument();
+    expect(screen.getByText('Rd')).toBeInTheDocument();
+  });
+
+  it('lets an unsupported diagnosis clear an existing legacy outcome', async () => {
+    render(
+      <TherapyLineDialog
+        personId={262}
+        defaultLineNumber={1}
+        diseaseUnsupported
+        line={{
+          episode_id: 98,
+          line: 1,
+          outcome: 'Legacy Orphan',
+          drugs: [LENALIDOMIDE],
+        }}
+        onClose={onClose}
+        onAuthored={onAuthored}
+      />,
+    );
+
+    const outcomeSelect = screen.getByLabelText(/outcome/i) as HTMLSelectElement;
+    expect(outcomeSelect).toBeEnabled();
+    expect(outcomeSelect.value).toBe('Legacy Orphan');
+    fireEvent.change(outcomeSelect, { target: { value: '' } });
+    expect(outcomeSelect.value).toBe('');
+  });
+
+  it('keeps a searched regimen for an unsupported diagnosis on round change', async () => {
+    mockGet.mockResolvedValue({ data: [{ code: 'rd', title: 'Rd', concept_id: 35806112 }] });
+    render(
+      <TherapyLineDialog
+        personId={262}
+        defaultLineNumber={1}
+        diseaseUnsupported
+        onClose={onClose}
+        onAuthored={onAuthored}
+      />,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Search all regimens' }));
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    fireEvent.change(screen.getByLabelText('Search regimens'), { target: { value: 'Rd' } });
+    await act(async () => { vi.advanceTimersByTime(400); });
+    vi.useRealTimers();
+    await waitFor(() => expect(screen.getByRole('button', { name: /Rd/ })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /Rd/ }));
+    await waitFor(() => expect(screen.getByLabelText('Clear regimen')).toBeInTheDocument());
+
+    fireEvent.change(screen.getByLabelText(/line number/i), { target: { value: '2' } });
+
+    expect(screen.getByLabelText('Clear regimen')).toBeInTheDocument();
+    expect(screen.getByText('Rd')).toBeInTheDocument();
   });
 
   it('restores regimen when no diseaseCode is available', async () => {

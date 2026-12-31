@@ -41,7 +41,7 @@ SCOPED_DISEASES = [
     ('breast-cancer', BC_CODES),
     ('', BASE_CODES),
     (None, BASE_CODES),
-    ('Unknown Disease', BASE_CODES),
+    ('Unknown Disease', set()),
 ]
 
 

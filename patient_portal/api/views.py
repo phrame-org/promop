@@ -7406,7 +7406,8 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                                 status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE)
 
         rows = PatientRecordSerializer(queryset, many=True,
-                                       context={'request': request, 'withhold_identifiers': withheld}).data
+                                       context={'request': request, 'withhold_identifiers': withheld,
+                                                'skip_disease_catalog': True}).data
         columns = list(rows[0].keys()) if rows else ['person_id']
 
         buffer = StringIO()
@@ -8191,9 +8192,10 @@ class PatientRecordV1ViewSet(PatientRecordViewSet):
         # patient's data (fact dates, edit markers, stored units).
         unreadable = (shared_form and record is not None and org is not None
                       and record.organization != org)
-        if shared_form and _caller_may_read_patient(request, record):
+        can_write = not unreadable and _caller_may_write_patient(request, person_id)
+        if shared_form and _caller_may_read_patient(request, record) and not can_write:
             descriptor = scope_outcome_options(descriptor, record.disease)
-        if not unreadable and _caller_may_write_patient(request, person_id):
+        if can_write:
             if shared_form:
                 descriptor = shared(descriptor, record=record)
             # The clinician-validation block is staff-only on both write paths:

@@ -254,3 +254,102 @@ def seed() -> None:
         disease = by_code.get(target_code)
         if disease is not None:
             add(TERMINOLOGY_NAMESPACE, code, disease)
+
+
+# ---------------------------------------------------------------------------
+# Reviewed per-name targets behind the exact disease resolvers (#3098)
+# ---------------------------------------------------------------------------
+
+def normalise_name(value) -> str:
+    """Backward-compatible spelling of :func:`normalize_name`."""
+    return normalize_name(value)
+
+
+def _build_diagnosis_targets() -> dict[str, str]:
+    targets: dict[str, str] = {}
+    for row in taxonomy_data()['sources']:
+        if row.get('disposition') != 'diagnosis':
+            continue
+        target = (row.get('target_code') or '').strip()
+        if not target:
+            continue
+        name = row.get('normalized') or normalize_name(row.get('source'))
+        if name:
+            targets[name] = target
+        target_disease = normalize_name(row.get('target_disease'))
+        if target_disease:
+            targets[target_disease] = target
+    for meta in diseases():
+        code = meta.get('taxonomy_code')
+        if not code:
+            continue
+        targets.setdefault(code, code)
+        for name in (meta.get('display_title'), meta.get('stored_title')):
+            normalized = normalize_name(name)
+            if normalized:
+                targets.setdefault(normalized, code)
+    return targets
+
+
+#: Reviewed source spelling (normalised) -> diagnosis target (dx-*).
+DIAGNOSIS_TARGETS = _build_diagnosis_targets()
+
+#: Reviewed Disease.code for each taxonomy diagnosis target.
+TAXONOMY_DISEASE_CODES = {
+    meta['taxonomy_code']: meta['code']
+    for meta in diseases()
+    if meta.get('taxonomy_code')
+}
+
+_LEGACY_TAXONOMY_CATEGORY = {
+    'dx-breast': 'BC',
+    'dx-mm': 'MM',
+    'dx-fl': 'FL',
+    'dx-cll': 'CLL',
+    'dx-dlbcl': 'DLBCL',
+    'dx-mcl': 'MCL',
+}
+
+#: Relevance category target for each diagnosis target.
+TAXONOMY_CATEGORY_TARGETS = {
+    meta['taxonomy_code']: _LEGACY_TAXONOMY_CATEGORY.get(
+        meta['taxonomy_code'], meta.get('category'),
+    )
+    for meta in diseases()
+    if meta.get('taxonomy_code')
+}
+
+#: Reviewed installation-category names: relevance supports the category, no dx-* catalog.
+INSTALLATION_CATEGORY_TARGETS = {
+    row['normalized']: row['installation_category']
+    for row in taxonomy_data()['sources']
+    if row.get('installation_category')
+}
+
+#: The six category codes that existed before the taxonomy split.
+LEGACY_CATEGORY_TARGETS = frozenset({'BC', 'MM', 'FL', 'CLL', 'MCL', 'DLBCL'})
+
+
+def diagnosis_target(value) -> str | None:
+    """The reviewed ``dx-*`` target for a spelling, or ``None``."""
+    return DIAGNOSIS_TARGETS.get(normalise_name(value))
+
+
+def target_disease_code(value) -> str | None:
+    """The catalog code for a reviewed diagnosis spelling, or ``None``."""
+    target = diagnosis_target(value)
+    return TAXONOMY_DISEASE_CODES.get(target) if target else None
+
+
+def category_target(value) -> str | None:
+    """The reviewed relevance/writable-fields category target for a spelling.
+
+    Diagnosis spellings use their diagnosis target's category; installation
+    categories from the crosswalk (``PC``, ``LEU``) name their own category
+    without a ``dx-*``. Context-only, ``needs_review`` and unreviewed names
+    return ``None``.
+    """
+    target = diagnosis_target(value)
+    if target:
+        return TAXONOMY_CATEGORY_TARGETS.get(target)
+    return INSTALLATION_CATEGORY_TARGETS.get(normalise_name(value))

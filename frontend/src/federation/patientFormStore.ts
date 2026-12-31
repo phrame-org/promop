@@ -2,7 +2,7 @@ import type { AxiosInstance } from 'axios';
 import { clientTimezoneHeaders } from '@/api/clientTimezone';
 import type { FieldDescriptor } from '@/hooks/useWritableFields';
 import { resolveEditField } from './editBinding';
-import { diseaseToDiseaseCode, plannedTherapyRound } from '@/api/therapyContext';
+import { diseaseToDiseaseCode, isNamedDisease, isOtherDisease, plannedTherapyRound } from '@/api/therapyContext';
 import { parseWritableDescriptor } from './descriptorVersion';
 
 /**
@@ -323,8 +323,29 @@ export class PatientFormStore {
   ): Promise<Record<string, FormFieldDescriptor>> => {
     if (fields.planned_therapies?.options_source !== 'therapy_regimens') return fields;
     const enriched = { ...fields };
-    const disease = diseaseToDiseaseCode(values.disease);
+    const isOther = isOtherDisease(values.disease);
+    const namedDisease = isNamedDisease(values.disease);
+    const emptyCatalog = () => {
+      // A named diagnosis with no catalog, or the `Other` sentinel, is not
+      // "choose a disease": say the catalog is empty and offer the manual
+      // route instead (#3098). `Other` keeps the default outcomes.
+      const note = 'No disease-specific planned therapies are available for this diagnosis yet.';
+      enriched.planned_therapies = { ...enriched.planned_therapies,
+        options: [],
+        writable: false,
+        retryable: false,
+        reason: note,
+        options_note: note };
+      return enriched;
+    };
+    // `Other` is a sentinel even if a stale server code still names a parent.
+    if (isOther) return emptyCatalog();
+    const disease = diseaseToDiseaseCode(
+      values.disease, 'other',
+      values.disease_catalog_code as string | null | undefined,
+      values.disease_catalog_for as string | null | undefined);
     try {
+      if (!disease && namedDisease) return emptyCatalog();
       if (!disease) throw new Error('Select a disease to see available therapies.');
       const round = plannedTherapyRound(values.therapy_lines_count, values.lines_of_therapy);
       const regimens = await this.client.get<Array<{ title: string; value?: string }>>(
@@ -336,7 +357,8 @@ export class PatientFormStore {
         options_note: regimens.data.length ? undefined
           : 'No planned therapies are available for this disease and treatment line.' };
     } catch {
-      enriched.planned_therapies = { ...enriched.planned_therapies, writable: false, retryable: true,
+      enriched.planned_therapies = { ...enriched.planned_therapies, writable: false,
+        retryable: Boolean(disease),
         reason: disease ? 'Could not load planned therapies.' : 'Select a disease to see available therapies.' };
     }
     return enriched;

@@ -316,9 +316,10 @@ def test_catalog_is_idempotent_and_has_disease_specific_outcomes(editor, catalog
     assert 'MRD' not in {o['code'] for o in mm.data}
     assert next(o for o in mm.data if o['code'] == 'MR') == {
         'code': 'MR', 'value': 'Minimal Response', 'label': 'Minimal Response (MR)'}
-    for response in (fl, cll, mcl, unknown):
+    for response in (fl, cll, mcl):
         assert {o['code'] for o in response.data} == {
             'CR', 'sCR', 'VGPR', 'PR', 'SD', 'PD'}
+    assert unknown.data == []
     supportive = client.get('/api/v1/therapy-regimens/', {'disease': 'C3242', 'round': 'supportive_therapy'})
     assert supportive.status_code == 200
     assert any(r['code'] == 'ivig' for r in supportive.data)
