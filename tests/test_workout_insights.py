@@ -75,6 +75,13 @@ def claude(monkeypatch, settings):
     return SimpleNamespace(calls=calls, box=box)
 
 
+@pytest.fixture(autouse=True)
+def permitted(monkeypatch):
+    """These are about what is written once the patient has turned it on; tests/test_ai_consent.py
+    is about the permission itself."""
+    monkeypatch.setattr('patient_portal.ai_consent.granted', lambda person: True)
+
+
 def workout(person, days_ago, *, hour=7, minutes=45, kind='running', source='Garmin', now=None, **more):
     start = (now or NOW).replace(hour=hour, minute=0, second=0, microsecond=0) - timedelta(days=days_ago)
     return WearableWorkout.objects.create(

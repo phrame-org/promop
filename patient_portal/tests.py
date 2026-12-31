@@ -37092,6 +37092,37 @@ class OpenWearablesEndpointTest(TestCase):
         with mock.patch('patient_portal.api.open_wearables.record_permitted', return_value=False):
             self.assertEqual(APIClient().get(url, **auth).status_code, 403)
 
+    def test_ai_consent_is_read_and_set_by_the_phone(self):
+        import uuid
+        from unittest import mock
+        tokens = self._connect()
+        url = f'/api/v1/sdk/users/{tokens["user_id"]}/ai-consent/'
+        auth = {'HTTP_AUTHORIZATION': f'Bearer {tokens["access_token"]}'}
+        notes_url = f'/api/v1/sdk/users/{tokens["user_id"]}/wearable-summaries/'
+        tips_url = f'/api/v1/sdk/users/{tokens["user_id"]}/workout-insights/'
+        with self.settings(ANTHROPIC_API_KEY='test-key'), \
+                mock.patch('omop_core.mapping.anthropic_client.anthropic_client') as client:
+            self.assertEqual(APIClient().get(url, **auth).json(), {'available': True, 'granted': False})
+            self.assertEqual(APIClient().get(notes_url, **auth).json(), {'available': False, 'sections': {}})
+            self.assertEqual(APIClient().get(tips_url, **auth).json(),
+                             {'available': False, 'pending': False, 'insights': None})
+            client.assert_not_called()
+            granted = APIClient().post(url, {'granted': True}, format='json', **auth)
+            self.assertEqual(granted.status_code, 200, granted.content)
+            self.assertEqual(granted.json(), {'available': True, 'granted': True})
+            self.assertEqual(granted['Cache-Control'], 'no-store')
+            self.assertEqual(APIClient().get(url.rstrip('/'), **auth).json(), granted.json())
+            self.assertEqual(APIClient().post(url, {'granted': 'yes'}, format='json', **auth).status_code, 400)
+            # A record that is off can still take the permission away, and nothing else.
+            with mock.patch('patient_portal.api.open_wearables.record_permitted', return_value=False):
+                self.assertEqual(APIClient().get(url, **auth).status_code, 403)
+                self.assertEqual(APIClient().post(url, {'granted': True}, format='json', **auth).status_code, 403)
+                off = APIClient().post(url, {'granted': False}, format='json', **auth)
+            self.assertEqual(off.json(), {'available': True, 'granted': False})
+        self.assertEqual(APIClient().get(url).status_code, 401)
+        other = f'/api/v1/sdk/users/{uuid.uuid4()}/ai-consent/'
+        self.assertEqual(APIClient().get(other, **auth).status_code, 403)
+
     def test_workout_insights_are_given_to_a_phone_by_its_own_token(self):
         from unittest import mock
         from zoneinfo import ZoneInfo

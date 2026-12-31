@@ -56,7 +56,9 @@ function dayKey(iso: string): string {
  * The Workouts section: each recorded activity, newest first, grouped by day. Render it with
  * ``key={personId}`` so another patient starts from nothing, never the last one's list.
  */
-export default function WearableWorkouts({ personId, refreshKey }: { personId?: number; refreshKey?: string }) {
+export default function WearableWorkouts({ personId, refreshKey, consentKey, insightsOff }: {
+  personId?: number; refreshKey?: string; consentKey?: string; insightsOff?: boolean;
+}) {
   const [workouts, setWorkouts] = useState<Workout[] | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -111,7 +113,7 @@ export default function WearableWorkouts({ personId, refreshKey }: { personId?: 
   return (
     <div data-testid="wearable-workouts">
       {/* Above the heading: the tips are about every device, whatever the Device filter below shows. */}
-      {workouts.length > 0 && <WorkoutInsights personId={personId} refreshKey={refreshKey} />}
+      {workouts.length > 0 && <WorkoutInsights personId={personId} refreshKey={refreshKey} consentKey={consentKey} off={insightsOff} />}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-lg font-semibold text-portal-text-primary">Workouts (last 90 days)</h3>
         {devices.length > 1 && (
