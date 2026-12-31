@@ -545,6 +545,32 @@ describe('TherapyLineDialog', () => {
     expect((body as { regimen_concept_id: number }).regimen_concept_id).toBe(35806112);
   });
 
+  it('keeps a searched regimen when the round changes without a diseaseCode', async () => {
+    mockGet.mockResolvedValue({ data: [{ code: 'rd', title: 'Rd', concept_id: 35806112 }] });
+    render(
+      <TherapyLineDialog
+        personId={262}
+        defaultLineNumber={1}
+        onClose={onClose}
+        onAuthored={onAuthored}
+      />,
+    );
+
+    fireEvent.click(screen.getByText(/search all regimens/i));
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    fireEvent.change(screen.getByLabelText('Search regimens'), { target: { value: 'Rd' } });
+    await act(async () => { vi.advanceTimersByTime(400); });
+    vi.useRealTimers();
+    await waitFor(() => expect(screen.getByRole('button', { name: /Rd/ })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /Rd/ }));
+    await waitFor(() => expect(screen.getByLabelText('Clear regimen')).toBeInTheDocument());
+
+    fireEvent.change(screen.getByLabelText(/line number/i), { target: { value: '2' } });
+
+    expect(screen.getByLabelText('Clear regimen')).toBeInTheDocument();
+    expect(screen.getByText('Rd')).toBeInTheDocument();
+  });
+
   it('restores regimen when no diseaseCode is available', async () => {
     // When the patient has no identified disease, the dialog cannot populate the
     // disease+round dropdown — but it should still show the current regimen.

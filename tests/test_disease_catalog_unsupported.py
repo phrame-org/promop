@@ -483,6 +483,13 @@ def test_dlbcl_resolves_by_exact_reviewed_spelling_only():
     assert relevance_code(nonexact) is None
 
 
+def test_fl_grade_3b_is_approved_as_flbcl(catalog):
+    value = 'Follicular lymphoma grade 3b'
+    assert disease_code(value) == 'C7192'
+    assert catalog_supported(value) is False
+    assert outcomes_for_disease(value) == []
+
+
 @pytest.mark.parametrize('value', NEEDS_REVIEW)
 def test_needs_review_names_stay_unsupported(catalog, value, staff_api):
     DiseaseCategoryMapping.objects.create(

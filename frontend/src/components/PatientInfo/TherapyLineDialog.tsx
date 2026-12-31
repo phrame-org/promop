@@ -200,7 +200,7 @@ export default function TherapyLineDialog({
     (async () => {
       const changed = previousDiseaseCode.current !== diseaseCode;
       previousDiseaseCode.current = diseaseCode;
-      if (changed || diseaseUnsupported || !diseaseCode) {
+      if (changed || diseaseUnsupported) {
         setSelectedRegimen(null);
         setAvailableRegimens([]);
       }

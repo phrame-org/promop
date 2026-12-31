@@ -2,10 +2,12 @@
 
 This is the engineering decision for the therapy, outcome, relevance and trial
 consumers of the disease vocabulary while the 25-disease taxonomy is built
-(#2968). It does not add the Phase 2 schema (`Disease.taxonomy_code`,
-`DiseaseAlias`, `DiseaseCategoryChoice.selectable/published`); it fixes the
-identity rule the existing consumers use so Phase 2 can replace the resolver
-without changing an answer.
+(#2968). Phase 2 has merged on `cb-v2` (#3420, migrations
+`0435_disease_taxonomy_phase2` / `0436_seed_disease_taxonomy_phase2`), so the
+per-name targets below are derived from the shipped reviewed
+`omop_core/data/disease_taxonomy_v1.json` / `docs/disease_taxonomy_crosswalk.csv`
+instead of a frozen Phase 1 table. The consumer answers keep the exact identity
+rule below.
 
 ## Identity is exact
 
@@ -52,11 +54,13 @@ name; the split diagnoses themselves do not.
 B-cell lymphoma`, `dx-dlbcl`), not by its category: the large B-cell family is
 split (`PMBCL`, `HGBL`, `LBCL`, `FLBCL`) and `DiseaseCategoryMapping` is
 curator-editable, so a non-exact DLBCL name gets no DLBCL catalog and no
-relevance set. The 88 `Diffuse large B-cell lymphoma.activated B-cell subtype
-[Likelihood] in Tissue` strings and the one `Follicular lymphoma grade 3b`
-string are `needs_review` in the crosswalk: they have no target and remain
-unsupported (no parent catalog, no relevance set) until #3097 dispositions
-them.
+relevance set. The approved #3097 dispositions now apply: the 88 `Diffuse large
+B-cell lymphoma.activated B-cell subtype [Likelihood] in Tissue` strings remain
+context only (LOINC assessment, not a confirmed DLBCL diagnosis), while
+`Follicular lymphoma grade 3b` resolves to `dx-flbcl` (`C7192`). The approved
+code corrections are `C4665` for `dx-pcn` and `C3457` for `dx-bcl-nos`; legacy
+internal `C2987`/`C4872`/`C5105` stay keys and are not clinical terminology
+aliases.
 
 Three things are deliberately still on the legacy path until their phase:
 
@@ -64,7 +68,8 @@ Three things are deliberately still on the legacy path until their phase:
   parent, so a record already flattened to `Multiple Myeloma` is an MM record
   and keeps the MM catalog. Phase 7 performs the clinically approved identity
   correction; this contract governs a record whose `disease` already names the
-  subtype.
+  subtype. This is why a derived record can bypass the exact subtype resolver
+  until Phase 7.
 - **The Disease tab's field profile** (`record_category`) still uses the legacy
   category until Phase 4 rewrites the scopes, so an SMM record can show the MM
   section while its catalog/relevance set is empty. That is the known Phase 4
@@ -74,6 +79,12 @@ Three things are deliberately still on the legacy path until their phase:
   Patient relevance reads the raw condition names, not the derived slugs: a
   PCL-only record gets no set, while a PCL record with a genuine MM condition
   still resolves `MM`.
+
+Unreviewed ordinary spellings (for example `Triple negative breast cancer`,
+`HER2-positive breast cancer`, `Infiltrating duct carcinoma of left breast`,
+`Chronic lymphoid leukemia`, `Mantle cell lymphoma in remission`) fail closed:
+they keep no parent catalog or relevance set until a reviewed alias is added.
+Adding such aliases is a clinical/crosswalk change, not a resolver change.
 
 `Disease.code` and every primary key stay as they are. The 19 new codes are the
 proposal in `docs/disease_taxonomy_codes.csv` in the Phase 1 artifact (#3064):
@@ -159,11 +170,16 @@ patient relevance; the serializer list-read query count),
 
 ## What is deliberately not here
 
-- `Disease.taxonomy_code`, `DiseaseAlias`, `DiseaseCategoryChoice.selectable`
-  and the Phase 2 seed: separate phase.
-- The Phase 2 seed/FK/M2M survival test (`Disease` PKs, regimen FKs, outcome
-  M2Ms): it belongs with that migration.
-- Clinical decisions on names, progression and catch-all precedence: #3097 and
-  #3099.
-- Re-curating the 19 new diseases' regimens: the ticket records
+- Derivation/patient identity correction (`_canonicalize_disease`) and
+  migration of already-flattened records: Phase 7, clinically approved
+  correction.
+- Field-scope rewrite and breast backfill: #3099 / Phase 4; the field profile
+  stays on the legacy category meanwhile.
+- Clinical decisions on progression/second primary and remaining catch-all
+  precedence: #3099.
+- Re-curating the 19 new diseases' regimens: this contract records
   supported/unsupported, not the full catalog.
+- ETL readiness for unsupported diagnoses with outcomes: a bulk import with an
+  outcome for a diagnosis that has no catalog is refused (400, naming the
+  line) by contract; the ETL feed must not send such outcomes until a catalog
+  exists.
