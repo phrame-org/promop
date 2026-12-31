@@ -279,7 +279,7 @@ def stage(name, start, end, sid=None):
     return {'id': sid or f'{name}-{start}', 'stage': name, 'startDate': start, 'endDate': end}
 
 
-def test_sleep_is_the_stages_asleep_by_the_day_each_started():
+def test_sleep_is_the_stages_asleep():
     batch = read(sleep=[
         stage('in_bed', '2026-11-20T04:00:00Z', '2026-11-20T12:00:00Z'),
         stage('sleeping', '2026-11-20T04:30:00Z', '2026-11-20T06:00:00Z'),
@@ -951,9 +951,8 @@ def test_the_existing_sleep_readings_do_not_change_when_awake_and_in_bed_are_rea
     batch = read(sleep=NIGHT)
     assert {r.metric_key for r in batch.readings} == {
         'sleep_duration', 'sleep_light_duration', 'sleep_deep_duration', 'sleep_rem_duration'}
-    # Still by the day each stage started: the night is split over two days.
-    assert sorted({r.day.isoformat() for r in batch.readings if r.metric_key == 'sleep_duration'}) == [
-        '2026-11-19', '2026-11-20']
+    # One night, on its wake date, whichever side of midnight a stage started.
+    assert {r.day.isoformat() for r in batch.readings} == {'2026-11-20'}
     assert {span.kind for span in batch.spans} == {'asleep', 'awake', 'in_bed'}
 
 
@@ -1123,3 +1122,89 @@ def test_a_night_whose_sleep_is_closed_is_not_given_an_efficiency_again(connecti
     OpenWearablesDay.objects.filter(metric_key='sleep_night_asleep').update(closed=True, seen={})
     applied = apply_night(connection, [stage('awake', '2026-11-20T03:00:00Z', '2026-11-20T03:10:00Z', sid='x')])
     assert 'sleep_efficiency' not in {s.metric_key for s in applied.samples}
+
+
+# ── Sleep and its stages are filed under the night's wake date ──────────────
+
+#: 23:00 to 07:00, the night of the 19th into the 20th.
+LATE_NIGHT = [
+    stage('light', '2026-11-19T23:00:00Z', '2026-11-20T01:00:00Z'),
+    stage('deep', '2026-11-20T01:00:00Z', '2026-11-20T04:00:00Z'),
+    stage('rem', '2026-11-20T04:00:00Z', '2026-11-20T07:00:00Z'),
+]
+EVE, WAKE = date(2026, 11, 19), date(2026, 11, 20)
+
+
+def slept(applied):
+    return {(s.metric_key, s.date): s.value for s in applied.samples}
+
+
+def test_a_night_from_23_to_7_is_one_days_sleep_and_stages(connection):
+    batch = read(sleep=LATE_NIGHT)
+    assert slept(ow.apply_readings(connection, ow.APPLE, batch.readings)) == {
+        ('sleep_duration', WAKE): 8.0, ('sleep_light_duration', WAKE): 2.0,
+        ('sleep_deep_duration', WAKE): 3.0, ('sleep_rem_duration', WAKE): 3.0}
+    assert {span.night for span in batch.spans} == {WAKE}
+    again = ow.apply_readings(connection, ow.APPLE, batch.readings)
+    assert (again.samples, again.counted) == ([], 0)
+
+
+def as_counted_by_start(connection, sleep):
+    """Count *sleep* as it was before: each record on the day it started."""
+    batch = read(sleep=sleep)
+    ow.apply_readings(connection, ow.APPLE, [r._replace(day=r.started) for r in batch.readings])
+    ow.apply_nights(connection, ow.APPLE, batch.spans)
+
+
+def stored_sleep(connection):
+    return {row.day: row.total for row in OpenWearablesDay.objects.filter(
+        connection=connection, metric_key='sleep_duration')}
+
+
+@pytest.mark.parametrize('closed', [False, True])
+def test_old_records_sent_again_are_not_counted_a_second_time(connection, closed):
+    as_counted_by_start(connection, LATE_NIGHT)
+    assert stored_sleep(connection) == {EVE: 2.0, WAKE: 6.0}
+    if closed:
+        OpenWearablesDay.objects.update(closed=True, seen={})
+    boundary = ow.last_start_dated_night(connection)
+    assert boundary == WAKE
+    again = ow.apply_readings(connection, ow.APPLE,
+                              ow.date_as_counted(read(sleep=LATE_NIGHT).readings, boundary))
+    assert (again.samples, again.counted) == ([], 0)
+    assert stored_sleep(connection) == {EVE: 2.0, WAKE: 6.0}
+    # The next night is past the boundary: whole, on its wake date.
+    following = [stage('deep', '2026-11-20T23:00:00Z', '2026-11-21T07:00:00Z')]
+    applied = ow.apply_readings(connection, ow.APPLE,
+                                ow.date_as_counted(read(sleep=following).readings, boundary))
+    assert slept(applied)['sleep_duration', date(2026, 11, 21)] == 8.0
+    assert stored_sleep(connection)[WAKE] == 6.0
+
+
+def test_an_old_evening_record_with_no_later_day_stays_where_it_was(connection):
+    # Ended before midnight: nothing is stored under the wake date to know it by.
+    evening = [stage('light', '2026-11-19T22:00:00Z', '2026-11-19T23:00:00Z')]
+    as_counted_by_start(connection, evening)
+    boundary = ow.last_start_dated_night(connection)
+    again = ow.apply_readings(connection, ow.APPLE,
+                              ow.date_as_counted(read(sleep=evening).readings, boundary))
+    assert again.counted == 0
+    assert stored_sleep(connection) == {EVE: 1.0}
+
+
+def test_where_the_old_rule_ends(connection, db):
+    assert ow.last_start_dated_night(connection) < ow.EARLIEST_DAY
+    # No night rows: what started on the last day may be the next night's.
+    ow.apply_readings(connection, ow.APPLE, [reading(metric='sleep_duration', day=WAKE, value=1.0)])
+    assert ow.last_start_dated_night(connection) == date(2026, 11, 21)
+    # Steps have nothing to do with it.
+    ow.apply_readings(connection, ow.APPLE, [reading(day=date(2026, 12, 1))])
+    assert ow.last_start_dated_night(connection) == date(2026, 11, 21)
+
+
+def test_a_nap_on_the_last_day_taken_is_kept_on_that_day():
+    # Its wake date would be past the last day a phone may send.
+    batch = ow.read_sync({'data': {'sleep': [stage('light', '2026-11-21T14:00:00Z', '2026-11-21T15:00:00Z')]}},
+                         ow.APPLE, today=date(2026, 11, 20))
+    assert batch.rejected == 0
+    assert {r.day for r in batch.readings} == {date(2026, 11, 21)}
