@@ -34,8 +34,8 @@ def _vacant_concept_id(Concept, preferred):
     """``preferred`` when it is free, else the next id from the concept sequence.
 
     Runtime minting hands out local ids above ``MAX(concept_id)``, so an instance
-    can already hold the preferred id under an unrelated concept (#2427). Drawing
-    from the same sequence keeps a mint made during the deploy off this id.
+    can already hold the preferred id under an unrelated concept (#2427). The
+    replacement comes from the sequence runtime minting draws from.
 
     HealthKey ids are not expected to agree across instances, the code is the key
     (as in 0385 and 0391): EXACT turns the marker code into an id with its own
@@ -71,22 +71,24 @@ def seed_bcma_marker(apps, schema_editor):
     )
 
     for preferred_id, concept_code, concept_name in _CONCEPTS:
-        concept, created = Concept.objects.get_or_create(
-            vocabulary_id='phrame-genomics',
-            concept_code=concept_code,
-            defaults={
-                'concept_id': _vacant_concept_id(Concept, preferred_id),
-                'concept_name': concept_name,
-                'domain_id': 'Measurement',
-                'concept_class_id': 'Lab Test',
-                'standard_concept': None,
-                'source': 'HealthKey',
-                'valid_start_date': date(1970, 1, 1),
-                'valid_end_date': date(2099, 12, 31),
-                'invalid_reason': None,
-            },
-        )
-        if not created and (
+        concept = Concept.objects.filter(
+            vocabulary_id='phrame-genomics', concept_code=concept_code).first()
+        if concept is None:
+            Concept.objects.create(
+                concept_id=_vacant_concept_id(Concept, preferred_id),
+                vocabulary_id='phrame-genomics',
+                concept_code=concept_code,
+                concept_name=concept_name,
+                domain_id='Measurement',
+                concept_class_id='Lab Test',
+                standard_concept=None,
+                source='HealthKey',
+                valid_start_date=date(1970, 1, 1),
+                valid_end_date=date(2099, 12, 31),
+                invalid_reason=None,
+            )
+            continue
+        if (
             concept.concept_name != concept_name
             or concept.domain_id != 'Measurement'
             or concept.concept_class_id != 'Lab Test'
@@ -99,6 +101,8 @@ def seed_bcma_marker(apps, schema_editor):
                 f'({concept.concept_id} {concept.concept_name!r}); refusing to '
                 'adopt it as the BCMA marker.'
             )
+        if not concept.source:
+            Concept.objects.filter(pk=concept.pk).update(source='HealthKey')
 
 
 class Migration(migrations.Migration):
