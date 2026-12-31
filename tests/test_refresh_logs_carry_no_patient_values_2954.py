@@ -32,11 +32,11 @@ def _everything(records):
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize('code, field', [
-    ('777-3', 'platelet_count_thousand_per_ul'),
-    ('6690-2', 'wbc_count_thousand_per_ul'),
+@pytest.mark.parametrize('code, field, reason', [
+    ('777-3', 'platelet_count_thousand_per_ul', 'unsupported_unit'),
+    ('6690-2', 'wbc_count_thousand_per_ul', None),
 ])
-def test_an_unreadable_count_unit_is_logged_as_present_not_spelled(code, field, caplog):
+def test_an_unreadable_count_unit_is_logged_as_present_not_spelled(code, field, reason, caplog):
     person = PersonFactory()
     concept = ConceptFactory(concept_code=code, vocabulary=VocabularyFactory(vocabulary_id='LOINC'))
     FieldConceptMapping.objects.create(
@@ -54,27 +54,167 @@ def test_an_unreadable_count_unit_is_logged_as_present_not_spelled(code, field, 
 
     skipped = [r for r in caplog.records if 'skipped' in r.getMessage()]
     assert skipped, 'the diagnostic still fires'
-    assert any('present' in r.getMessage() for r in skipped)
+    if reason is not None:
+        assert any(reason in r.getMessage() for r in skipped)
+    assert all('present' in r.getMessage() for r in skipped)
     assert SENTINEL not in _everything(caplog.records)
 
 
 @pytest.mark.django_db
-def test_an_unreadable_creatinine_unit_is_logged_as_present_not_spelled(caplog):
+def test_a_count_row_without_a_value_is_logged_as_unavailable_value(caplog):
+    person = PersonFactory()
+    concept = ConceptFactory(
+        concept_code='777-3', vocabulary=VocabularyFactory(vocabulary_id='LOINC'))
+    FieldConceptMapping.objects.create(
+        field_name='platelet_count_thousand_per_ul', concept=concept,
+        vocabulary_id='LOINC', concept_code='777-3', status='approved',
+        omop_table='measurement', source_value='777-3', value_kind='number',
+    )
+    MeasurementFactory(
+        person=person, measurement_concept=concept, measurement_source_value='777-3',
+        measurement_date=date(2024, 1, 1), value_as_number=None,
+        unit_source_value='10*3/uL',
+    )
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        refresh_patient_record(person)
+
+    skipped = [r for r in caplog.records
+               if r.getMessage().startswith('platelet_count_thousand_per_ul projection skipped')]
+    assert skipped
+    assert all('unavailable_value' in r.getMessage() for r in skipped)
+    assert all('(unit present)' in r.getMessage() for r in skipped)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('code, prefix', [
+    ('718-7', 'Hemoglobin projection skipped'),
+    ('2160-0', 'Serum creatinine projection skipped'),
+    ('1968-7', 'Direct bilirubin projection skipped'),
+    ('1751-7', 'Chemistry projection skipped'),
+])
+def test_an_unreadable_chemistry_unit_is_logged_as_present_not_spelled(code, prefix, caplog):
     person = PersonFactory()
     MeasurementFactory(
         person=person,
         measurement_concept=ConceptFactory(
-            concept_code='2160-0', concept_name='Creatinine',
-            vocabulary=VocabularyFactory(vocabulary_id='LOINC')),
-        measurement_source_value='Lab 2160-0', measurement_date='2024-01-15',
+            concept_code=code, vocabulary=VocabularyFactory(vocabulary_id='LOINC')),
+        measurement_source_value=f'Lab {code}', measurement_date=date(2024, 1, 15),
         value_as_number=3.4, unit_source_value=SENTINEL,
     )
     caplog.clear()
     with caplog.at_level(logging.WARNING):
         refresh_patient_record(person)
 
-    [skipped] = [r for r in caplog.records if r.getMessage().startswith('serum_creatinine_mg_dl skipped')]
-    assert '(present)' in skipped.getMessage()
+    skipped = [r for r in caplog.records if r.getMessage().startswith(prefix)]
+    assert skipped
+    assert all('unusable_unit' in r.getMessage() for r in skipped)
+    assert all('(unit present)' in r.getMessage() for r in skipped)
+    assert SENTINEL not in _everything(caplog.records)
+
+
+@pytest.mark.django_db
+def test_a_readable_unit_with_an_out_of_range_value_is_not_blamed(caplog):
+    person = PersonFactory()
+    MeasurementFactory(
+        person=person,
+        measurement_concept=ConceptFactory(
+            concept_code='718-7', vocabulary=VocabularyFactory(vocabulary_id='LOINC')),
+        measurement_source_value='Lab 718-7', measurement_date=date(2024, 1, 15),
+        value_as_number=100000, unit_source_value='g/dL',
+    )
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        refresh_patient_record(person)
+
+    skipped = [r for r in caplog.records
+               if r.getMessage().startswith('Hemoglobin projection skipped')]
+    assert skipped
+    assert all('out_of_range' in r.getMessage() for r in skipped)
+    assert all('(unit present)' in r.getMessage() for r in skipped)
+
+
+@pytest.mark.django_db
+def test_a_value_the_converter_refuses_is_named_unusable_value(caplog):
+    person = PersonFactory()
+    MeasurementFactory(
+        person=person,
+        measurement_concept=ConceptFactory(
+            concept_code='1968-7', vocabulary=VocabularyFactory(vocabulary_id='LOINC')),
+        measurement_source_value='Lab 1968-7', measurement_date=date(2024, 1, 15),
+        value_as_number=100_000_000, unit_source_value='mg/dL',
+    )
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        refresh_patient_record(person)
+
+    skipped = [r for r in caplog.records
+               if r.getMessage().startswith('Direct bilirubin projection skipped')]
+    assert skipped
+    assert all('unusable_value' in r.getMessage() for r in skipped)
+    assert all('(unit present)' in r.getMessage() for r in skipped)
+
+
+@pytest.mark.django_db
+def test_an_absent_unit_is_named_without_its_text(caplog):
+    person = PersonFactory()
+    MeasurementFactory(
+        person=person,
+        measurement_concept=ConceptFactory(
+            concept_code='718-7', vocabulary=VocabularyFactory(vocabulary_id='LOINC')),
+        measurement_source_value='Lab 718-7', measurement_date=date(2024, 1, 15),
+        value_as_number=100000, unit_source_value=None,
+    )
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        refresh_patient_record(person)
+
+    skipped = [r for r in caplog.records
+               if r.getMessage().startswith('Hemoglobin projection skipped')]
+    assert skipped
+    assert all('out_of_range' in r.getMessage() for r in skipped)
+    assert all('(unit absent)' in r.getMessage() for r in skipped)
+
+
+@pytest.mark.django_db
+def test_an_unreadable_creatinine_legacy_unit_is_logged_as_present_not_spelled(caplog):
+    person = PersonFactory()
+    MeasurementFactory(
+        person=person,
+        measurement_concept=ConceptFactory(
+            concept_code='LOCAL', concept_name='Creatinine',
+            vocabulary=VocabularyFactory(vocabulary_id='LOCAL')),
+        measurement_source_value='CREAT', measurement_date=date(2024, 1, 15),
+        value_as_number=3.4, unit_source_value=SENTINEL,
+    )
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        refresh_patient_record(person)
+
+    skipped = [r for r in caplog.records
+               if r.getMessage().startswith('Serum creatinine legacy pair skipped')]
+    assert skipped
+    assert all('unusable_unit' in r.getMessage() for r in skipped)
+    assert all('(unit present)' in r.getMessage() for r in skipped)
+    assert SENTINEL not in _everything(caplog.records)
+
+
+@pytest.mark.django_db
+def test_an_unreadable_flc_unit_is_logged_as_present_not_spelled(caplog):
+    person = PersonFactory()
+    MeasurementFactory(
+        person=person,
+        measurement_concept=ConceptFactory(
+            concept_code='36916-5', vocabulary=VocabularyFactory(vocabulary_id='LOINC')),
+        measurement_source_value='36916-5', measurement_date=date(2024, 1, 1),
+        value_as_number=12.5, unit_source_value=SENTINEL,
+    )
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        refresh_patient_record(person)
+
+    flc = [r for r in caplog.records if r.getMessage().startswith('FLC projected without unit conversion')]
+    assert flc and all('(present)' in r.getMessage() for r in flc)
     assert SENTINEL not in _everything(caplog.records)
 
 
@@ -89,6 +229,24 @@ def test_a_failed_signal_refresh_is_logged_by_type_not_message(monkeypatch, capl
 
     [record] = [r for r in caplog.records if r.name == 'omop_core.signals']
     assert 'person_id=42' in record.getMessage()
+    assert 'error=RuntimeError' in record.getMessage()
+    assert SENTINEL not in _everything(caplog.records)
+
+
+def test_a_failed_signal_diagnostic_does_not_break_the_signal(monkeypatch, caplog):
+    def fail(_person):
+        raise RuntimeError(f'Failing row contains ({SENTINEL})')
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError('diagnostic failed')
+
+    monkeypatch.setattr(
+        'omop_core.services.patient_record_service.refresh_patient_record', fail)
+    monkeypatch.setattr('omop_core.services.rederivation_preview.describe_failure', broken)
+    with caplog.at_level(logging.WARNING, logger='omop_core.signals'):
+        signals._refresh_for_instance(SimpleNamespace(person=object(), person_id=42))
+
+    [record] = [r for r in caplog.records if r.name == 'omop_core.signals']
     assert 'error=RuntimeError' in record.getMessage()
     assert SENTINEL not in _everything(caplog.records)
 
@@ -111,26 +269,73 @@ def test_a_failed_provisional_pass_is_an_error_without_its_message(monkeypatch, 
     assert SENTINEL not in _everything(caplog.records)
 
 
+@pytest.mark.django_db
+def test_a_failed_provisional_diagnostic_does_not_break_the_pass(monkeypatch, caplog):
+    def fail(*_args, **_kwargs):
+        raise RuntimeError(f'Failing row contains ({SENTINEL})')
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError('diagnostic failed')
+
+    monkeypatch.setattr(provisional_record, 'provisional_values', fail)
+    monkeypatch.setattr('omop_core.services.rederivation_preview.describe_failure', broken)
+    person = PersonFactory()
+    with caplog.at_level(logging.ERROR, logger=provisional_record.__name__):
+        provisional_record.write_provisional_pair(person, snapshot=None, record=None)
+
+    [record] = [r for r in caplog.records if r.name == provisional_record.__name__]
+    assert 'error=RuntimeError' in record.getMessage()
+    assert SENTINEL not in _everything(caplog.records)
+
+
 def test_no_provisional_or_signal_failure_is_logged_with_its_traceback():
     # The seven provisional catches and the signal's: a traceback carries the
-    # exception's message. Each logs by type through describe_failure instead.
+    # exception's message, and so does passing the exception object as a log
+    # argument. Each logs by type through describe_failure instead.
     root = Path(__file__).resolve().parent.parent / 'omop_core'
+    log_methods = {'debug', 'info', 'warning', 'error', 'exception', 'critical'}
     offenders = []
     for path in (root / 'services' / 'provisional_record.py', root / 'signals.py'):
         for node in ast.walk(ast.parse(path.read_text())):
             if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
                 continue
+            if node.func.attr not in log_methods:
+                continue
             if node.func.attr == 'exception' or any(k.arg == 'exc_info' for k in node.keywords):
                 offenders.append(f'{path.name}:{node.lineno}')
+                continue
+            for arg in node.args:
+                if _renders_exception(arg):
+                    offenders.append(f'{path.name}:{node.lineno}')
+                    break
     assert offenders == []
 
 
-def test_an_ambiguous_regimen_is_audited_without_the_drugs():
+def _renders_exception(node):
+    """A log argument that would print the exception's message."""
+    if isinstance(node, ast.Name):
+        return node.id == 'exc'
+    if isinstance(node, ast.Call):
+        return (isinstance(node.func, ast.Name) and node.func.id in {'str', 'repr'}
+                and bool(node.args) and isinstance(node.args[0], ast.Name)
+                and node.args[0].id == 'exc')
+    if isinstance(node, ast.JoinedStr):
+        return any(isinstance(part, ast.Name) and part.id == 'exc'
+                   for part in ast.walk(node))
+    return False
+
+
+def _audit_records():
     records = []
     handler = logging.Handler()
     handler.emit = records.append
     audit = logging.getLogger('audit')  # propagate=False in settings: caplog would miss it
     audit.addHandler(handler)
+    return audit, handler, records
+
+
+def test_an_ambiguous_regimen_is_audited_without_the_drugs():
+    audit, handler, records = _audit_records()
     previous = audit.level
     audit.setLevel(logging.INFO)
     try:
@@ -148,31 +353,16 @@ def test_an_ambiguous_regimen_is_audited_without_the_drugs():
     assert SENTINEL not in _everything(records)
 
 
-@pytest.mark.django_db
-def test_an_unreadable_flc_unit_is_logged_as_present_not_spelled(caplog):
-    person = PersonFactory()
-    MeasurementFactory(
-        person=person,
-        measurement_concept=ConceptFactory(
-            concept_code='36916-5', vocabulary=VocabularyFactory(vocabulary_id='LOINC')),
-        measurement_source_value='36916-5', measurement_date=date(2024, 1, 1),
-        value_as_number=12.5, unit_source_value=SENTINEL,
-    )
-    caplog.clear()
-    with caplog.at_level(logging.WARNING):
-        refresh_patient_record(person)
-
-    flc = [r for r in caplog.records if r.getMessage().startswith('FLC projected without unit conversion')]
-    assert flc and all('(present)' in r.getMessage() for r in flc)
-    assert SENTINEL not in _everything(caplog.records)
-
-
 def test_a_failure_in_an_installed_package_still_names_its_place(monkeypatch):
     # CancerBot installs omop_core under site-packages: its own frames must not
     # be skipped as a library's, or a failure is logged by type alone.
     import traceback
 
     from omop_core.services import rederivation_preview
+
+    # The constant itself, not only the branch: a wrong dirname count or a
+    # moved module would leave every own frame skipped as a library's.
+    assert rederivation_preview._THIS_FILE.startswith(rederivation_preview._OWN_PACKAGES[0])
 
     installed = '/venv/lib/python3.12/site-packages/'
     monkeypatch.setattr(rederivation_preview, '_OWN_PACKAGES', (f'{installed}omop_core/',))
@@ -184,15 +374,6 @@ def test_a_failure_in_an_installed_package_still_names_its_place(monkeypatch):
 
     assert rederivation_preview._app_location(frames) == (
         'patient_record_service.py:1200 in refresh_patient_record')
-
-
-def _audit_records():
-    records = []
-    handler = logging.Handler()
-    handler.emit = records.append
-    audit = logging.getLogger('audit')  # propagate=False in settings: caplog would miss it
-    audit.addHandler(handler)
-    return audit, handler, records
 
 
 @pytest.mark.django_db

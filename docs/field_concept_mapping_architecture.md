@@ -403,11 +403,24 @@ and `value_kind`.
   "Additional concepts" section for an existing mapping.
 - **Transfer.** Carried in the `mappings` payload as `additional_concepts` (concept by
   `(vocabulary_id, concept_code)`, status; reviewers never travel), only where a mapping has
-  some, so the committed fixture is unchanged; a payload without the key leaves them alone.
+  some; a payload without the key leaves them alone.
   Reference data for `copy_reference_data`.
-- **Not covered.** Lab routing (`resolve_lab_code_fields`) and the dedicated readers (clinical
-  inputs, genomics, blood counts) keep their own routing; alias LOINC codes for labs are still
-  `SourceCodeConceptMapping` rows.
+- **Labs.** For the five columns CRAB reads (`_CRAB_LAB_FIELDS`: hemoglobin, total calcium,
+  creatinine, creatinine clearance, eGFR), lab routing (`resolve_lab_code_fields`) reads the
+  approved additional LOINC concepts beside the aliases, in the same query, so their results go
+  through the unit conversion. The generic curated reader then leaves them alone, because it
+  takes a number or a text without looking at the unit. Use one, not an alias, for the same
+  analyte in another property: the molar `2000-8`, `14682-9` and `59260-0` feed the mg/dL and
+  g/dL fields this way (#3423). An alias also rewrites incoming rows to the mass concept, and a
+  result with no unit would then be read in the mass default. The fixture carries these three.
+  Migration 0432 attaches them on an existing instance, `resolve_field_concept_mappings` after a
+  vocabulary load on a fresh one; neither touches a concept that already has a row, so reject one
+  to turn it off (a deleted one comes back with the next load). `load_field_curation` with the
+  committed fixture replaces the additional concepts of these three fields, a curator's own
+  included. Other lab fields, a concept that is not LOINC, and one limited to one source value
+  are read as before, by the generic reader and without conversion.
+- **Not covered.** The other dedicated readers (clinical inputs, genomics) keep their own
+  routing.
 
 ### Where a field renders: `FieldConceptMapping.tab`
 
@@ -618,6 +631,33 @@ the answer machinery of the built-in coded fields and adds no second answer syst
   computed. Answer scope by disease (`FieldChoiceDisease`) is stored but, as for built-in
   fields, does not yet narrow what the patient tab offers. A condition, drug or procedure
   table cannot hold a coded answer, so a dropdown cannot be stored there.
+
+### Per-answer projection of a comma-joined field (#3103)
+
+`breast_tumor_location` stores several Breast Cancer sites as one comma-joined
+set. A reviewed **approved** `FieldConceptMapping` with `multiple=True` and a
+resolved concept switches on a per-answer recipe
+(`omop_core/services/answer_set_projection.py`): each selected site is one
+Observation at that site's own concept, keyed `breast-location:<choice code>`,
+and a deselected site is cleared by a dated row. The answers' concepts come
+from their approved `value_as_concept` decisions, so the answer editor and the
+projection agree; an answer with no decision has no recipe and a set that names
+one is not projected at all (the edit stays pending) rather than writing part of
+the set. The field's concept is the gate and the reviewed question, not the
+value of every row.
+
+Readback reads the field's own rows before the cleared-history filter (so a
+clear is seen) and returns them in the field's canonical answer order; a row
+that carries only a `value_as_concept_id` is compared with the keyed choice's
+own approved concept. An empty set is returned as an explicit empty value, so
+a final clear removes the last site from the record. While the mapping is
+proposed, `write_descriptor` keeps the record-only entry (#2574) and nothing is
+written or read. A legacy spelling a `FieldChoiceAlias` names resolves to the
+reviewed answer and keeps its own text on the fact; a retired answer never
+speaks over the live one that replaced it, and a deselected site is cleared at
+the key its own row has. Laterality needs no new engine: an approved mapping
+of `value_kind = concept` uses the scalar recipe below, with one fact and the
+answer as `value_as_concept_id`.
 
 ### Filling a created field from existing facts (#2941)
 
@@ -861,7 +901,8 @@ resolved once per refresh. An approved `FieldConceptMapping` with a loaded
 concept names each lab field's canonical code; approved global
 `SourceCodeConceptMapping` rows whose target is that concept add alias codes,
 so a curator's alias selects, converts and attributes a result exactly as the
-canonical code does. `_LOINC_LAB_FIELDS` in the same module is the checked-in
+canonical code does. For the CRAB lab columns the mapping's approved additional
+LOINC concepts (#3008) add theirs without changing the stored row's concept. `_LOINC_LAB_FIELDS` in the same module is the checked-in
 inventory of the lab fields and their codes: migration 0240 seeds the mapping
 rows from `field_curation_v1.json`, 0285 approves the alias codes and 0327
 approves what the seed left proposed. The table decides a field's codes only

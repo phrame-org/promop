@@ -15,6 +15,9 @@ All notable changes to PRomop are documented here.
 
 ### Fixed
 
+- **Migration 0327 no longer stops a deploy when concept id 2100007900 is taken** (#2427) — an
+  instance that minted local concepts at run time can already hold that id. The BCMA marker then
+  takes an id above every existing concept, and the concept that holds 2100007900 is left as it is.
 - **A workout saved to a health store twice is listed once** (#3433) — an app that saves a
   workout to Apple Health or Health Connect again gives it a new id, and the Workouts list showed
   the second copy as another session. Rows with the same source, activity, start and end now count
@@ -134,6 +137,108 @@ sleep efficiency, time awake and time in bed (#3309), Garmin sleep efficiency
 
 ### Changed
 
+- **Local Other Chemotherapy class concept for CancerBot (#4459)** — migration 0428 mints `hkd:other-chemotherapy` "Other Chemotherapy" in `HK-Drug` at concept id `2100010000` (`source='HealthKey'`, non-standard, `Component Class`, `Drug` domain) so CancerBot's residual `other_chemotherapy` class can keep a concept in its therapy crosswalk. The mapping is crosswalk-only on CancerBot's ADR-A lane; no runtime matching behavior changes.
+
+- **MRD is a per-line status, not a treatment outcome (CancerBot #6151)** — the base and disease-aware therapy-outcome catalogs (`treatment_catalog.OUTCOMES`, seeds 0221/0424, both `/therapy-outcomes/` APIs) no longer offer `MRD`; migration 0427 removes an existing catalog row. `first_line_mrd_status`, `second_line_mrd_status` and `later_mrd_status` (`negative`/`positive`/blank Unknown) are PatientRecord-first line answers authored through the shared form/native PATCH/therapy-line API and stored as `LOT-<n>-mrd-status` line observations under the no-match concept, never as LOINC 98847-0 (the overall `mrd_status` field keeps that mapping and is unaffected). Legacy `LOT-N-outcome`/PatientRecord MRD spellings are migrated to `negative` with outcome cleared by idempotent migration 0426 (conflicts kept and audited; reverse noop; backfill/audit commands included); unchanged legacy echoes read safely while new MRD outcome writes are refused. The refractory rule treats a non-empty MRD status only as line-received evidence, never by polarity, and legacy MRD outcomes remain Unknown. Relation to cancerbot#6096: `cb-v2` already carries the #5650 rule; this PR adds #6151 on top and does not touch the `dev` alignment (#3159) or #3191 later-slot pairing. Derivation 75.
+
+- **Race "Other Race" accepts a free-text detail** (#3327) — selecting "Other Race" can now carry an optional "Please specify" value stored in the new `race_other_detail` columns on `PatientRecord` and `Person`; the category answer remains "Other Race" and its concept stays null. Changing the category away from "Other Race" clears the detail, and a newly changed non-empty detail beside another category is refused. `Person.race_source_value` is widened from 50 to 255 characters (migration 0419), and the shared form, native PATCH, legacy Person PATCH and import paths now reject over-long race values with a 400/import error instead of truncating or failing at the database. Existing category codes (`1`–`5`, `5.02`) and the uncoded answers are unchanged.
+
+- **An unassessed CRAB/SLiM verdict reads "Insufficient information" in the patient report and tab** (#2908) — a NULL derived `meets_crab` / `meets_slim` is a verdict the record could not settle from the available evidence, not a patient's own "Unknown" answer. Yes and No are unchanged, an absent key still omits the report row, and other tri-state fields keep "Unknown"; derivation is unchanged.
+
+- **Middle Eastern or North African (MENA) is a coded Race option** (#2718) — the Race picker now offers "Middle Eastern or North African" as standard OMOP Race concept `5.02` instead of leaving it uncoded. In OMOP's `concept_ancestor` `5.02` is a child of White (`5`), but the 2024 OMB standards make MENA a category of its own: PROMOP resolves, writes and reads race by its own concept/code and does not use `concept_ancestor` for race grouping, filtering or matching, so MENA is not rolled up under White. Existing category codes are unchanged; a follow-up tracks future race grouping/subgrouping (#3312).
+
+- **Toxicity grade is read from grade rows only, and its clear reaches grades imported under another source key** (#3142) — `toxicity_grade` took the newest observation whose concept name contains `adverse event`, which the CTCAE grade finding's own name contains, so a generic adverse-event observation with a number could answer the field and hide a mapped grade as the newer row. The reader now names the grade by vocabulary and code (SNOMED 446401000124104) or by a name that says it is a grade (`toxicity grade`, or `adverse event` with `grade`), and the latest answer still wins. A clear written through the field's mapping hid only the rows of its own source key, so a refresh brought back a grade imported under another key; it now hides those grades from its own day back, for this field alone, while a grade dated after the clear still answers (and a later grade under the clear's own key, including the same day, stays). Derivation 57.
+
+- **Questionnaire answers to the current-state Yes/No fields are ordered by submission in both directions** (#3030) — `mgus`, `smoldering_multiple_myeloma`, `waldenstrom_macroglobulinemia`, `al_amyloidosis`, `poems_syndrome` (the pinned `affirmative_only` recipes) write a fact for a Yes only. Before, an older response applied later (a retry, or a backfill out of submission order) won either way: an older No erased a newer Yes, and an older Yes came back after a newer No. A No or Unknown now keeps its own day and moment per person and field (new table `affirmative_answer_retraction`, migration 0404). A dated No withdraws only rows it is newer than. The answer witness reads both the withdrawal and any live fact under the recipe's concept, imported diagnoses included. Moments compare as instants. For these fields, a same-day fact or withdrawal that cannot be ordered (no time on one side) keeps the current value, and evidence at the answer's very instant holds back a Yes against a withdrawal and a No or an Unknown against a fact, so a replay of the same answer still applies (a No and an Unknown of the same instant are not told apart: #3189); lab answers keep the #3019 rule, under which the answer wins. A typed answer is dated when it is saved (a typed Yes's fact carries that time, also when it reuses its author's row of the day; a fact given only a day stays date-only), a typed No still withdraws every row of its author, and an Unknown is ordered like a No. **An unchanged shared-form save is no author's answer**: it neither writes nor withdraws a fact and does not make the field pending, whoever saves the form, so a clinician's save that leaves such a field alone no longer records a clinician Yes (the product owner's decision on #3030). An Unknown drops the write-time rule of a clear only when the record's current answer left its evidence. Known limit: that check asks whether such evidence exists, not whether this answer left it, so a Yes saved without a fact (its write failed, or it predates 32865) next to an older import of the same concept can still be cleared by an older Unknown applied late; storing every answer, Yes included, closes it (#3189). Without the self-report type concept (32865) a patient's Yes writes no fact, so an older No applied after a newer Yes is not held back there; a clear is still ordered by the No's withdrawal. An answer given as `1` or `"true"` is ordered as the Yes it is stored as. `bone_imaging_result`, `affirmative_only` since #3066, is not covered: its Yes is a procedure with its own carry-over and keeps #3176's behaviour (#3179). `igm_multiple_myeloma` has no concept and stays ordered only by an ordered backfill. There is no backfill: no record mapping in this repository writes these fields, and a No given before this release has no withdrawal record, so it is ordered only against facts.
+- **A same-day duplicate lab result no longer writes a row under id 0** — the FHIR upload keeps a patient's new Measurements pending until one bulk insert. A second result of the same concept, day and source updated the pending row with `save()`, which inserted it under its placeholder id 0: an extra row for that patient, and on the next patient's duplicate an update of row 0 that moved it to them. The duplicate now updates the pending row in memory (the bundle's last value still wins, as before). promop.cancerbot.org held no id-0 row and no duplicate (person, concept, day, source) group on 2026-12-10; other databases can be checked with `Measurement.objects.filter(measurement_id=0)`. Such a row is an extra copy of another row of the same person, concept, day and source (its value may be stale, since a later upload updates only the real row), and it is not removed when its upload is deleted; delete it after checking that the copy exists.
+- **An uploaded assessment Observation keeps its time of day** (#3167) — the FHIR upload's assessment path (ECOG, Karnofsky, clinical TNM stage group/T/N/M, sleep duration, smoking status, RECIST response) read only the date of `effectiveDateTime` / `effectivePeriod.start`, so every row sat at midnight and counted as earlier than a same-day questionnaire answer it followed (#3012). It now keeps the resource's moment, as the lab and Condition loops do: the day is the one the resource states, the moment its instant. A date alone, or a time the parser cannot read, is midnight of its day, as before. A malformed `effectivePeriod` (null or a string) skips that resource instead of failing the whole patient. De-duplication is unchanged (the first assessment of a concept, source and day in a bundle, and a row stored by an earlier upload, stand); rows already stored keep their midnight. Keeping the Measurement copy of an assessment and its Observation the same reading is tracked separately.
+- **"Bone Imaging Normal" becomes "Bone Imaging Performed"** — `bone_imaging_result` asks whether bone imaging was performed, whatever it found, as the clinical owner decided in #3066 (CancerBot #5924). It maps to SNOMED 1343575007 "Imaging of skeletal system" (procedure) instead of LOINC 24646-7, a lesion code. A Yes is written as a ProcedureOccurrence under that concept; a No or Unknown writes nothing and withdraws the procedure an earlier Yes wrote. Derivation 50 reads the field as Yes from any performed procedure in the concept's hierarchy, so an imported bone scan, skeletal CT or DEXA fills it in; with no such procedure the field is unknown, and only the patient's answer can make it No. The answer's procedure carries its own source value (`patient-record:bone_imaging_result`), so a No withdraws only what a Yes wrote, never an imported procedure, and it is not listed in `prior_procedures`. A patient's pending No stays No even if a bone-imaging procedure is imported later, as every pending answer does today (ordering by date is #3030). The legacy fact applier (`apply_field_writes`) now refuses a field whose recipe targets a condition, drug exposure or procedure, instead of writing it as a Measurement, and `owned_writable_fields` no longer offers such a field to an editor that saves through it; the record-first paths (the native PATCH and the patient form) store these answers. A procedure is written only when the approved concept is inside the hierarchy derivation reads; any other approved concept keeps the answer on the record. The mapping-approval backfill (`project_field_to_omop`) skips the field, because a carried answer has no known author. Migration 0403 approves the mapping, keeps existing Yes answers as pending patient answers and clears every stored No to unknown (the old question's No never said that no imaging was done). Run `backfill_patient_records` after deploying. A carried Yes stays a pending answer, with no procedure behind it, until it is saved again.
+- **A patient's bone-imaging Yes survives the day boundary** (#3184) — the review follow-ups of #3176. The reader no longer applies the future-date gate to the answer's own procedure row (`patient-record:bone_imaging_result`): a Yes is dated on the client's calendar day, which can be the server's tomorrow, and it states that imaging happened rather than scheduling it (derivation 52). A No withdraws that row whatever its author type or concept, so a patient's Yes followed by a clinician's No, or the reverse, no longer leaves a live procedure behind; an imported procedure is still never withdrawn. An unchanged echo of the field through the shared form is not a new answer: it writes no second procedure and adds no marker. An explicit Unknown no longer pins the field against a recorded procedure: the answer's own rows are withdrawn and derivation decides, while a No still stays pending, and migration 0405 releases the Unknown markers saved before this release (leaving the procedure rows alone, since an old marker cannot tell a real Unknown answer from one added without an answer), so a recorded procedure is no longer hidden behind them. A No or Unknown still withdraws the answer's procedure when the mapping can no longer write one (a rejected or moved concept): cleanup uses the answer's fixed key, not the mapping. Migration 0403's reverse now refuses once answers exist instead of silently no-opping, and a cleared No is written to `RecordRevision` where 0403 has not run yet (an instance that already applied it keeps no history for values it cleared: the reverse guard reaches it, the forward write does not).
+- **Bone-only metastasis has its own concept and an OMOP recipe** — `bone_only_metastasis_status` is mapped to a local HealthKey concept, `hko:bone-only-metastasis` "Bone-only metastasis" (HK-Observation, Observation, Yes/No), as the clinical owner decided in #3068: LOINC LA4202-3 describes a recurrence only, and LOINC 44667-4 with the answer Bone says bone metastases are present, not that they are the only ones. Before, an edit stayed on the record only; now a written answer is stored as an Observation and read back, and an imported FHIR Observation coded with the local concept populates it. Bone metastases recorded any other way leave it unknown. Migration 0402 mints the concept and re-points the approved mapping; derivation 48 drops the 44667-4 reader. Run `backfill_patient_records` after deploying. An answer saved before this release is a pending edit with no OMOP fact; it is projected when the answer is changed (or re-submitted through a questionnaire) or when an operator runs `omop_core.project_field_to_omop` on the approved mapping. An answer that agreed with a value derived from 44667-4 is no longer pending and is cleared by the backfill like the derived value; `preview_rederivation` lists it among the `cleared` records.
+- **Pregnancy and breastfeeding are two answers, and the combined answer is
+  computed** — the Behavior tab asks "Pregnancy Status" (LOINC 82810-3) and
+  "Breastfeeding Status" (LOINC 63895-7) as independent dropdowns, written as
+  Observations whose answers are `value_as_concept_id` (Not pregnant
+  42530854, Pregnant 45881770, Unknown 45877986; Currently breastfeeding
+  36309502, Not currently breastfeeding 36308795). "No Pregnancy or Lactation
+  Status" is no longer an authored field or a separate OMOP fact: it is
+  computed from the two answers, `False` on a positive answer, `True` only
+  when both are negative, and unknown when either is missing or Unknown.
+  Missing answers never confirm that a patient is neither pregnant nor
+  breastfeeding. "Negative Pregnancy Test Result" moves from LOINC 2106-3,
+  which it shared with the free-text result, to SNOMED 250425007 / OMOP
+  4094448 "Pregnancy test negative" (Observation). The free-text "Pregnancy
+  Test Result" leaves the CancerBot configuration: its write mapping is
+  retired, while its column, its LOINC 2106-3 derivation and every clinical
+  fact stay. Migration 0401 seeds the answers and mappings, re-points only
+  seed-shaped rows and unpins the combined answer; derivation 47 re-derives
+  existing records. Run `backfill_patient_records` after deploying. The stored
+  free-text value remains in the API and its OMOP facts but is no longer on the
+  Behavior tab or the PDF report, and a host that still posts the retired
+  combined answer must move to the two fields: the shared form refuses a
+  changed value with a 400 (#3065).
+- **History and the Labs views label a number with its verified unit, and `/min`
+  reads bpm only for a heart rate** — the measurement and observation reads
+  carry `stored_unit` (the unit `canonical_units.stored_unit` proves for
+  `value_as_number`, `null` when none can be shown) and `concept_code`, so
+  History no longer prints a converted value's source unit (10 g/L read as
+  "10 g/dL") and a raw UCUM code reaches a reader only through
+  `displayUnitLabel`. The seeds file breaths/min, steps/min and beats/min under
+  the one `/min` code, so that code now reads `/min` unless the concept is a
+  heart rate (LOINC 8867-4, 40443-4, phrame-wear-walk-hr) or the row carries the
+  patient form's `{beats}/min`, which read bpm; an unresolved row takes its code
+  from the source concept, as the PHR read model does. The write fields,
+  including `unit_source_value`, are unchanged (#3140).
+- **Field-mapping inventory keeps its proposed seed mappings current** — the
+  generated artifact's `toxicity_grade` row now names SNOMED
+  `446401000124104` / OMOP `763789` (the CTCAE grade finding, `value_kind`
+  number), with its candidate and existing-code evidence. The artifact's
+  approved `planned_therapies`, `disease_activity`, `tumor_grade` and
+  `hepatitis_c_status` seed identities, value shapes and descriptors are brought
+  in line with the fixture too. `manage.py export_field_mapping_inventory
+  --check` validates every seed-provenance mapping, its candidate/evidence and
+  descriptor projection against the curation fixture without a database, and CI
+  runs it; approved review changes stay live state (#3141).
+- **Plasma cell leukemia is derived from the diagnosis, not a marrow count** —
+  `plasma_cell_leukemia` read LOINC 47082-2 (plasma cells/100 marrow cells), so
+  any positive marrow count became leukemia. Its write mapping named an
+  unsupported table, so it could not project a fact, but the field was still
+  written directly on `PatientRecord` and typed answers existed. It is now
+  `True` when a
+  recorded diagnosis is PCL (remission, secondary and additional diagnoses
+  included), `False` when another cancer is recorded and none is PCL, and
+  unknown when no cancer is recorded. The field is computed and read-only;
+  migration 0399 retires the mapping row and clears a pre-existing pending
+  answer, whose pin would otherwise override the diagnosis. Derivation 44
+  re-derives existing records: a positive 47082-2-only record moves `True` to
+  `False`/unknown. British-spelled cancers now count for `disease` too, so
+  preview `disease`, `disease_slug(s)` and `diagnosis_date` as well as the flag.
+  `backfill_patient_records` does not run on deploy — run it after deploying
+  (#2739).
+- **Treatment-related toxicity grade names the CTCAE grade finding** — the
+  field's mapping moves from SNOMED 246112005 "Severity" (OMOP 4077563, an
+  attribute with no scale) to SNOMED 446401000124104 / OMOP 763789, "National
+  Cancer Institute common terminology criteria for adverse event grade
+  finding", an Observation and standard. Answers stay the numeric grades in
+  `value_as_number` and keep their patient-reported type. Migration 0395
+  re-points a proposed mapping only; an approved mapping keys its projected
+  answers and clears to the old concept, so it is left for a curator who can
+  review that transition, and no clinical fact is relabelled (#3104).
+  Derivation 41 orders the mapping's exact-key answer against the CTCAE
+  reader's newest row by date, so a newer imported grade is not overwritten
+  by an older mapped one and a same-day edit wins. The highest historical
+  versus current unresolved meaning is CancerBot #6126, not a change here.
+- **“No answer yet.” follows the saved pre-existing-conditions answer** —
+  unselecting the last recorded category before Save no longer claims the answer
+  was cleared. The widget reports the draft as an unsaved change and keeps the
+  saved answer named, including after a failed Save; the note returns only once a
+  clear reaches the host (#3061).
+- **Pre-existing conditions: one checklist and one Save** — the category list
+  is a plain checklist, "No pre-existing conditions" is one exclusive answer
+  saved in one action (`set_none`), and the technical buttons and messages are
+  gone. Performance Status and Pregnancy or Breastfeeding are no longer
+  categories (ECOG/Karnofsky and "Not Pregnant or Lactating" carry them), and
+  migration 0388 moves existing answers (#2719).
 - **Code Mapping, Wearables tab: a Source System column and dropdown** — the
   first column is Source System (HealthKit, Garmin, ...), sortable. Sorted by
   it, each section is one collapsed entry per system, opened to load that
@@ -152,6 +257,46 @@ sleep efficiency, time awake and time in bed (#3309), Garmin sleep efficiency
   can trail it by the queue's delay (#3149).
 
 ### Added
+
+- **Minimal Response (MR) is an MM-only therapy outcome** (cancerbot-org/cancerbot#6284) — the therapy-outcome catalog gains `MR` ("Minimal Response (MR)") for Multiple Myeloma only, matching CancerBot #6150. Migration 0424 seeds the `TherapyOutcome` row linked to the MM disease row for installations that already ran 0221, placing it after PR and before MRD; the fallback catalog applies the same scope when no `TherapyOutcome` rows are loaded. The product and federated `/therapy-outcomes/` endpoints, the packaged therapy-line serializer and the shared form accept `MR` for an MM line (and scope the shared-form choices to the patient's disease) and continue to reject it for FL, CLL, MCL, BC, DLBCL and unknown diseases. MR counts as a conventional non-refractory response in the refractory-status calculation, as in CancerBot.
+- **Race and Ethnicity offer a non-response answer** — the Race picker adds
+  "Other Race" and "Prefer not to answer", and Ethnicity adds "Prefer not to
+  answer". They are stored as source text with no OMOP concept (OMOP's
+  "Other Race" and "Unknown" are retired), and "Prefer not to answer" stays
+  distinct from a missing value (#2718).
+- **`copy_reference_data` runs on a host without `patient_portal`, and can
+  copy one part of the set** — `--only GROUP` / `--table LABEL` narrow a run to
+  a foreign-key/m2m-closed selection (for example the therapy catalog), a
+  filtered run leaves the field and code mappings out, `--prune` is refused
+  there, tables whose app this host does not install are skipped and reported,
+  and the run counts the concept links it cleared so a missing vocabulary load
+  cannot read as a clean copy (#2716).
+- **Interactive date validation follows the browser's calendar day** —
+  PatientRecord and therapy-line writes include the browser's IANA timezone,
+  including serializer validation, so a valid local "today" is not rejected
+  around UTC midnight. Missing or invalid timezone hints use the configured
+  server timezone.
+- **Derived verdicts are not offered as direct writes** — fields that
+  `refresh_patient_record`/`recompute_patient_record_fields` own
+  (`measurable_disease_imwg`, `measurable_disease_iwcll`, `metastatic_status`,
+  `renal_adequacy_status`, `no_other_active_malignancies`,
+  `no_active_infection_status`, `patient_age`) are now reported as computed with
+  the facts that drive them, on both the legacy and shared descriptors. A caller
+  could previously PATCH one of these verdicts, only for the next save to
+  overwrite it, and the dialog could not explain which inputs mattered.
+- **Complex eligibility subforms edit their source facts, not their verdict** —
+  the SLiM, CRAB, MIPI/MIPI-c and High-Risk-MCL rows stay computed and
+  non-authorable, but their inputs are now ordinary editable fields in the same
+  recursive dialog instead of being disabled by the row's compatibility gate.
+  Descriptors report `compatibility_scope: "result"` so a host can keep the
+  result read-only without freezing its sources. Editing a CRAB or SLiM input
+  re-derives that verdict in the same request from the record's canonical
+  values (`derive_meets_crab`, `derive_meets_slim`), keeping the existing
+  thresholds and the involved-chain burden guard; unknown inputs stay unknown
+  instead of asserting "not met". The CRAB renal alternative (serum creatinine
+  > 2 mg/dL when no clearance is recorded) is now applied on both the direct-edit
+  and OMOP paths. Full SLiM/MIPI-parity with Trial Details (MRI lesions, MIPI
+  result ownership) remains a documented clinical decision (#5482).
 
 - **A deployment's own patient invitation email** — `PATIENT_INVITATION_EMAIL`,
   set in a deployment's settings module, names a function
@@ -530,6 +675,17 @@ sleep efficiency, time awake and time in bed (#3309), Garmin sleep efficiency
   anything else keeps the label as the line's name and is queued as a regimen
   mapping gap, so an abbreviation such as "R" is never guessed (#1969).
 
+- **An ETL can write a patient's lines of therapy** — `POST
+  /api/v1/therapy-lines/bulk_upsert/` takes one person's lines as the source
+  states them (number, dates, ongoing, regimen label, outcome) and writes them
+  through the canonical line writer in one all-or-nothing request, deriving the
+  record once. Patients imported through the OMOP row endpoints had no lines,
+  because none of those endpoints writes an `Episode`, and the per-line editor
+  POST refuses the `system/etl.write` credential. Regimen labels resolve to a
+  concept only through the curated regimen table or an exact HemOnc name;
+  anything else keeps the label as the line's name and is queued as a regimen
+  mapping gap, so an abbreviation such as "R" is never guessed (#1969).
+
 - **A recorded line no longer has to name its drugs, and a wrong line can be
   withdrawn** — the therapy editor offers "I don't know which drugs were given",
   which records that the line happened with an unknown composition instead of
@@ -600,6 +756,30 @@ sleep efficiency, time awake and time in bed (#3309), Garmin sleep efficiency
 
 ### Changed
 
+- **`protein_expressions` is a multi-answer record field (#2574)** — the seeded
+  curation row projected the comma-joined marker set into one
+  `Observation.value_as_string` (60 characters), so a realistic selection could
+  not be projected, and the federated editor treated the field as a scalar. The
+  row is removed (migration 0346 deletes it only while it is the untouched
+  system-generated projection, so a curator's row survives, and relabels
+  stored answers from the pre-v32 form — `CD5: positive` → `CD5 +ve`, the
+  kappa/lambda spellings — without freezing the field), the descriptor
+  reports `multiple: true` with the curated options, list and comma-string
+  writes are normalised and validated against those options, and imported
+  markers are mapped to the picker's labels (`CD5: positive` → `CD5 +ve`) for
+  every curated marker. `DERIVATION_VERSION` 32. A value the picker does not
+  know stays visible and removable instead of blocking an edit.
+- **A patient's own record edits are recorded as patient self-report** — a
+  `PatientRecord` PATCH by the patient (`/patient-info/me/`) or their verified
+  representative projects its OMOP facts with type 32865 (Patient self-report)
+  instead of the recipe's type, which for curated mappings defaults to EHR.
+  The patient's own facts also get a `PATIENT_SELF` provenance row, as PHR
+  entries do. Same-day matching keeps the two apart in both directions: a
+  patient's answer sits beside a clinical fact recorded the same day instead of
+  overwriting it and taking over its type and provenance, and a later clinician,
+  staff or service edit that day writes its own fact rather than the patient's.
+  Their types are otherwise unchanged. Without concept 32865 loaded, the recipe
+  type stands (#1959).
 - **Wearables: one Garmin section** — the linked Garmin account and the sync
   by Personal API key sat apart on the Wearables tab, with the phone app's
   panel between them and nothing to say how they differ. They are now one
@@ -719,6 +899,230 @@ sleep efficiency, time awake and time in bed (#3309), Garmin sleep efficiency
 
 ### Fixed
 
+- **The History tab reads a measurement the way the Labs screens do (#2612)** —
+  the Lab Results and Observations tables printed the stored decimal verbatim
+  (`96.71500`; a JS float could reach the same cell as `96.71499999999999`).
+  Both now use one `labValueText` — two decimals, and a nonzero result that
+  two decimals would erase (the free-light-chain ratio `0.004`) keeps up to the
+  five places a fact column stores — and the Labs card and results list use the
+  same function, so a value cannot read differently on two screens. A blank
+  decimal (`""` from a null `DecimalField`) is absent, not `0`; a group holding
+  a qualitative answer stays a table instead of being charted as zero; and the
+  trend chart drops blank values and prints its Y-axis ticks without binary
+  noise.
+- **Latitude and longitude stop rendering as empty boxes (#2616)** — a record
+  without a point showed two empty number inputs, which read as a broken
+  control; the postal-code lookup fills city and region, not the point. A
+  record with a point still shows both (read-only when the caller may not
+  edit, and kept mounted while a correction is typed), a record without one
+  says "Not recorded." with an explicit **Add coordinates** action for a
+  caller who may write both sides (the pair opens focused on the first input
+  and can be cancelled), a non-owner reading a record whose patient suppresses
+  demographics says "Withheld or not recorded.", and a host mounted through
+  the federation adapter (`showCoordinates={false}`) gets neither — the states
+  never read the same.
+- **The patient report asks a boolean the way the form does (#2640)** — the
+  downloadable record printed every boolean as "Yes"/"No", even where the form
+  offers reviewed wording ("HIV Positive" / "No HIV", #2608). The download now
+  reads the descriptor's `answer_labels` for each row, so the paper copy asks
+  the same question as the screen; a boolean without reviewed wording keeps
+  Yes/No.
+- **The native tab and the report carry every reviewed boolean pair (#3112)** —
+  the plain writable descriptor attached `answer_labels` only to the three
+  negated viral-status columns, so pregnancy, lactation, concomitant medication
+  and plasma cell leukemia printed Yes/No on every surface that reads it alone
+  (the native tab and the downloadable report) while the shared form used the
+  reviewed words. Every pair in `BOOLEAN_ANSWERS` now travels with its own
+  canonical column; a negated view still carries none, because its value is the
+  canonical answer, inverted.
+- **A direct SLiM-input save reads the scan's evidence (#2885)** — a PATCH of
+  `clonal_plasma_cells`, `kappa_flc`, `lambda_flc` or `kappa_lambda_ratio` wrote
+  PatientRecord and derived both SLiM criteria from the record's own columns, so
+  it could pair two chains from different draws into a light-chain positive, or
+  lose an older qualifying marrow that the record's newest-result column no
+  longer held. The save now re-reads the refresh's own per-criterion evidence
+  once, after projection and under the record lock: the same snapshot and slim
+  scan the full derivation uses (`_slim_components_from_snapshot`), not a
+  hand-written query. Only what is still pending after projection overrides a
+  criterion; a confirmed projection is evidence the scan already holds. An edit
+  that names no SLiM input takes no OMOP read at all, and an in-memory
+  `recompute_patient_record_fields` caller still derives from the record. The
+  scan itself now reads every live marrow result an approved mapping carries in
+  either OMOP table when the routed Measurements do not establish Sixty, on the
+  refresh and the save alike, so an older qualifying result counts and a deleted
+  row stays unknown; there is no fallback to the stored column. A pending value
+  the next refresh would confirm by value (at the column's precision) is not an
+  override either. Observation-backed chains are never paired by an edit. An
+  autosave echo of an unchanged SLiM value is not an edit, so it neither becomes
+  pending nor projects a new fact. Both contracts (native PATCH and
+  `X-Patient-Form: 1`) share the wrapper. The narrow read measured 6 snapshot
+  queries + 1 routing lookup (2 when approved lab mappings exist) and one
+  in-memory scan (plus one slim-mapping lookup when no Measurement establishes
+  Sixty or a chain value is missing; ~5.9 s on a 157 k-measurement patient;
+  ~1.9 s at 39 k), against 32 queries for the full refresh. `DERIVATION_VERSION` 37, because a PATCH never advanced the version and a v36
+  direct save can hold the wrong verdict. The bump makes every record below 37
+  stale, and the backfill has no SLiM cohort filter: a normal authorized run
+  re-derives the whole instance (optionally `--organization`). Compare
+  `meets_slim` with `preview_rederivation --field meets_slim` first to see which
+  records change, then plan the full run at the usual cost.
+- **A SLiM criterion with no evidence reads unknown, on the scan and on refresh
+  (#2876)** — the OMOP scan started from `False`, so a plasma-cell result below
+  60 % with no same-event free-light-chain pair read "not met", while an edit of
+  the same inputs answered unknown. Each criterion is now assessed separately
+  and three-valued, and one shared rule combines them. A refresh also merges
+  per criterion: a pending edit replaces only its own criterion and the other
+  keeps the scan's answer, so mixed-draw chains no longer make a pending marrow
+  value read `True`, and a pending chain no longer loses an older qualifying
+  marrow. A single pending chain is never paired with another draw's
+  counterpart, so it leaves the light criterion unknown instead of asserting a
+  ratio from two draws. Records move `False` → `None` where neither criterion is
+  positive and one was never assessed; the patient report prints Unknown for
+  that state instead of dropping the row. A direct edit's answer stays
+  provisional until the next refresh settles it (#2885). `DERIVATION_VERSION`
+  35; compare `meets_slim` per patient with
+  `preview_rederivation --field meets_slim` and re-derive with
+  `backfill_patient_records`.
+- **The patient report prints an explicit Unknown for the tri-state answers
+  (#2830)** — the report dropped a field whose value formatted to `null`, so a
+  stored `NULL` (the third state of a tri-state answer: "no known answer",
+  whether the patient picked Unknown or never answered — migration 0347 keeps
+  both as `NULL`) read exactly like a question that was never asked. Every
+  tri-state answer the tabs render now prints "Unknown": the pulmonary, bone
+  imaging and pregnancy test-done answers and the six myeloma-related
+  disorders (`mgus`, `smoldering_multiple_myeloma`,
+  `waldenstrom_macroglobulinemia`, `igm_multiple_myeloma`, `al_amyloidosis`,
+  `poems_syndrome`). Every other empty field is still omitted, and the
+  medication answer is deliberately left out because no tab collects it (its
+  legacy column default would otherwise print as a patient answer). A backend
+  test keeps the report's list equal to the descriptor's `tri_state` set minus
+  that one field.
+- **A pending verdict input decides the verdict on refresh (#2732)** —
+  `refresh_patient_record` derives `meets_slim` from OMOP and then restores
+  pending edits, but the restored SLiM inputs never reached the final
+  recompute, so a patient who edited clonal plasma cells (or a light chain)
+  saw the stale OMOP verdict until they edited something else. The refresh now
+  re-derives `meets_slim` from the record's final inputs whenever a SLiM input
+  survives the refresh as pending, exactly as a direct edit does.
+  `DERIVATION_VERSION` 34; re-derive stale records with
+  `backfill_patient_records` (the cohort is records whose `user_edited_fields`
+  names a SLiM input), comparing `meets_slim` with `preview_rederivation`
+  first.
+- **A `bulk_update` batch releases the keys it changes before writing any
+  group (#2709)** — the endpoint applies one `UPDATE` per patched column set,
+  so a key transfer between two rows (clear on one, set on another) failed with
+  409 whenever the destination group happened to run first. The rows are
+  locked and validated as before; the keys the batch changes are then cleared
+  in the same transaction before the groups are written, so the transfer no
+  longer depends on row or group order. Only a row that holds a key is
+  released, so stamping unkeyed rows writes each row once.
+- **The eligibility benchmark reads stage and the receptors the way their
+  extractors do, and the coded labs by their effective code (#2708)** — the number subqueries matched
+  `concept_code OR source_value`, so a row whose LOINC concept names a
+  different analyte was read through its source value (a creatinine concept
+  with an AST source value reported AST); they now use the effective-code
+  precedence of the paired labs, and creatinine clearance, AST and ALT take
+  their accepted codes from `resolve_lab_code_fields()`. `stage` follows
+  `_get_staging_data`: R-ISS before ISS, Measurement before Observation,
+  concept-coded rows before source-only ones, the first row with a usable
+  answer (not empty, not a boolean RECIST result), no entered-in-error or
+  provisional rows, and the reviewed stage label. HER2, ER and PR follow
+  `_first_by_code`: concept code only, the newest real row, its answer concept
+  before its string before its source value. The benchmark times the two reads
+  and does not compare values; the fields it still reads differently (age,
+  disease, performance scores, lab row selection and display-name labs,
+  cleared history, the stage's uncoded fallbacks and source units,
+  record-level overrides) are listed in the command's
+  docstring and stay in #2708.
+- **A row-level write cannot take another row's `source_record_key`, and the
+  key field no longer trims (#2484)** — `PATCH /api/v1/measurements/<pk>/` and
+  the observation equivalent skipped DRF's uniqueness validator so the keyed
+  upsert could match by key, but the row-level path answered a 500 when it hit
+  the `(person, source_record_key)` index. The index violation is now
+  translated to 409, so a move onto another row's key answers 409 rather than
+  500, including when a concurrent write takes the key first. The key field is
+  declared with `trim_whitespace=False`, so a padded key is refused instead of
+  being trimmed into a valid one that silently targets an existing row; the
+  bulk ingest shares the field, so a padded key there now fails the batch with
+  400 rather than being trimmed.
+- **A keyed row no longer hides an unkeyed copy of the same reading (#2483)** —
+  attribution narrowing could keep only the keyed row for a content key, so the
+  keyed fallback saw no unkeyed candidate and the replay inserted a duplicate.
+  The fallback now reads the unkeyed candidates captured before the narrowing,
+  and still counts their distinct attributions to decide ambiguity.
+- **The eligibility benchmark reads lab pairs with the derivation's range gate
+  (#2475)** — `benchmark_trial_eligibility` converted a paired lab value but
+  never applied the canonical column's range, so a negative or
+  out-of-column value came back as a number while the derivation treats it as
+  no evidence. The five paired fields (hemoglobin, creatinine, albumin, serum
+  calcium, total bilirubin) now apply the same `*_canonical_in_range` predicate
+  after conversion, and their measurement query names a row the way
+  `_measurement_code` names the coded representation: a LOINC-shaped concept
+  code wins over the source value, so a molar 59260-0 row carrying a 718-7
+  source value is no longer read as g/dL hemoglobin. The paired fields and the
+  ANC/platelet counts take their accepted codes from
+  `resolve_lab_code_fields()`, the curation tables the derivation itself reads,
+  so a curator-approved alias is not dropped for a hardcoded list; WBC keeps
+  its single code because its derivation path converts only `6690-2`. The
+  display-name and legacy-name read paths, the number/text builders and the
+  person-scoped resolution remain approximations and are tracked in #2708.
+  Read-only command: `PatientRecord` and `DERIVATION_VERSION` are unchanged.
+- **A zero unit concept is not a unit on the lab-results summary (#2481)** —
+  the summary SQL joined `concept` on `unit_concept_id` unconditionally, so a
+  result whose `unit_concept_id` is OMOP's concept 0 ("No matching concept")
+  printed that placeholder as its unit ("13.2 No matching concept"), and a
+  configured canonical unit could not convert against it. The join now skips
+  concept 0, so a result with no reported unit text shows no unit on the
+  summary and the same conversion warning as the values and measurement-detail
+  endpoints, which already read such a row as unitless.
+- **Acronym fields carry their reviewed labels in the shared form (#2652)** —
+  `capitalize()` only upper-cases the first character, so the shared-form
+  descriptor served to CB and Trial Details (`X-Patient-Form: 1`) read "Sct
+  eligibility", "Transformed to dlbcl", "Pd l1 assay", "Hba1c percent", "Flipi
+  score", "Esr", "Pt seconds", "No hiv status", "Genomics brca1" and about
+  sixty more. Those rows now carry the reviewed spelling (SCT, DLBCL, PD-L1,
+  eGFR, HbA1c, FLIPI, GELF, HR, HRD, TNBC, BTK, BCL-2, ESR1, POD24, TP53,
+  ANC/ALC/AMC/RBC, AST/ALT, BNP, CEA, PSA, INR, PT/aPTT and their ULN ratios,
+  MRD, HER2, ECOG, BMI, VO2), the gene and cytogenetic notation the genomics
+  rows need (`Genomics BRCA1`, `Genomics t(4;14)`, `Genomics del(17p)`), or the
+  native tab's expanded wording ("Triple negative status", "Prothrombin
+  time"), plus the lab units the tabs show. Contract tests now fail when a
+  served label keeps the fallback spelling for the acronym tokens the
+  descriptor serves today and for any symbol carrying a digit, and require
+  every `genomics_*` row and every negated row to be reviewed. A reviewed unit
+  fills only entries that never project: a label table must not decide a
+  written fact's `unit_source_value`.
+- **SCT and DLBCL transformation dates carry reviewed labels (#2601)** — both
+  dates and their precision companions were missing from `FORM_LABELS`, so the
+  descriptor fell back to the verbose name through `capitalize()` and served
+  "Sct date", "Sct date precision", "Dlbcl transformation date" and "Dlbcl
+  transformation date precision". The reviewed spelling is now pinned by a
+  descriptor test.
+- **The clinician-validation block is staff-only on every descriptor (#2604)** —
+  `validated`, `validated_by`, `validation_date` and
+  `suppress_demographics_for_others` are dropped from a nonstaff caller's PATCH,
+  but only the shared-form descriptor said so; the native editor reads the plain
+  (person-scoped) one and kept offering boxes whose saves vanished. Both
+  descriptors now answer for the caller, including the `envelope=1` shape.
+- **`meets_crab` has one rule on refresh and on edit (#2480, #2482, #2485)** —
+  without an explicit 89599-5 result, a full refresh now derives CRAB with
+  `derive_meets_crab` from the record's canonical hemoglobin, calcium,
+  clearance, creatinine and bone-lesion fields, as an edit already did, instead
+  of reading its own fixed LOINCs. An approved calcium alias or a coded EHR
+  clearance sets CRAB on refresh; an old clearance no longer counts forever,
+  and a 0 mL/min clearance is a placeholder, not renal failure; eGFR no longer
+  stands in for clearance (the SME rule, CancerBot #3593, names only CrCl and
+  creatinine); only a recognised `bone_lesions` answer (Yes, Present, a count)
+  is a lesion, so "Unknown" or other text is unknown;
+  a fully negative work-up stores `False`. Creatinine is still read only when
+  no clearance is recorded (#2521), and an edit still overwrites a stated
+  89599-5 verdict (#2520). `DERIVATION_VERSION` 31.
+- **SI serum creatinine is stored in mg/dL (#2438)** — a 2160-0 or 38483-4
+  result in umol/L was stored as that many mg/dL, so a normal 80 umol/L read as
+  renal failure in CRAB, renal adequacy and matching. Derivation now converts it
+  in the same newest-result pass as hemoglobin and calcium, keeps the reported
+  pair for eGFR, and leaves the field unknown when the newest unit cannot be
+  read. `DERIVATION_VERSION` 30.
+
 - **Invented and mis-identified standard codes retired from the demo
   generators, fixtures and seeds** — an audit of every LOINC, SNOMED and
   RxNorm code the myeloma, follicular-lymphoma and breast-cancer generators,
@@ -740,6 +1144,34 @@ sleep efficiency, time awake and time in bed (#3309), Garmin sleep efficiency
   their Athena ids instead of promop's `90010xx`. The bulk importer and the
   generators share one HealthKey FHIR code system,
   `https://healthkey.ai/fhir/CodeSystem/hk-observation`.
+
+- **Computed rows offer the pencil only when a source is editable (#2244)** —
+  a computed value whose dependency chain bottoms out in fields the record does
+  not own (No Active Infection → `active_infection_status` → OMOP condition
+  facts, and the same for No Other Active Malignancies) now renders read-only
+  with the reason instead of opening a dialog with no control. The shared
+  editor walks `inputs` and alias `canonical` through a cycle guard; genuinely
+  editable chains and the cycle explanation are unchanged.
+- **Author-sensitive medication context and partial DOB (#2129)** — mapping
+  approval no longer projects pending medication attributes without reliable
+  per-attribute authorship or duplicates patient self-report as EHR. Pending
+  answers remain visible in PatientRecord/PHR. Read-only shared DOB displays
+  only the known year/month instead of placeholder date components.
+- **Native DOB pair validation (#2129)** — normalize date and precision inside
+  the existing cross-field validator, keeping PatientRecord, Person and the
+  PATCH response consistent on both legacy and v1 routes. Promoting a partial
+  DOB to a full date requires explicit day precision.
+- **cb-v2 backmerge data contracts (#2129)** — retain raw OMOP measurement
+  numbers, units and reference ranges during import and mapping repoints;
+  canonical units remain an additive read model, preserving retry identity and
+  avoiding lossy/overflowing write-time conversion. Preserve maintenance through
+  editor serialization (including omission by older clients), keep late-line
+  progression dates per line, and honor partial DOB precision in both native
+  and shared profile writers. Patient filters retain literal diagnoses and
+  support categories; family-history/risk categories do not assert patient
+  cancer. PHR names require source-vocabulary evidence rather than guessing from
+  a bare code. Seen-count existence, totals and rebuilds agree on OID aliases
+  and truncated source-code keys. No existing clinical data is rewritten.
 
 - **Wearables: file upload, upload history and delete only on your own
   record** — the three act on the signed-in person's own record, but the tab

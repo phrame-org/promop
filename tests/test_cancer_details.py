@@ -53,6 +53,17 @@ def cards(client):
     return {row['name']: row for row in response.data['cancer']}
 
 
+def test_a_cleared_receptor_fact_suppresses_the_older_value(cancers):
+    record, mine, other, _, _, client = cancers
+    fact(cancers, other, 'estrogen_receptor_status', 'Positive with low expression', on='2024-01-01')
+    fact(cancers, other, 'estrogen_receptor_status', '', on='2025-01-01',
+         value_source_value=CLEAR_VALUE)
+    data = cards(client)['Breast cancer']
+    assert 'Estrogen receptor (ER)' not in {
+        b['label'] for b in data.get('biomarkers', [])
+    }
+
+
 def test_each_cancer_gets_its_stage_subtype_and_markers_with_sources(cancers):
     record, mine, other, _, _, client = cancers
     fact(cancers, mine, 'stage', 'R-ISS II')

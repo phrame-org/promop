@@ -251,18 +251,13 @@ def _has_patient_rows(mapping):
     hospital-scoped mapping asking about its own hospital's patients. A
     vocabulary stored under its canonical id also answers for the OID the
     rows may carry; a code the mapping holds truncated answers by prefix."""
-    vocabulary = mapping.source_vocabulary_id or ''
-    rows = PatientSourceCode.objects.filter(source_vocabulary_id__in={
-        vocabulary, *[oid for oid, canonical in VOCABULARY_OID_ALIASES.items() if canonical == vocabulary]})
-    if len(mapping.source_code) >= SOURCE_CODE_MAX:
-        rows = rows.filter(source_value__startswith=mapping.source_code)
-    else:
-        rows = rows.filter(source_value=mapping.source_code)
+    from django.db.models import Exists
+    from omop_core.mapping.axis_variants import _is_truncated, _patient_rows_for
+    rows = _patient_rows_for(scoped=mapping.organization_id is not None,
+                             truncated=_is_truncated(mapping.source_code), code=mapping.source_code)
     if mapping.omop_table:
         rows = rows.filter(omop_table=mapping.omop_table)
-    if mapping.organization_id is not None:
-        rows = rows.filter(person__patient_record__organization_id=mapping.organization_id)
-    return rows.exists()
+    return SourceCodeConceptMapping.objects.filter(pk=mapping.pk).filter(Exists(rows)).exists()
 
 
 def _seen_from_rows(mapping):
@@ -1087,9 +1082,6 @@ def repoint_clinical_rows(*, mapping, old_concept_id, new_concept_id,
 
         # post_delete receivers are live, and the collapse below deletes rows.
         with suppress_patient_record_refresh():
-            # Snapshot PKs before the concept update: the lazy queryset filters
-            # on old_concept_id, so after .update() it would find zero rows.
-            repointed_pks = set(qs.values_list('pk', flat=True)) if model is Measurement else None
             # Rows a proposal wrote are provisional until this approval says
             # otherwise. They keep their confidence through the collapses so a
             # real twin outranks them, and lose it once those are settled.
@@ -1104,52 +1096,18 @@ def repoint_clinical_rows(*, mapping, old_concept_id, new_concept_id,
                 organization_id=mapping.organization_id,
             )
 
-            # Not for a variant approval (units set): the variant has no
-            # curated unit of its own, and the mapping's was chosen for the
-            # mapping's LOINC, not the variant's (#2157).
-            if units is None:
-                _normalize_moved_measurements(
-                    model, concept_col, source_col, match, mapping,
-                    repointed_pks, new_concept_id, person_ids, result)
             if provisional_pks:
                 result['rows_promoted'] = _promote_rows(
                     model, provisional_pks, concept_col, new_concept_id)
 
     logger.info(
         'Mapping %s: re-pointed %s %s row(s) from concept %s to %s '
-        '(%s collapsed, %s normalized, %s patient record(s) marked stale).',
+        '(%s collapsed, %s patient record(s) marked stale).',
         mapping.id, result['rows_updated'], table, old_concept_id,
         new_concept_id, result['rows_collapsed'],
-        result.get('rows_normalized', 0), result['persons_marked_stale'],
+        result['persons_marked_stale'],
     )
     return result
-
-
-def _normalize_moved_measurements(model, concept_col, source_col, match, mapping,
-                                  pks, concept_id, person_ids, result,
-                                  only_provisional=False):
-    """Normalize units on moved Measurement rows (#2088) to the mapping's curated unit.
-
-    The savepoint keeps a failed conversion from undoing the move.
-    """
-    if not pks:
-        return
-    try:
-        from omop_core.services.canonical_units import normalize_measurement_units
-        with transaction.atomic():
-            norm_qs = model.objects.filter(pk__in=pks)
-            result['rows_normalized'] = normalize_measurement_units(norm_qs, mapping)
-            # Re-collapse: one result reported in two units (1 g/L and
-            # 100 mg/dL) is one value once both are converted.
-            if result['rows_normalized']:
-                result['rows_collapsed'] += _collapse_duplicates(
-                    model, concept_col, source_col, match,
-                    concept_id, person_ids,
-                    organization_id=mapping.organization_id,
-                    only_provisional=only_provisional,
-                )
-    except Exception:
-        logger.exception('Unit normalization failed for mapping %s', mapping.id)
 
 
 # --------------------------------------------------------------------------
@@ -1193,10 +1151,9 @@ def promote_provisional_rows(*, mapping, person_id=None):
     nothing to do when the two are the same, which is exactly the case where a
     curator agrees with the proposal. The provisional rows at the destination
     become real here: a provisional duplicate of a real row is folded into it
-    first (a real row is never deleted), units are normalised as a re-point
-    would, and the confidence is cleared last. A person whose code also arrived
-    under a system with no approval to this destination keeps theirs
-    provisional (:func:`_persons_coded_elsewhere`).
+    first (a real row is never deleted) and the confidence is cleared last. A
+    person whose code also arrived under a system with no approval to this
+    destination keeps theirs provisional (:func:`_persons_coded_elsewhere`).
 
     *person_id* limits it to one patient, for an approval saved from that
     patient's page (#2791); the others are promoted when Generate OMOP next
@@ -1241,10 +1198,6 @@ def promote_provisional_rows(*, mapping, person_id=None):
             result['rows_collapsed'] = _collapse_duplicates(
                 model, concept_col, source_col, match, concept_id, person_ids,
                 organization_id=mapping.organization_id, only_provisional=True)
-            _normalize_moved_measurements(
-                model, concept_col, source_col, match, mapping,
-                pks if model is Measurement else None, concept_id, person_ids, result,
-                only_provisional=True)
             result['rows_promoted'] = _promote_rows(model, pks, concept_col, concept_id)
     logger.info('Mapping %s: promoted %s provisional row(s) (%s collapsed).',
                 mapping.id, result['rows_promoted'], result['rows_collapsed'])
@@ -1398,7 +1351,8 @@ def _collapse_duplicates(model, concept_col, source_col, match,
     path, not just (person, date). Measurement and Observation carry more of it
     on purpose: a patient legitimately has several distinct results for one
     analyte on one day, and keying on the date alone would delete real results
-    rather than dedupe a re-point.
+    rather than dedupe a re-point. Within one key the approved row survives over
+    a provisional one, whatever the pk order (#2584).
     """
     identity_cols = _COLLAPSE_IDENTITY[concept_col]
     pk_col = model._meta.pk.name
@@ -1414,7 +1368,10 @@ def _collapse_duplicates(model, concept_col, source_col, match,
     # equal standing the earliest wins, as before.
     rows = (
         with_attribution(candidates)
-        .order_by(F('confidence').asc(nulls_first=True), pk_col)
+        # Real rows (no confidence) first; among rows of equal standing the
+        # earliest, whatever their confidence values (#2584).
+        .order_by(Case(When(confidence__isnull=True, then=0), default=1,
+                       output_field=IntegerField()), pk_col)
         .values_list(pk_col, 'confidence', ATTRIBUTION, 'person_id', *identity_cols)
     )
 
@@ -1799,12 +1756,6 @@ def _resolve_groups(person, source_values, omop_tables, person_ids_touched):
 
             with transaction.atomic():
                 with suppress_patient_record_refresh():
-                    # Snapshot PKs before the concept update: the lazy queryset
-                    # filters on unresolved_q, so after .update() it finds zero.
-                    resolved_pks = (
-                        set(rows_to_update.values_list('pk', flat=True))
-                        if model is Measurement else None
-                    )
                     # Kept through the collapse so a real twin outranks them.
                     provisional_pks = (
                         set(rows_to_update.filter(confidence__isnull=False)
@@ -1816,24 +1767,6 @@ def _resolve_groups(person, source_values, omop_tables, person_ids_touched):
                         _collapse_duplicates(
                             model, concept_col, source_col, Q(**{source_col: sv}),
                             target_concept_id, {person.person_id}, only_provisional=True)
-                    # Normalize units on resolved Measurement rows (#2088).
-                    # Wrapped in a savepoint and try/except so a normalization
-                    # failure does not roll back the concept update or abort
-                    # resolution for remaining groups.
-                    if resolved_pks:
-                        try:
-                            from omop_core.services.canonical_units import (
-                                normalize_measurement_units,
-                            )
-                            norm_qs = model.objects.filter(pk__in=resolved_pks)
-                            with transaction.atomic():
-                                normalize_measurement_units(norm_qs, mapping)
-                        except Exception:
-                            logger.exception(
-                                'Unit normalization failed for %s (mapping %s)',
-                                sv, mapping.id,
-                            )
-                    if provisional_pks:
                         _promote_rows(model, provisional_pks, concept_col, target_concept_id)
                 person_ids_touched.add(person.person_id)
                 resolved += count

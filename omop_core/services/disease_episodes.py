@@ -94,18 +94,28 @@ def find_disease_episode(person, slug: str) -> Episode | None:
     ).first()
 
 
-def disease_keys_on_record(person) -> set[str]:
-    """The cancers (any diagnosis, in key form) the person's record names."""
+def condition_names_on_record(person) -> set[str]:
+    """The raw diagnosis names on the person's accepted conditions."""
     from omop_core.services.patient_record_service import _usable_concept_name
 
-    keys = set()
     rows = ConditionOccurrence.objects.filter(
         person=person, is_erroneous=False, confidence__isnull=True,
     ).select_related('condition_concept')
-    for row in rows:
-        name = (_usable_concept_name(row.condition_concept) if row.condition_concept_id else None) \
-            or row.condition_source_value
-        if name:
+    return {
+        (_usable_concept_name(row.condition_concept) if row.condition_concept_id else None)
+        or row.condition_source_value
+        for row in rows
+    } - {None, ''}
+
+
+def disease_keys_on_record(person) -> set[str]:
+    """The cancers (any diagnosis, in key form) the person's record names."""
+    from omop_core.services.patient_record_service import canonical_disease_names
+
+    names = condition_names_on_record(person)
+    keys = set()
+    with canonical_disease_names(names):
+        for name in names:
             keys.add(disease_key(disease_slug(name)))
     return keys
 
@@ -273,6 +283,12 @@ def lines_by_disease(person) -> list[dict]:
         legacy = {key[1]: value for key, value in observations.items() if key[0] is None} if (
             owner(line) == (primary.episode_id if primary else None)) else {}
         values = {**legacy, **own}
+        raw_mrd = values.get(f'LOT-{n}-mrd-status')
+        try:
+            from omop_core.services.mrd_status import normalize_mrd_status
+            mrd_status = normalize_mrd_status(raw_mrd)
+        except ValueError:
+            mrd_status = None
         return {
             'episode_id': line.episode_id,
             'line': n,
@@ -280,6 +296,7 @@ def lines_by_disease(person) -> list[dict]:
             'start_date': line.episode_start_date,
             'end_date': line.episode_end_date,
             'outcome': values.get(f'LOT-{n}-outcome'),
+            'mrd_status': mrd_status,
             'intent': values.get(f'LOT-{n}-intent'),
             'discontinuation_reason': values.get(f'LOT-{n}-discontinuation'),
         }

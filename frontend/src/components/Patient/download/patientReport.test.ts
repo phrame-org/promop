@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildPatientReport, formatValue, ageFrom, type ReportExtras } from './patientReport';
+import { answerLabelsFrom, buildPatientReport, formatValue, ageFrom, type ReportExtras } from './patientReport';
 import { renderReportPdf } from './renderReportPdf';
 import { textWidth, toWinAnsi, wrapText } from './pdfWriter';
 import { formatShortDate } from '@/lib/format';
@@ -29,6 +29,15 @@ describe('formatValue', () => {
     expect(formatValue('2024-03-05')).toBe(formatShortDate('2024-03-05'));
   });
 
+  it('prints the reviewed answer wording a boolean carries (#2640)', () => {
+    const labels = { true: 'HIV Positive', false: 'No HIV' };
+    expect(formatValue(true, labels)).toBe('HIV Positive');
+    expect(formatValue(false, labels)).toBe('No HIV');
+    // One side reviewed, the other still generic.
+    expect(formatValue(true, { false: 'No HIV' })).toBe('Yes');
+    expect(formatValue(false, { false: 'No HIV' })).toBe('No HIV');
+  });
+
   it('computes age on the report date', () => {
     expect(ageFrom('1980-10-22', new Date('2026-10-21T00:00:00Z'))).toBe(45);
     expect(ageFrom('1980-10-21', new Date('2026-10-21T00:00:00Z'))).toBe(46);
@@ -37,16 +46,48 @@ describe('formatValue', () => {
 });
 
 describe('buildPatientReport', () => {
+  it('uses the descriptor answer labels for a boolean, and Yes/No without them (#2640)', () => {
+    const reviewed = build(
+      { hiv_status: true },
+      { answerLabels: { hiv_status: { true: 'HIV Positive', false: 'No HIV' } } },
+    );
+    expect(section(reviewed, 'General', 'Infection Status')?.fields).toEqual([
+      { label: 'HIV status', value: 'HIV Positive' },
+    ]);
+
+    const negative = build({ hiv_status: false });
+    expect(section(negative, 'General', 'Infection Status')?.fields).toEqual([
+      { label: 'HIV status', value: 'No' },
+    ]);
+  });
+
+  it('collects only the fields that carry reviewed answer wording', () => {
+    expect(answerLabelsFrom({
+      hiv_status: { answer_labels: { true: 'HIV Positive', false: 'No HIV' } },
+      weight: { answer_labels: undefined },
+      bmi: {},
+    })).toEqual({ hiv_status: { true: 'HIV Positive', false: 'No HIV' } });
+  });
+
   it('uses the tab labels and sections, and leaves out empty fields', () => {
     const report = build({ date_of_birth: '1980-01-02', weight: 61.5, hemoglobin_g_dl: 12.1, smoking_status: '' });
     expect(report.tabs.map((t) => t.title)).toEqual(['General', 'Treatment', 'Labs', 'Genomics', 'Behavior', 'Wearables']);
     expect(section(report, 'General', 'Physical Measurements')?.fields).toEqual([{ label: 'Weight (kg)', value: '61.5' }]);
     expect(section(report, 'Labs', 'Blood Counts')?.fields).toEqual([{ label: 'Hemoglobin (g/dL)', value: '12.1' }]);
+    // An omitted key is out of scope: no tri-state row appears for this record.
     expect(tab(report, 'Behavior')?.sections).toEqual([]);
     expect(section(report, 'General', 'Patient Details')?.fields).toEqual([
       { label: 'Patient Name', value: 'Ada Lovelace' },
       { label: 'Date of Birth', value: formatShortDate('1980-01-02') },
       { label: 'Age', value: '46' },
+    ]);
+  });
+
+  it('prints the unit the record holds, not the label’s default (#2610 review)', () => {
+    const report = build({ weight: 180, weight_units: 'lb', height: 70, height_units: 'in' });
+    expect(section(report, 'General', 'Physical Measurements')?.fields).toEqual([
+      { label: 'Weight (lb)', value: '180' },
+      { label: 'Height (in)', value: '70' },
     ]);
   });
 
@@ -84,9 +125,23 @@ describe('buildPatientReport', () => {
         { line: 1, regimen: 'VRd', start_date: '2023-01-01', end_date: '2023-12-01', outcome: 'VGPR' },
       ],
     });
-    const rows = section(report, 'Treatment', 'Lines of Therapy')!.table!.rows;
+    const table = section(report, 'Treatment', 'Lines of Therapy')!.table!;
+    const rows = table.rows;
+    expect(table.columns).toContain('MRD');
     expect(rows.map((r) => r.slice(0, 2))).toEqual([['1', 'VRd'], ['2', 'KRd']]);
     expect(rows[1][4]).toBe('Present');
+  });
+
+  it('prints per-line MRD status beside the outcome', () => {
+    const report = build({
+      lines_of_therapy: [
+        { line: 1, regimen: 'VRd', start_date: '2023-01-01', outcome: 'CR', mrd_status: 'negative' },
+      ],
+    });
+    const table = section(report, 'Treatment', 'Lines of Therapy')!.table!;
+    const mrd = table.columns.indexOf('MRD');
+    expect(mrd).toBeGreaterThan(-1);
+    expect(table.rows[0][mrd]).toBe('Negative');
   });
 
   it('says when a list could not be loaded rather than leaving it out', () => {
@@ -187,5 +242,85 @@ describe('renderReportPdf', () => {
     expect(pdf).toContain(`(Page ${pages} of ${pages}) Tj`);
     // The table header repeats on the page the table continues onto.
     expect(pdf.split('(REGIMEN) Tj').length - 1).toBeGreaterThan(1);
+  });
+});
+
+
+describe('tri-state answers (#2830)', () => {
+  const rowsOf = (report: ReturnType<typeof build>) =>
+    report.tabs.flatMap((t) => t.sections).flatMap((s) => s.fields ?? []);
+
+  it('prints an explicit Unknown instead of dropping the row', () => {
+    const report = build({
+      pulmonary_function_test_result: null,
+      bone_imaging_result: null,
+      pregnancy_test_result: null,
+    });
+    const rows = rowsOf(report);
+
+    for (const label of ['Pulmonary Function Test Done', 'Bone Imaging Performed',
+      'Negative Pregnancy Test Result']) {
+      expect(rows.find((row) => row.label === label)?.value, label).toBe('Unknown');
+    }
+  });
+
+  it('still prints Yes and No', () => {
+    const report = build({ pulmonary_function_test_result: true, bone_imaging_result: false });
+    const rows = rowsOf(report);
+
+    expect(rows.find((r) => r.label === 'Pulmonary Function Test Done')?.value).toBe('Yes');
+    expect(rows.find((r) => r.label === 'Bone Imaging Performed')?.value).toBe('No');
+  });
+
+  it('prints Unknown for a myeloma-related tri-state answer', () => {
+    const report = build({ disease: 'Multiple Myeloma', mgus: null },
+      { diseaseType: 'myeloma' });
+    const section = tab(report, 'Disease')!.sections
+      .find((s) => s.title === 'Myeloma Related Disorders')!;
+
+    expect(section.fields).toEqual([{ label: 'MGUS', value: 'Unknown' }]);
+  });
+
+  it.each([
+    ['Meets CRAB Criteria', 'meets_crab'],
+    ['Meets SLiM Criteria', 'meets_slim'],
+  ])('prints Insufficient information for an unassessed %s verdict', (label, field) => {
+    const report = build({ disease: 'Multiple Myeloma', [field]: null },
+      { diseaseType: 'myeloma' });
+    const rows = rowsOf(report);
+
+    expect(rows.find((r) => r.label === label)?.value)
+      .toBe('Insufficient information');
+  });
+
+  it.each([
+    ['Meets CRAB Criteria', 'meets_crab'],
+    ['Meets SLiM Criteria', 'meets_slim'],
+  ])('keeps Yes and No for an assessed %s verdict', (label, field) => {
+    const yes = rowsOf(build({ disease: 'Multiple Myeloma', [field]: true },
+      { diseaseType: 'myeloma' }));
+    const no = rowsOf(build({ disease: 'Multiple Myeloma', [field]: false },
+      { diseaseType: 'myeloma' }));
+
+    expect(yes.find((r) => r.label === label)?.value).toBe('Yes');
+    expect(no.find((r) => r.label === label)?.value).toBe('No');
+  });
+
+  it('omits an unassessed verdict key the record does not carry', () => {
+    const rows = rowsOf(build({ disease: 'Multiple Myeloma' }, { diseaseType: 'myeloma' }));
+
+    expect(rows.some((r) => r.label === 'Meets CRAB Criteria'
+      || r.label === 'Meets SLiM Criteria')).toBe(false);
+  });
+
+  it('omits a tri-state answer the record does not carry at all', () => {
+    expect(rowsOf(build({})).some((r) => r.label === 'MGUS')).toBe(false);
+  });
+
+  it('never turns another empty field into Unknown', () => {
+    const report = build({ smoking_status: null, pack_years: null });
+    const rows = rowsOf(report);
+
+    expect(rows.some((r) => r.label === 'Smoking Status' || r.label === 'Pack Years (if applicable)')).toBe(false);
   });
 });

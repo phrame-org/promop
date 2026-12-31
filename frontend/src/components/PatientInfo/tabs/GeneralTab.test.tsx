@@ -6,10 +6,13 @@
  * writable and the rest are refused for three different reasons, so this is the
  * tab where "render what the server says" has to mean more than one thing.
  */
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { vi, describe, it, expect, beforeEach } from 'vitest';
 import GeneralTab from './GeneralTab';
 import { __resetWritableFieldsCache } from '@/hooks/useWritableFields';
+import { PatientFormContext } from '@/federation/PatientFormContext';
+import { PatientFormStore } from '@/federation/patientFormStore';
+import type { AxiosInstance } from 'axios';
 
 const mockGet = vi.fn();
 vi.mock('@/api/axios', () => ({
@@ -36,7 +39,7 @@ vi.mock('@/hooks/useAuth', () => ({
 
 const measurement = (code: string) => ({
   kind: 'direct', writable: true, target: 'patient_record',
-  value_kind: 'number',
+  value_kind: 'number', dated: true,
   projection: {
     omop_table: 'measurement', concept_id: 1, code,
     type_concept_id: 32856, source_value: code,
@@ -53,9 +56,18 @@ const DESCRIPTORS: Record<string, unknown> = {
               { value: 'Unknown', code: 'UNK' }],
   },
   race: {
-    kind: 'profile', writable: true, target: 'person', payload_field: 'race',
+    kind: 'direct', writable: true, target: 'patient_record',
+    projection_target: 'person', person_field: 'race', payload_field: 'race',
     value_kind: 'string',
-    options: [{ value: 'Asian', code: '2028-9' }, { value: 'White', code: '2106-3' }],
+    options: [
+      { value: 'Asian', code: '2028-9' }, { value: 'White', code: '2106-3' },
+      { value: 'Other Race' },
+    ],
+  },
+  race_other_detail: {
+    kind: 'direct', writable: true, target: 'patient_record',
+    projection_target: 'person', person_field: 'race_other_detail',
+    payload_field: 'race_other_detail', value_kind: 'string',
   },
   email: { kind: 'profile', writable: true, target: 'person', payload_field: 'email', value_kind: 'string' },
   city: { kind: 'profile', writable: true, target: 'person', payload_field: 'city', value_kind: 'string' },
@@ -68,9 +80,23 @@ const DESCRIPTORS: Record<string, unknown> = {
   height: measurement('8302-2'),
   systolic_blood_pressure: measurement('8480-6'),
   ecog_performance_status: measurement('89247-1'),
+  // The day belongs to the score's fact (#2996/#2997): read-only, with the
+  // control that does set it named in the reason.
+  ecog_assessment_date: {
+    kind: 'computed', writable: false, inputs: ['ecog_performance_status'],
+    reason: 'Date of the ECOG result. Set it with the Result date when you save the score.',
+  },
   bmi: {
     kind: 'computed', writable: false, inputs: ['height', 'weight'],
     reason: 'Computed from height, weight.',
+  },
+  hepatic_adequacy_status: {
+    kind: 'direct', writable: true, target: 'patient_record',
+    value_kind: 'boolean', tri_state: true,
+  },
+  haematological_adequacy_status: {
+    kind: 'direct', writable: true, target: 'patient_record',
+    value_kind: 'boolean', tri_state: true,
   },
   disease: {
     kind: 'unmapped', writable: false, group: 'needs-concept-set',
@@ -79,6 +105,17 @@ const DESCRIPTORS: Record<string, unknown> = {
   hiv_status: {
     kind: 'unmapped', writable: false, group: 'needs-concept-set',
     reason: 'No concept set assigned yet.',
+    answer_labels: { true: 'HIV Positive', false: 'No HIV' },
+  },
+  hepatitis_b_status: {
+    kind: 'unmapped', writable: false, group: 'needs-concept-set',
+    reason: 'No concept set assigned yet.',
+    answer_labels: { true: 'Hepatitis B Positive', false: 'No Hepatitis B' },
+  },
+  hepatitis_c_status: {
+    kind: 'unmapped', writable: false, group: 'needs-concept-set',
+    reason: 'No concept set assigned yet.',
+    answer_labels: { true: 'Hepatitis C Positive', false: 'No Hepatitis C' },
   },
   // Written directly to PatientRecord until a concept is curated.
   disease_management: { kind: 'direct', writable: true, target: 'patient_record', value_kind: 'string' },
@@ -96,22 +133,102 @@ function renderTab(
   formData: Record<string, unknown> = {},
   onChange: (field: string, value: unknown) => void = vi.fn(),
   showCoordinates = true,
+  patientMode = false,
 ) {
-  return render(
-    <GeneralTab
-      formData={formData}
-      onChange={onChange}
-      editedName="Alishia Howell"
-      onNameChange={vi.fn()}
-      onZipcodeChange={vi.fn()}
-      showCoordinates={showCoordinates}
-    />,
-  );
+  return act(async () => {
+    render(
+      <GeneralTab
+        formData={formData}
+        onChange={onChange}
+        editedName="Alishia Howell"
+        onNameChange={vi.fn()}
+        onZipcodeChange={vi.fn()}
+        showCoordinates={showCoordinates}
+        patientMode={patientMode}
+      />,
+    );
+  });
 }
 
 describe('GeneralTab', () => {
+  it('keeps all three current Infection Status labels in the shared editor', async () => {
+    const fields = {
+      hiv_status: { label: 'Hiv status', writable: true, target: 'patient_record', control: 'boolean', value_kind: 'boolean' },
+      hepatitis_b_status: { label: 'Hepatitis b status', writable: true, target: 'patient_record', control: 'boolean', value_kind: 'boolean' },
+      hepatitis_c_status: { label: 'Hepatitis c status', writable: true, target: 'patient_record', control: 'boolean', value_kind: 'boolean' },
+    };
+    const client = {
+      get: vi.fn(async (url: string) => url.endsWith('/patient-info/me/')
+        ? { data: { patient_info: { person_id: 12 }, write_enabled: true } }
+        : { data: fields }),
+      patch: vi.fn(),
+    } as unknown as AxiosInstance;
+    const store = new PatientFormStore(client, '/api');
+    await store.load();
+
+    await act(async () => {
+      render(
+        <PatientFormContext.Provider value={store}>
+          <GeneralTab
+            formData={{ person_id: 12 }} onChange={vi.fn()} editedName="Patient"
+            onNameChange={vi.fn()} onZipcodeChange={vi.fn()}
+          />
+        </PatientFormContext.Provider>,
+      );
+    });
+    // The row asks the question; the answers name the fact (#2608). A row
+    // labelled "HIV Positive" would render "HIV Positive: HIV Positive".
+    for (const label of [
+      'HIV status', 'Hepatitis B status', 'Hepatitis C status',
+    ]) {
+      expect(screen.getByText(new RegExp(`^${label}:?$`))).toBeVisible();
+    }
+    for (const label of [
+      'Hiv status', 'Hepatitis b status', 'Hepatitis c status',
+    ]) {
+      expect(screen.queryByText(label)).not.toBeInTheDocument();
+    }
+  });
+
+  // cancerbot#6155: adequacy is assessed by the trial investigator, so the
+  // tab does not ask for it, even when an answer is stored.
+  it('does not render the organ-function answers', async () => {
+    await renderTab({ hepatic_adequacy_status: false, haematological_adequacy_status: true });
+    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+    expect(await screen.findByText('Clinical Summary')).toBeVisible();
+
+    expect(screen.queryByText('Organ Function')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Hepatic adequacy')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Haematological adequacy')).not.toBeInTheDocument();
+  });
+
+  it('shows Please specify only when race is Other Race', async () => {
+    await renderTab({ race: 'Other Race', race_other_detail: 'Anyvak' });
+    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+
+    expect(await screen.findByRole('textbox', { name: 'Please specify' })).toHaveValue('Anyvak');
+  });
+
+  it('hides Please specify for another race', async () => {
+    await renderTab({ race: 'White', race_other_detail: 'Anyvak' });
+    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+
+    expect(screen.queryByRole('textbox', { name: 'Please specify' })).not.toBeInTheDocument();
+  });
+
+  it('reports the free-text race detail', async () => {
+    const onChange = vi.fn();
+    await renderTab({ race: 'Other Race', race_other_detail: 'Anyvak' }, onChange);
+    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+
+    fireEvent.change(screen.getByRole('textbox', { name: 'Please specify' }), {
+      target: { value: 'Another detail' },
+    });
+    expect(onChange).toHaveBeenCalledWith('race_other_detail', 'Another detail');
+  });
+
   it('fetches the descriptor', async () => {
-    renderTab();
+    await renderTab();
     await waitFor(() =>
       expect(mockGet).toHaveBeenCalledWith(
         '/v1/patient-records/writable-fields/',
@@ -123,7 +240,7 @@ describe('GeneralTab', () => {
   it('offers a result date for a measurement but not for a Person attribute', async () => {
     // A measurement is an event and needs a date. Gender is not, and offering
     // one would suggest the record keeps a history of it.
-    renderTab({ weight: 70, gender: 'Female' });
+    await renderTab({ weight: 70, gender: 'Female' });
     await waitFor(() => expect(mockGet).toHaveBeenCalled());
 
     const dates = screen.getAllByLabelText('Result date');
@@ -137,11 +254,24 @@ describe('GeneralTab', () => {
     expect(dates).toHaveLength(measurements.length);
   });
 
+  it('sends a value edit without a date unless the user picked one (#2454)', async () => {
+    const onChange = vi.fn();
+    await renderTab({ weight: 70 }, onChange);
+    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+
+    fireEvent.change(screen.getByDisplayValue('70'), { target: { value: '72' } });
+    expect(onChange).toHaveBeenCalledWith('weight', 72);
+
+    fireEvent.change(document.getElementById('weight-date')!,
+      { target: { value: '2026-10-01' } });
+    expect(onChange).toHaveBeenLastCalledWith('weight', 70, '2026-10-01');
+  });
+
   it('renders a writable Person attribute as an editable control', async () => {
     // Gender carries curated options from the descriptor, and GeneralTab passes
     // no local list of its own -- the server's set is the only source. Which set
     // wins when both exist is covered in ClinicalField.test.tsx.
-    renderTab({ gender: 'Female' });
+    await renderTab({ gender: 'Female' });
     await waitFor(() => expect(mockGet).toHaveBeenCalled());
 
     expect(screen.getByText('Female')).toBeInTheDocument();
@@ -149,7 +279,7 @@ describe('GeneralTab', () => {
   });
 
   it('shows how the cancer is managed, how it is today and where care happens, as editable choices', async () => {
-    renderTab({ disease_management: 'Maintenance treatment', disease_status: 'In remission', care_setting: 'Local clinic' });
+    await renderTab({ disease_management: 'Maintenance treatment', disease_status: 'In remission', care_setting: 'Local clinic' });
     await waitFor(() => expect(mockGet).toHaveBeenCalled());
 
     expect(screen.getByText('Disease Management')).toBeInTheDocument();
@@ -163,7 +293,7 @@ describe('GeneralTab', () => {
 
   it('offers the patient-facing choices for how the cancer is managed, and reports the one picked', async () => {
     const onChange = vi.fn();
-    renderTab({}, onChange);
+    await renderTab({}, onChange);
     await waitFor(() => expect(mockGet).toHaveBeenCalled());
 
     const box = screen.getByText('Disease Management').closest('div')!.parentElement!;
@@ -183,7 +313,7 @@ describe('GeneralTab', () => {
 
   it('renders date of birth as an editable calendar control', async () => {
     const onChange = vi.fn();
-    renderTab({ date_of_birth: '1970-01-01' }, onChange);
+    await renderTab({ date_of_birth: '1970-01-01' }, onChange);
     await waitFor(() => expect(mockGet).toHaveBeenCalled());
 
     const input = screen.getByText('Date of Birth').parentElement?.parentElement
@@ -198,39 +328,64 @@ describe('GeneralTab', () => {
   });
 
   it('explains a computed field rather than offering it', async () => {
-    renderTab({ bmi: 24.2, height: 170, weight: 70 });
+    await renderTab({ bmi: 24.2, height: 170, weight: 70 });
     await waitFor(() => expect(mockGet).toHaveBeenCalled());
 
     expect(screen.getByTestId('reason-bmi')).toHaveTextContent(/computed from/i);
   });
 
+  it('shows the ECOG assessment date read-only and names the control that sets it', async () => {
+    // #2997: the day follows the score's fact, so the input invited an edit the
+    // next save replaced. The value stays visible; the way to date a score is
+    // the Result date on the score itself.
+    await renderTab({ ecog_performance_status: '1', ecog_assessment_date: '2026-10-15' });
+    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+
+    const input = screen.getByLabelText('ECOG Assessment Date') as HTMLInputElement;
+    expect(input).toBeDisabled();
+    expect(input).toHaveValue('2026-10-15');
+    expect(screen.getByTestId('reason-ecog_assessment_date')).toHaveTextContent(/Result date/i);
+  });
+
   it('keeps disease attributes on the Disease tab rather than duplicating editors', async () => {
     // Twelve of the thirty are unmapped. They were selects and text boxes that
     // returned 405 on every save.
-    renderTab({ disease: 'Multiple Myeloma', stage: 'III', histologic_type: 'Plasma cell myeloma', hiv_status: false });
+    await renderTab({ disease: 'Multiple Myeloma', stage: 'III', histologic_type: 'Plasma cell myeloma', hiv_status: false });
     await waitFor(() => expect(mockGet).toHaveBeenCalled());
 
-    expect(screen.queryByLabelText('Disease')).not.toBeInTheDocument();
-    expect(screen.queryByLabelText('Stage')).not.toBeInTheDocument();
-    expect(screen.queryByLabelText('Histologic Type')).not.toBeInTheDocument();
+    // The controls now carry accessible names, so "not found by label" is no
+    // longer the right question: none of them may be an *editable* duplicate.
+    for (const label of ['Disease', 'Stage', 'Histologic Type']) {
+      for (const control of screen.queryAllByLabelText(label)) {
+        expect(control).toBeDisabled();
+      }
+    }
     expect(screen.getByTestId('reason-hiv_status')).toBeInTheDocument();
   });
 
-  it('shows viral status with positive labels only', async () => {
-    renderTab({ hiv_status: false, hepatitis_b_status: true, hepatitis_c_status: null });
+  it('answers each viral status with its own pair and never a second row (#5601)', async () => {
+    await renderTab({ hiv_status: false, hepatitis_b_status: true, hepatitis_c_status: null });
     await waitFor(() => expect(mockGet).toHaveBeenCalled());
-    for (const label of ['HIV Positive', 'Hepatitis B Positive', 'Hepatitis C Positive']) {
-      expect(screen.getByText(label)).toBeInTheDocument();
+    // One row per condition, and the answers name the fact: the row label is a
+    // question, the selected value is the reviewed wording (#2608).
+    for (const label of ['HIV status', 'Hepatitis B status', 'Hepatitis C status']) {
+      expect(screen.getAllByText(label).length).toBeGreaterThan(0);
     }
-    for (const label of ['No HIV', 'No Hepatitis B', 'No Hepatitis C']) {
-      expect(screen.queryByText(label)).not.toBeInTheDocument();
-    }
+    expect(screen.getAllByText('Hepatitis B Positive').length).toBeGreaterThan(0);
+    const section = screen.getByText('Infection Status').closest('div')?.parentElement;
+    expect(section).not.toBeNull();
+    expect(within(section as HTMLElement).getAllByRole('combobox')).toHaveLength(3);
+    // The stored negative reads as the negative answer, not as "Portion: No".
+    expect(screen.getByText('No HIV')).toBeInTheDocument();
+    expect(screen.queryByText('No Hepatitis B')).not.toBeInTheDocument();
+    expect(screen.queryByText('No Hepatitis C')).not.toBeInTheDocument();
+    // Three rows, not six: the retired negative columns have no row of their own.
   });
 
   it('leaves the age display alone', async () => {
     // Not a PatientRecord column at all — worked out in the browser from the
     // date of birth.
-    renderTab({ date_of_birth: '1970-06-15' });
+    await renderTab({ date_of_birth: '1970-06-15' });
     await waitFor(() => expect(mockGet).toHaveBeenCalled());
 
     expect(screen.getByText(/calculated from the date of birth/i)).toBeInTheDocument();
@@ -239,7 +394,7 @@ describe('GeneralTab', () => {
   it('keeps the patient name and zip controls, which are not descriptor fields', async () => {
     // patient_name is applied to Person before the serializer sees it, and the
     // zip control auto-fills city and region.
-    renderTab({ postal_code: '02114' });
+    await renderTab({ postal_code: '02114' });
     await waitFor(() => expect(mockGet).toHaveBeenCalled());
 
     expect(screen.getByDisplayValue('Alishia Howell')).toBeInTheDocument();
@@ -250,7 +405,7 @@ describe('GeneralTab', () => {
     // Offering an edit the server will refuse is worse than showing a value that
     // cannot yet change.
     mockGet.mockRejectedValue(new Error('offline'));
-    renderTab({ weight: 70, gender: 'Female' });
+    await renderTab({ weight: 70, gender: 'Female' });
 
     await waitFor(() => expect(mockGet).toHaveBeenCalled());
     await waitFor(() =>
@@ -259,7 +414,7 @@ describe('GeneralTab', () => {
   });
 
   it('keeps every section it had before the conversion', async () => {
-    renderTab();
+    await renderTab();
     await waitFor(() => expect(mockGet).toHaveBeenCalled());
 
     for (const title of ['Patient Details', 'Location', 'Race & Ethnicity',
@@ -270,7 +425,7 @@ describe('GeneralTab', () => {
   });
 
   it('puts death date at the bottom of the tab', async () => {
-    renderTab({ death_date: '2025-02-01' });
+    await renderTab({ death_date: '2025-02-01' });
     await waitFor(() => expect(mockGet).toHaveBeenCalled());
 
     const deathDate = screen.getByText('Death Date').parentElement?.parentElement
@@ -314,7 +469,10 @@ describe('GeneralTab — previously unreachable Person fields', () => {
   });
 
   it('renders each of them, and none read-only', async () => {
-    renderTab({ phone_number: '617-555-0100', facility_name: 'Dana-Farber' });
+    await renderTab({
+      phone_number: '617-555-0100', facility_name: 'Dana-Farber',
+      latitude: 42.36, longitude: -71.06,
+    });
     await waitFor(() => expect(mockGet).toHaveBeenCalled());
 
     for (const name of Object.keys(PERSON_FIELDS)) {
@@ -322,20 +480,74 @@ describe('GeneralTab — previously unreachable Person fields', () => {
     }
     expect(screen.getByDisplayValue('617-555-0100')).toBeInTheDocument();
     expect(screen.getByDisplayValue('Dana-Farber')).toBeInTheDocument();
+    // The point is reachable on a record that has one (#2616 keeps that).
+    expect(screen.getByDisplayValue('42.36')).toBeEnabled();
+    expect(screen.getByDisplayValue('-71.06')).toBeEnabled();
+  });
+
+  it('adds a first point through an explicit action, not empty boxes (#2616)', async () => {
+    const onChange = vi.fn();
+    await renderTab({ city: 'Boston', person_id: 998 }, onChange);
+    expect(screen.queryByText(/^latitude$/i)).not.toBeInTheDocument();
+
+    fireEvent.click(await screen.findByRole('button', { name: /add coordinates/i }));
+    const latitude = screen.getByText(/^latitude$/i).parentElement?.parentElement
+      ?.querySelector('input');
+    expect(latitude).toBeInTheDocument();
+    expect(screen.getByText(/^longitude$/i)).toBeInTheDocument();
+    // The button unmounts the row it sits in, so the revealed control must
+    // take focus or a keyboard reader lands on the document body.
+    await waitFor(() => expect(document.activeElement).toBe(latitude));
+
+    fireEvent.change(latitude!, { target: { value: '42.36' } });
+    expect(onChange).toHaveBeenCalledWith('latitude', expect.anything());
+
+    // An abandoned first point can be closed again instead of leaving two
+    // empty boxes until the tab remounts.
+    fireEvent.click(screen.getByRole('button', { name: /^cancel$/i }));
+    expect(screen.queryByText(/^latitude$/i)).not.toBeInTheDocument();
+    expect(screen.getByText('Not recorded.')).toBeInTheDocument();
+  });
+
+  it('does not offer first-point entry when one side is refused (#2616)', async () => {
+    // The write is the pair, so one refused side is enough to withhold it.
+    mockGet.mockResolvedValue({
+      data: { ...PERSON_FIELDS, latitude: { ...profile('latitude', 'number'), writable: false } },
+    });
+    await renderTab({ city: 'Boston', person_id: 999 });
+    expect(await screen.findByText('Not recorded.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /add coordinates/i })).not.toBeInTheDocument();
+  });
+
+  it('does not offer first-point entry when only longitude is refused (#2616)', async () => {
+    mockGet.mockResolvedValue({
+      data: { ...PERSON_FIELDS, longitude: { ...profile('longitude', 'number'), writable: false } },
+    });
+    await renderTab({ city: 'Boston', person_id: 1001 });
+    expect(await screen.findByText('Not recorded.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /add coordinates/i })).not.toBeInTheDocument();
   });
 
   it('gives clinician validation its own section', async () => {
-    renderTab({ validated_by: 'Dr Chen' });
+    await renderTab({ validated_by: 'Dr Chen' });
     await waitFor(() => expect(mockGet).toHaveBeenCalled());
 
     expect(screen.getByText('Clinician Validation')).toBeInTheDocument();
     expect(screen.getByDisplayValue('Dr Chen')).toBeInTheDocument();
   });
 
+  it('hides clinician validation from the patient-facing view', async () => {
+    await renderTab({ validated_by: 'Dr Chen' }, vi.fn(), true, true);
+    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+
+    expect(screen.queryByText('Clinician Validation')).not.toBeInTheDocument();
+    expect(screen.queryByDisplayValue('Dr Chen')).not.toBeInTheDocument();
+  });
+
   it('offers no result date for a Person attribute', async () => {
     // None of these is an event; a result date would imply a history the record
     // does not keep.
-    renderTab({ latitude: 42.36 });
+    await renderTab({ latitude: 42.36 });
     await waitFor(() => expect(mockGet).toHaveBeenCalled());
 
     expect(screen.queryAllByLabelText('Result date')).toHaveLength(0);
@@ -343,7 +555,7 @@ describe('GeneralTab — previously unreachable Person fields', () => {
 });
 
 it('allows correcting the death date', async () => {
-  renderTab({ death_date: '2025-02-01' });
+  await renderTab({ death_date: '2025-02-01' });
   await waitFor(() => expect(screen.getByText('Death Date').parentElement?.parentElement?.querySelector('input')).toBeEnabled());
   expect(screen.getByText('Death Date').parentElement?.parentElement?.querySelector('input')).toHaveValue('2025-02-01');
 });
@@ -362,18 +574,92 @@ describe('GeneralTab — coordinates', () => {
     mockGet.mockResolvedValue({ data: COORDS });
   });
 
-  it('offers the coordinate inputs by default', async () => {
-    renderTab({ city: 'Boston', person_id: 991 });
+  it('says the point is not recorded instead of offering empty boxes (#2616)', async () => {
+    await renderTab({ city: 'Boston', person_id: 991 });
+    expect(await screen.findByText(/^city$/i)).toBeInTheDocument();
+    expect(screen.queryByText(/^latitude$/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/^longitude$/i)).not.toBeInTheDocument();
+    expect(screen.getByText('Not recorded.')).toBeInTheDocument();
+  });
+
+  it('treats 0 as a coordinate, in number and string form (#2616)', async () => {
+    // The API sends DecimalField values as strings, and 0 is the equator or the
+    // prime meridian; a truthiness refactor must not hide it.
+    await renderTab({ latitude: 0, longitude: 0, person_id: 1000 });
+    expect(await screen.findByText(/^latitude$/i)).toBeInTheDocument();
+    expect(screen.getAllByDisplayValue('0')).toHaveLength(2);
+    expect(screen.queryByText('Not recorded.')).not.toBeInTheDocument();
+  });
+
+  it('treats "0" strings as a recorded point too (#2616)', async () => {
+    await renderTab({ latitude: '0', longitude: '0', person_id: 1002 });
+    expect(await screen.findByText(/^latitude$/i)).toBeInTheDocument();
+    expect(screen.getAllByDisplayValue('0')).toHaveLength(2);
+  });
+
+  it('shows a recorded point and keeps it correctable (#2616)', async () => {
+    await renderTab({ latitude: 42.36, longitude: -71.06, person_id: 993 });
     expect(await screen.findByText(/^latitude$/i)).toBeInTheDocument();
     expect(screen.getByText(/^longitude$/i)).toBeInTheDocument();
+    expect(screen.getByDisplayValue('42.36')).toBeEnabled();
+    expect(screen.getByDisplayValue('-71.06')).toBeEnabled();
+    expect(screen.queryByText('Not recorded.')).not.toBeInTheDocument();
+  });
+
+  it('renders a point read-only when the caller may not edit it (#2616)', async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        ...COORDS,
+        latitude: { ...COORDS.latitude, writable: false },
+        longitude: { ...COORDS.longitude, writable: false },
+      },
+    });
+    await renderTab({ latitude: 42.36, longitude: -71.06, person_id: 995 });
+    expect(await screen.findByDisplayValue('42.36')).toBeDisabled();
+    expect(screen.getByDisplayValue('-71.06')).toBeDisabled();
+  });
+
+  it('says the point may be withheld or unrecorded when demographics are redacted (#2616)', async () => {
+    // The serializer nulls the pair for a non-owner while suppression is on and
+    // cannot say whether a point existed, so the row must not pick one state.
+    await renderTab({ city: null, demographics_redacted: true, person_id: 997 });
+    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+    expect(screen.queryByText(/^latitude$/i)).not.toBeInTheDocument();
+    expect(screen.getByText('Withheld or not recorded.')).toBeInTheDocument();
+    expect(screen.queryByText('Not recorded.')).not.toBeInTheDocument();
+  });
+
+  it('keeps the editor open while a recorded point is corrected (#2616)', async () => {
+    // Clearing the only recorded side makes both values null; unmounting the
+    // pair there would take the focus and autosave the deletion.
+    const props = {
+      onChange: vi.fn(), editedName: 'Alishia Howell', onNameChange: vi.fn(),
+      onZipcodeChange: vi.fn(), showCoordinates: true, patientMode: false,
+    };
+    let view: ReturnType<typeof render>;
+    await act(async () => {
+      view = render(<GeneralTab {...props} formData={{ latitude: 42.36, person_id: 996 }} />);
+    });
+    expect(await screen.findByText(/^latitude$/i)).toBeInTheDocument();
+    await act(async () => {
+      view.rerender(<GeneralTab {...props} formData={{ person_id: 996 }} />);
+    });
+    expect(screen.getByText(/^latitude$/i)).toBeInTheDocument();
+    expect(screen.getByText(/^longitude$/i)).toBeInTheDocument();
+    expect(screen.queryByText('Not recorded.')).not.toBeInTheDocument();
   });
 
   it('hides precise coordinates when the host withholds them', async () => {
     // A federated host that does not send latitude/longitude must not offer a
-    // field whose save it would refuse.
-    renderTab({ city: 'Boston', person_id: 992 }, vi.fn(), false);
+    // field whose save it would refuse, and must not borrow the "not recorded"
+    // wording either: withheld and unrecorded are different states (#2616).
+    await renderTab({ city: 'Boston', latitude: 42.36, longitude: -71.06, person_id: 992 }, vi.fn(), false);
     expect(await screen.findByText(/^city$/i)).toBeInTheDocument();
     expect(screen.queryByText(/^latitude$/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/^longitude$/i)).not.toBeInTheDocument();
+    // A present point must not leak through a withholding mount.
+    expect(screen.queryByDisplayValue('42.36')).not.toBeInTheDocument();
+    expect(screen.queryByDisplayValue('-71.06')).not.toBeInTheDocument();
+    expect(screen.queryByText('Not recorded.')).not.toBeInTheDocument();
   });
 });

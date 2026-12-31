@@ -70,6 +70,22 @@ Patient name uses the same PATCH and updates Person's name columns; its response
 field is not a stored PatientRecord column. Clinician validation fields retain
 their staff access checks.
 
+Birth-date precision is part of that profile contract on both native PATCH and
+the shared form. A date-only edit preserves Person's known precision; changing
+from year/month to a full date requires an explicit precision edit. Year-only
+and month-only values use day/month 1 as PatientRecord placeholders, while the
+unknown Person components and `birth_datetime` remain null. Precision and date
+may be sent together in either order; a precision-only edit updates both the
+read-model pair and Person without a full history refresh.
+
+Race's uncoded "Other Race" answer can carry a free-text detail in
+`PatientRecord.race_other_detail` / `Person.race_other_detail`; the category
+stays "Other Race" with no concept. Leaving "Other Race" clears the detail, a
+new non-empty detail beside another category is a 400, and an unchanged
+autosave echo does not rewrite Person's original source text. Race source
+values are limited to 255 characters on every write path (no silent
+truncation).
+
 ### Confirming a proposal
 
 A value the record shows as Provisional (from a mapping not yet approved) is not on
@@ -186,11 +202,92 @@ mappings carry a `projection` key:
 }
 ```
 
-### KIND_EDITABLE is retired
+### Episode-derived therapy lines
 
-The `KIND_EDITABLE` constant still exists for backward compatibility but is no
-longer emitted by the descriptor builder. All writable clinical fields are
-`KIND_DIRECT`.
+`first_line_*`, `second_line_*` and `later_*` are projections of a persisted
+therapy line (an `Episode` grouping its `DrugExposure`s, plus `LOT-<n>-outcome`
+and friends). A direct column write is accepted and then replaced by the next
+derivation — that was #2106 — so the descriptor offers exactly the first line of
+each group as a **writable control that authors the line**:
+
+```python
+{
+    'kind': 'direct',
+    'writable': True,
+    'target': 'patient_record',
+    'value_kind': 'string',
+    'options': [{'value': 'vrd', 'label': 'VRd'}, ...],
+    'authored_episode': {'line_number': 3, 'part': 'therapy'},
+    'reason': 'Written as a therapy line (an Episode grouping its facts); '
+              'this column is derived from that line.',
+}
+```
+
+Both PATCH routes route those names to
+`omop_core/services/therapy_line_form.py`, which calls `author_therapy_line`
+(the same service the therapy-lines editor uses) and then refreshes the record
+once. Nothing writes `user_edited_fields` for them: that marker means "keep this
+column against derivation", which is the opposite of what a projection needs —
+and a marker left by an older direct write is cleared when the line is authored,
+so it cannot pin the old value over the new line. The audit for a line is the
+line itself (`Episode`, `TherapyLineAssertion`), exactly as in the editor.
+
+Three further rules, each of which has a test:
+
+- the value is compared with the record before it is treated as an edit, because
+  the native editor PATCHes the whole GET representation and every line field
+  arrives on every save;
+- a line that already has a recorded composition refuses a therapy change: the
+  editor owns the drug list, and asserting a different regimen here would leave
+  the stored exposures describing the old one;
+- the write joins the request's transaction, so a refusal rolls back the rest of
+  the PATCH instead of committing half of it.
+
+`later_therapies` (the per-line read model) stays computed and unwritable; a
+second 3L+ line is authored in the editor, where the per-line contract lives.
+
+### Per-line MRD status (#6151, CancerBot #6151)
+
+`first_line_mrd_status`, `second_line_mrd_status` and `later_mrd_status` are
+closed-domain answers (`negative`, `positive`, blank = Unknown). They are not
+treatment outcomes: the outcome catalog no longer offers `MRD`, and a new
+outcome write of any legacy MRD spelling (`MRD`, `Minimal Residual Disease
+Negativity`, `Minimal Residual Disease (MRD) Negativity`) is refused while an
+unchanged stored legacy value still reads and echoes safely.
+
+These fields are episode-derived like the other line fields (`authored_episode`
+with `part: 'mrd_status'`), so a save is written through the therapy-line
+writer, never directly to an OMOP endpoint. The writer stores the line-local
+`LOT-<n>-mrd-status` Observation under the no-match concept (the same shape as
+`LOT-<n>-intent` / `LOT-<n>-discontinuation`) and derivation reads it back into
+the flat fields. That source key is deliberately **not** mapped to LOINC
+`98847-0`: the existing overall `mrd_status` column owns that curated mapping
+and continues to read only its own LOINC/OMOP Genomic/NCIt/SNOMED facts, so a
+per-line MRD status never overwrites or creates an overall MRD result. No
+`FieldConceptMapping` row is seeded for the three per-line fields.
+
+The refractory formula treats a non-empty MRD status only as evidence that its
+line was received; its polarity never decides refractory status. Legacy MRD
+outcome values remain "no conventional response" (Unknown). Migration 0426
+moves unambiguous legacy outcomes in both `PatientRecord` and `LOT-N-outcome`
+observations to `negative`, clears the outcome, audits/keeps conflicting
+destinations untouched, and is idempotent; its reverse is a no-op.
+
+Relation to cancerbot-org/cancerbot#6096: on `cb-v2` the #5650 refractory
+formula (received line without conventional outcome, MRD not a conventional
+response) is already present from #3160, so this PR does not introduce a
+second rule. It adds the #6151 per-line MRD status evidence and legacy-outcome
+mapping on top of it; #6096's remaining `dev` alignment stays on the `dev`
+track (PR #3159), which this `cb-v2` PR does not touch. The later-line slot
+pairing limitation tracked by phrame-org/promop#3191 remains out of scope.
+
+### KIND_EDITABLE is retired for clinical fields
+
+The `KIND_EDITABLE` constant still exists for backward compatibility. It is no
+longer emitted for clinical PatientRecord fields; all writable clinical fields
+are `KIND_DIRECT`. The descriptor still uses it to label the dedicated
+genomics/structured editors (`genomics_*` and `genetic_mutations`), which have
+their own recipes rather than the scalar PATCH path.
 
 ### Vocabulary not loaded
 
@@ -222,22 +319,65 @@ LOINC/SNOMED recipes and approved curated mappings, to call
   Other editors keep the recipe's type (curated recipes default to EHR,
   32817) and never update a patient's self-report fact, unless the recipe is
   itself typed self-report. Without concept 32865 loaded, the recipe's type
-  stands (#1959).
+  stands (#1959), except for pinned current-state fields (#5521): their
+  best-effort projection is skipped so a patient answer cannot take over a
+  clinical fact.
 - Serializes same-day writes with database locks. Projection uses a savepoint,
   so a failed projection leaves the PatientRecord edit pending.
 - A cleared Measurement or Observation stores null answer columns with
   `value_source_value = "PatientRecord:cleared"`. Derivation excludes that row
   and preceding rows with the same concept/source key, without changing stored
   history. A subsequent day's result becomes current; correcting today's clear
-  reuses today's row and removes the marker.
+  reuses today's row and removes the marker. The one field read from more than
+  one source key is `toxicity_grade` (#3142): its grade finding is also
+  imported under other keys, so a clear written through the field's mapping
+  hides the grade rows under another key or table from the clear's own day
+  back, for that field alone. Rows under the clear's own full key (concept,
+  source, event and field) keep the ordinary newest-by-date-and-id rule, so a
+  later same-day grade under that key still answers; a grade dated after the
+  clear answers too, and another field's rows under its own key are untouched.
 - Occurrence tables cannot express null or negative answers. Such edits remain
   pending on PatientRecord until an appropriate answer mapping is available.
+- A field whose answer is current state rather than an OMOP-readable result may
+  mark its projection `best_effort` (for example the current-diagnosis
+  myeloma-related disorders). The shared form writes PatientRecord first and
+  mirrors an affirmative answer into its occurrence as a side effect; a
+  projection failure never fails the save. No/Unknown creates no fact and
+  retracts the rows an earlier Yes wrote (flagged `is_erroneous`, never
+  deleted), scoped to the recipe's own rows and the same kind of author, so a
+  later derivation cannot keep reading a fact the record has withdrawn. A
+  dated No (a questionnaire answer, by its submission) retracts only the rows
+  it is newer than, and every No keeps its own moment in
+  `AffirmativeAnswerRetraction`, so an older answer applied later is ordered
+  against it (#3030). That ordering covers the pinned recipes (the
+  myeloma-related disorders); `bone_imaging_result`, a `best_effort`
+  procedure answer, keeps #3176's behaviour (#3179).
+  The rows such a recipe writes carry a `patient-record:<field>` source value:
+  derivation never reads them back into the answer, and the primary-cancer
+  selector, the diagnosis-date fallback and the active-condition flags all skip
+  them, so a current-state answer can neither become a Yes from imported
+  history, nor displace the diagnosis the record is about, nor count as another
+  active malignancy.
+- The shared form (`apply_patient_form_patch`) follows the same rule as the
+  native PATCH: a direct edit never calls `refresh_patient_record()`. It
+  recomputes the record's own dependent fields and returns; derivation, when it
+  next runs, sees the OMOP side effect alongside the record's history.
 - Sets `_skip_patient_record_refresh = True` on the OMOP instance to avoid
   recursive derivation.
 - Direct UI saves never call `refresh_patient_record()` or load the patient's
   OMOP history, even when projection creates or updates a fact. PatientRecord
   already contains the entered value. Aliases, BMI, receptor calculations, and
   approved formulas are recomputed from its current fields instead.
+  **Named exception: a computed verdict may read the facts that own it.** A save
+  that names a SLiM input (`clonal_plasma_cells`, `kappa_flc`, `lambda_flc`,
+  `kappa_lambda_ratio`) also reads the patient's SLiM evidence once, after
+  projection and under the record lock, through the refresh's own snapshot and
+  scan (`slim_components_for_edit`). Without it the save would state a
+  `meets_slim` the next refresh immediately corrects: the record selects the two
+  chains independently, and it holds only the newest marrow result, so it cannot
+  reconstruct the scan's same-event pair or an older qualifying marrow (#2885).
+  Every other direct save takes no OMOP read, and the verdict is still not
+  re-derived from OMOP into the record's other fields.
 - Successful scalar Measurement/Observation projections remove the field's pending
   edit marker, including when today's fact already has the same value. Failed,
   unmapped, structured, and occurrence-only writes retain their pending protection.
@@ -255,6 +395,10 @@ When a curator approves a `FieldConceptMapping`, the `post_save` signal triggers
 pending user-edited value for that field. It filters by `user_edited_fields`,
 not by comparing typed columns to an empty string, and uses the same dated
 writer and unit recipe as PATCH. Records with no pending edits are untouched.
+Dedicated writers and pinned current-state fields that require author-aware
+projection are exceptions: approval does not invent authorship from a recipe.
+Medication contexts likewise stay pending when no per-attribute author is
+available; existing self-report facts are not duplicated as EHR facts.
 
 ## Derivation Preservation
 
@@ -263,6 +407,63 @@ restores pending values, including nulls, until derivation represents the saved
 value. Matching fields drop from `user_edited_fields`; stale facts cannot erase
 a pending edit after a projection failure. Dependent calculations run after
 pending values are restored.
+
+### Source pairs and their units
+
+A source pair is one assertion: the number and the unit the reader chose. Once
+the pair is authoritative, derivation keeps both pending — the extractor can
+reproduce the canonical number but not the reader's unit — so a later import
+cannot relabel `120 g/L` as `12 g/dL` in the pair. A full refresh restores a
+pending pair before recompute. An explicit canonical event (a `changed_fields`
+canonical write or import) retires it regardless of dates, and a numerical
+match alone does not. This is the `_SOURCE_PAIR_FIELDS` rule in
+`patient_record_service.py`.
+
+A newer imported result also retires it (#2426). Otherwise a patient's older
+answer — its pending pair masking derivation for good — would keep hiding
+today's result from CRAB, SLiM and the trial matcher. The recorded day decides:
+the pair is retired when the result derivation now selects for the field's
+canonical is *strictly later* than the day the pair was entered. A same-day
+result leaves it pending, an unusable or unproven newer result leaves it pending
+(the extractor records no day for one), and a pair whose entered day is unknown
+does too. The old projected fact stays history; nothing is deleted.
+
+Every retirement path writes one `RecordRevision` row (`changed_by='system'`)
+per pair column whose stored value changes: the full refresh above, an explicit
+canonical write through `recompute_patient_record_fields()` or the
+descriptor-driven `_retire_source_pairs()`, so the entry that leaves the record
+is still in its history — the pair value, its unit, and a canonical marker the
+patient had edited. A pair column that was not marked pending is derived, not a
+patient entry, and gets no row.
+
+The pair is also the dated target (#2397): a patient-entered lab result carries
+the day it was drawn, not the day it was typed, and the canonical projection is
+that same dated result. The pair is marked `dated` only when its canonical has a
+resolved projection — without a target there is no fact to carry the date, so a
+dated envelope is refused rather than silently stamped with today.
+
+The entered day is kept in `PatientRecord.pending_source_pair_dates`, a
+server-managed mapping of the pair's source field to `YYYY-MM-DD` (the
+serializer exposes it read-only and omits it from responses). It is written
+before projection, so a failed projection keeps both the value and its day, and
+a retry records the answer on the day it was first entered instead of today.
+Only an authored pair is dated: an autosave echo of a pending pair keeps its
+recorded day, and an undated *change* is a new result on the day it is saved. An
+entry lives only while its pair is pending; retiring the pair removes it with
+the marker.
+
+Because the pair stays pending until one of those events, an older dated pair
+remains the record's current answer even though its fact is history — the
+editor must not promise otherwise.
+
+A pending condition-code edit has a similar server-managed memory after a failed
+combined title/code projection. When an old title-only `ConditionOccurrence` for
+the same concept is withdrawn, `PatientRecord.pending_condition_onsets` keeps its
+onset keyed by the pending code field, author type, target concept and latest
+`RecordRevision`. A matching retry uses that date only when it creates a new
+occurrence; candidate reuse, sentinel upgrades and retirement are unchanged, and
+another diagnosis's onset is never transferred. A successful projection or a
+superseding code edit or clear expires the entry (#3282).
 
 ## Frontend Simplification
 
@@ -313,8 +514,9 @@ import/ingestion path, not an interactive save.
 3. **Derivation cannot overwrite user edits** — `user_edited_fields` tracking
    ensures user values persist until derivation represents the saved value.
 
-4. **Mapping approval triggers backfill** — existing user edits are projected
-   when a mapping is approved, without any manual step.
+4. **Mapping approval triggers eligible backfill** — existing user edits are
+   projected when a mapping is approved, except author-sensitive fields whose
+   pending data cannot establish fact authorship.
 
 5. **The frontend has one write path** — no more split between OMOP and
    PatientRecord. The descriptor still carries projection metadata for the date

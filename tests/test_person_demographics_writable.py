@@ -19,7 +19,7 @@ from datetime import date, timedelta
 import pytest
 from rest_framework.test import APIClient
 
-from omop_core.models import Concept, PatientRecord, Person
+from omop_core.models import Concept, ConceptAncestor, PatientRecord, Person
 from omop_core.services.demographics import (
     ETHNICITY_CHOICES, GENDER_CHOICES, RACE_CHOICES, resolve_concept,
     resolve_concept_code,
@@ -43,6 +43,10 @@ def demographic_vocabularies():
     ):
         VocabularyFactory(vocabulary_id=vocab, vocabulary_name=vocab)
         for code, display in pairs:
+            if code is None:
+                # `Concept.concept_code` is non-nullable, and an uncoded answer
+                # is exactly the case with no row to seed.
+                continue
             ConceptFactory(
                 vocabulary_id=vocab, concept_code=code, concept_name=display,
                 standard_concept='S',
@@ -79,9 +83,30 @@ class TestResolver:
         ('White', '5'), ('white', '5'), ('caucasian', '5'), ('5', '5'),
         ('Black or African American', '3'), ('african american', '3'),
         ('Asian', '2'), ('American Indian or Alaska Native', '1'),
+        ('Middle Eastern or North African', '5.02'),
+        ('middle eastern or north african', '5.02'), ('MENA', '5.02'),
+        ('Middle Eastern', '5.02'), ('North African', '5.02'), ('5.02', '5.02'),
     ])
     def test_race_spellings_resolve(self, value, expected):
         assert resolve_concept_code('race', value) == expected
+
+    def test_mena_is_coded_and_the_other_race_codes_are_unchanged(self):
+        """#2718: MENA is its own standard concept, not White's code 5."""
+        assert RACE_CHOICES == (
+            ('1', 'American Indian or Alaska Native'),
+            ('2', 'Asian'),
+            ('3', 'Black or African American'),
+            ('5.02', 'Middle Eastern or North African'),
+            ('4', 'Native Hawaiian or Other Pacific Islander'),
+            ('5', 'White'),
+            (None, 'Other Race'),
+            (None, 'Prefer not to answer'),
+        )
+        mena = resolve_concept('race', 'Middle Eastern or North African')
+        white = resolve_concept('race', 'White')
+        assert (mena.vocabulary_id, mena.concept_code) == ('Race', '5.02')
+        assert mena.standard_concept == 'S'
+        assert mena.concept_id != white.concept_id
 
     @pytest.mark.parametrize('value,expected', [
         ('Hispanic or Latino', 'Hispanic'), ('latino', 'Hispanic'),
@@ -100,6 +125,21 @@ class TestResolver:
         """Not an error — it means 'recorded, but not one of the coded options'."""
         assert resolve_concept_code('race', 'Anyvak') is None
         assert resolve_concept('race', 'Anyvak') is None
+
+    @pytest.mark.parametrize('value', ['Other Race', 'other race', 'Prefer not to answer'])
+    def test_an_uncoded_race_answer_is_offered_but_codes_nothing(self, value):
+        """#2718: the picker offers answers no concept stands for, and they are
+        recorded as text. 'Prefer not to answer' is an answer, not a blank."""
+        assert resolve_concept_code('race', value) is None
+        assert resolve_concept('race', value) is None
+
+    def test_the_uncoded_answers_are_offered(self):
+        assert 'Other Race' in [display for _code, display in RACE_CHOICES]
+        assert 'Prefer not to answer' in [display for _code, display in RACE_CHOICES]
+
+    def test_the_ethnicity_picker_offers_a_non_response_answer(self):
+        assert resolve_concept_code('ethnicity', 'Prefer not to answer') is None
+        assert 'Prefer not to answer' in [display for _code, display in ETHNICITY_CHOICES]
 
     def test_resolution_is_by_natural_key_not_a_hardcoded_id(self):
         """A concept_id belongs to a vocabulary release; the code is what endures."""
@@ -179,6 +219,49 @@ class TestWriting:
         assert person.race_source_value == 'White'
         assert person.race_concept.concept_code == '5'
 
+    def test_mena_is_written_as_its_own_coded_concept(self, staff_client, person):
+        resp = _patch(staff_client, person, {'race': 'Middle Eastern or North African'})
+
+        assert resp.status_code == 200, resp.data
+        person.refresh_from_db()
+        assert person.race_source_value == 'Middle Eastern or North African'
+        assert person.race_concept.concept_code == '5.02'
+        assert person.race_concept_id != resolve_concept('race', 'White').concept_id
+
+    def test_mena_is_not_rolled_up_to_white(self, staff_client, person):
+        """#2718: OMOP models 5.02 as a child of White (5) in concept_ancestor.
+        PROMOP resolves and reads race by its own concept/code, so the OMOP
+        hierarchy must not group MENA under White in writes or derivation."""
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        mena = resolve_concept('race', 'Middle Eastern or North African')
+        white = resolve_concept('race', 'White')
+        ConceptAncestor.objects.create(
+            ancestor_concept=white,
+            descendant_concept=mena,
+            min_levels_of_separation=1,
+            max_levels_of_separation=1,
+        )
+
+        with CaptureQueriesContext(connection) as queries:
+            resp = _patch(
+                staff_client, person, {'race': 'Middle Eastern or North African'}
+            )
+            person.refresh_from_db()
+            refresh_patient_record(person)
+
+        assert resp.status_code == 200, resp.data
+        person.refresh_from_db()
+        assert person.race_concept_id == mena.concept_id
+        assert person.race_concept_id != white.concept_id
+        assert PatientRecord.objects.get(person=person).race == (
+            'Middle Eastern or North African'
+        )
+        assert not any(
+            'concept_ancestor' in query['sql'] for query in queries.captured_queries
+        )
+
     def test_an_existing_value_is_replaced_not_preserved(self, staff_client, person):
         """The whole point: unlike the fill-if-empty fields, a wrong value must be
         correctable."""
@@ -200,6 +283,48 @@ class TestWriting:
         person.refresh_from_db()
         assert person.race_source_value == 'Anyvak'
         assert person.race_concept_id is None
+
+    @pytest.mark.parametrize('field,value', [
+        ('race', 'Other Race'),
+        ('race', 'Prefer not to answer'),
+        ('ethnicity', 'Prefer not to answer'),
+    ])
+    def test_an_offered_uncoded_answer_is_recorded_as_text(
+        self, staff_client, person, field, value,
+    ):
+        """The picker offers it, so it must save — and it must replace the
+        coded answer it follows, or the stale concept keeps winning."""
+        _patch(staff_client, person, {field: 'White' if field == 'race' else 'Hispanic or Latino'})
+
+        resp = _patch(staff_client, person, {field: value})
+
+        assert resp.status_code == 200, resp.data
+        person.refresh_from_db()
+        assert getattr(person, f'{field}_source_value') == value
+        assert getattr(person, f'{field}_concept_id') is None
+
+    def test_the_shared_form_saves_an_uncoded_answer(self, staff_client, person):
+        """The federated form PATCHes v1 with X-Patient-Form, not the legacy
+        path; its profile projection can keep the record value on its own. The
+        coded answer first proves the stale concept is cleared, which is the
+        half a blank fixture would not test."""
+        record = PatientRecord.objects.get(person=person)
+        _patch(staff_client, person, {'race': 'White'})
+
+        resp = staff_client.patch(
+            f'/api/v1/patient-records/{person.person_id}/',
+            {'race': 'Prefer not to answer'}, format='json',
+            HTTP_X_PATIENT_FORM='1',
+        )
+
+        assert resp.status_code == 200, resp.data
+        assert 'race' in resp.data['write']['applied']
+        assert not resp.data['write']['rejected']
+        person.refresh_from_db()
+        assert person.race_source_value == 'Prefer not to answer'
+        assert person.race_concept_id is None
+        record.refresh_from_db()
+        assert record.race == 'Prefer not to answer'
 
     def test_clearing_a_value_clears_both(self, staff_client, person):
         _patch(staff_client, person, {'ethnicity': 'Hispanic or Latino'})
@@ -249,12 +374,36 @@ class TestProjection:
         assert PatientRecord.objects.get(person=person).gender == 'F'
 
 
+class TestDerivation:
+    """Read the answer from `Person` on a blank record: a refresh keeps a
+    `PatientRecord.race` it does not clear, so a test over the API response
+    alone can pass on a stale record value."""
+
+    def test_an_uncoded_answer_is_read_back_from_person(self):
+        person = PersonFactory(race_concept=None, race_source_value='Other Race')
+        PatientRecordFactory(person=person)
+
+        refresh_patient_record(person)
+
+        assert PatientRecord.objects.get(person=person).race == 'Other Race'
+
+    def test_the_signup_sentinel_is_not_an_answer(self):
+        """New persons are seeded with 'unknown'; derivation must not turn that
+        into a selected answer."""
+        person = PersonFactory(race_concept=None, race_source_value='unknown')
+        PatientRecordFactory(person=person)
+
+        refresh_patient_record(person)
+
+        assert PatientRecord.objects.get(person=person).race is None
+
+
 class TestDescriptor:
     def test_the_three_fields_are_writable_with_curated_options(self):
         from omop_core.services.write_descriptor import build_writable_field_descriptor
 
         d = build_writable_field_descriptor()
-        for field, count in (('gender', 3), ('race', 5), ('ethnicity', 2)):
+        for field, count in (('gender', 3), ('race', 8), ('ethnicity', 3)):
             assert d[field]['kind'] == 'direct', field
             assert d[field]['writable'] is True, field
             assert d[field]['target'] == 'patient_record', field
@@ -262,13 +411,50 @@ class TestDescriptor:
             assert len(d[field]['options']) == count, field
             assert 'fill_if_empty' not in d[field], field
 
+    def test_race_other_detail_is_a_writable_profile_field(self):
+        from omop_core.services.write_descriptor import build_writable_field_descriptor
+
+        entry = build_writable_field_descriptor()['race_other_detail']
+        assert entry['kind'] == 'direct'
+        assert entry['writable'] is True
+        assert entry['target'] == 'patient_record'
+        assert entry['projection_target'] == 'person'
+        assert entry['person_field'] == 'race_other_detail'
+        assert entry['value_kind'] == 'string'
+
+    def test_the_race_options_are_the_categories_in_order(self):
+        from omop_core.services.write_descriptor import build_writable_field_descriptor
+
+        options = build_writable_field_descriptor()['race']['options']
+        assert [o['value'] for o in options] == [
+            'American Indian or Alaska Native', 'Asian', 'Black or African American',
+            'Middle Eastern or North African',
+            'Native Hawaiian or Other Pacific Islander', 'White',
+            'Other Race', 'Prefer not to answer',
+        ]
+
+    def test_an_uncoded_option_carries_no_code(self):
+        """The TS option type says `code?: string`; a null would be a second
+        shape for the same absence."""
+        from omop_core.services.write_descriptor import build_writable_field_descriptor
+
+        d = build_writable_field_descriptor()
+        race = {o['value']: o for o in d['race']['options']}
+        assert race['Other Race'] == {'value': 'Other Race'}
+        assert race['Prefer not to answer'] == {'value': 'Prefer not to answer'}
+        assert d['ethnicity']['options'][-1] == {'value': 'Prefer not to answer'}
+        assert race['Middle Eastern or North African'] == {
+            'value': 'Middle Eastern or North African', 'code': '5.02',
+        }
+        assert race['White'] == {'value': 'White', 'code': '5'}
+
     def test_the_options_are_curated_not_the_whole_vocabulary(self):
         """Race has 1,409 concepts and Ethnicity 150; a picker offers neither."""
         from omop_core.services.write_descriptor import build_writable_field_descriptor
 
         d = build_writable_field_descriptor()
         assert [o['value'] for o in d['ethnicity']['options']] == [
-            'Hispanic or Latino', 'Not Hispanic or Latino',
+            'Hispanic or Latino', 'Not Hispanic or Latino', 'Prefer not to answer',
         ]
 
     def test_date_of_birth_is_replaceable(self):
@@ -280,6 +466,320 @@ class TestDescriptor:
         assert entry['target'] == 'patient_record'
         assert entry['projection_target'] == 'person'
         assert 'fill_if_empty' not in entry
+
+
+class TestRaceOtherDetail:
+    def test_native_patch_stores_category_and_detail_separately(
+        self, staff_client, person,
+    ):
+        resp = _patch(
+            staff_client, person,
+            {'race': 'Other Race', 'race_other_detail': '  Anyvak  '},
+        )
+
+        assert resp.status_code == 200, resp.data
+        person.refresh_from_db()
+        record = PatientRecord.objects.get(person=person)
+        assert person.race_source_value == 'Other Race'
+        assert person.race_concept_id is None
+        assert person.race_other_detail == 'Anyvak'
+        assert record.race == 'Other Race'
+        assert record.race_other_detail == 'Anyvak'
+
+    def test_native_patch_accepts_detail_and_race_over_50_up_to_255(
+        self, staff_client, person,
+    ):
+        detail = 'A' * 255
+        resp = _patch(
+            staff_client, person,
+            {'race': 'Other Race', 'race_other_detail': detail},
+        )
+
+        assert resp.status_code == 200, resp.data
+        person.refresh_from_db()
+        assert person.race_other_detail == detail
+        assert PatientRecord.objects.get(person=person).race_other_detail == detail
+
+    def test_native_patch_rejects_detail_over_255_atomically(
+        self, staff_client, person,
+    ):
+        resp = _patch(
+            staff_client, person,
+            {'race': 'Other Race', 'race_other_detail': 'A' * 256},
+        )
+
+        assert resp.status_code == 400, resp.data
+        assert 'race_other_detail' in resp.data
+        person.refresh_from_db()
+        assert person.race_source_value != 'Other Race'
+        assert person.race_other_detail is None
+
+    def test_native_patch_rejects_race_over_255_atomically(
+        self, staff_client, person,
+    ):
+        resp = _patch(staff_client, person, {'race': 'A' * 256})
+
+        assert resp.status_code == 400, resp.data
+        assert 'race' in resp.data
+        person.refresh_from_db()
+        assert person.race_source_value != 'A' * 256
+
+    def test_switching_away_from_other_race_clears_detail(
+        self, staff_client, person,
+    ):
+        _patch(staff_client, person,
+               {'race': 'Other Race', 'race_other_detail': 'Anyvak'})
+
+        resp = _patch(staff_client, person, {'race': 'White'})
+
+        assert resp.status_code == 200, resp.data
+        person.refresh_from_db()
+        record = PatientRecord.objects.get(person=person)
+        assert person.race_source_value == 'White'
+        assert person.race_other_detail is None
+        assert record.race_other_detail is None
+
+    def test_echoed_detail_is_cleared_when_race_leaves_other(
+        self, staff_client, person,
+    ):
+        _patch(staff_client, person,
+               {'race': 'Other Race', 'race_other_detail': 'Anyvak'})
+
+        resp = _patch(
+            staff_client, person,
+            {'race': 'Asian', 'race_other_detail': 'Anyvak'},
+        )
+
+        assert resp.status_code == 200, resp.data
+        person.refresh_from_db()
+        assert person.race_other_detail is None
+
+    def test_new_detail_beside_another_category_is_refused_atomically(
+        self, staff_client, person,
+    ):
+        _patch(staff_client, person, {'race': 'White'})
+
+        resp = _patch(
+            staff_client, person,
+            {'race': 'White', 'race_other_detail': 'New detail'},
+        )
+
+        assert resp.status_code == 400, resp.data
+        assert 'race_other_detail' in resp.data
+        person.refresh_from_db()
+        record = PatientRecord.objects.get(person=person)
+        assert person.race_other_detail is None
+        assert record.race_other_detail is None
+
+    def test_shared_form_saves_and_clears_detail(self, staff_client, person):
+        resp = staff_client.patch(
+            f'/api/v1/patient-records/{person.person_id}/',
+            {'race': 'Other Race', 'race_other_detail': 'A' * 200},
+            format='json', HTTP_X_PATIENT_FORM='1',
+        )
+
+        assert resp.status_code == 200, resp.data
+        assert {'race', 'race_other_detail'} <= set(resp.data['write']['applied'])
+        person.refresh_from_db()
+        assert person.race_other_detail == 'A' * 200
+        assert PatientRecord.objects.get(person=person).race_other_detail == 'A' * 200
+
+        resp = staff_client.patch(
+            f'/api/v1/patient-records/{person.person_id}/',
+            {'race': 'White'},
+            format='json', HTTP_X_PATIENT_FORM='1',
+        )
+        assert resp.status_code == 200, resp.data
+        person.refresh_from_db()
+        assert person.race_other_detail is None
+        assert PatientRecord.objects.get(person=person).race_other_detail is None
+
+    def test_shared_form_rejects_over_255_without_partial_write(
+        self, staff_client, person,
+    ):
+        resp = staff_client.patch(
+            f'/api/v1/patient-records/{person.person_id}/',
+            {'race': 'Other Race', 'race_other_detail': 'A' * 256},
+            format='json', HTTP_X_PATIENT_FORM='1',
+        )
+
+        assert resp.status_code == 400, resp.data
+        person.refresh_from_db()
+        record = PatientRecord.objects.get(person=person)
+        assert person.race_source_value != 'Other Race'
+        assert person.race_other_detail is None
+        assert record.race_other_detail is None
+
+    def test_shared_form_rejects_structured_detail(self, staff_client, person):
+        resp = staff_client.patch(
+            f'/api/v1/patient-records/{person.person_id}/',
+            {'race': 'Other Race', 'race_other_detail': ['Anyvak']},
+            format='json', HTTP_X_PATIENT_FORM='1',
+        )
+
+        assert resp.status_code == 400, resp.data
+        person.refresh_from_db()
+        assert person.race_other_detail is None
+
+    def test_shared_form_refuses_race_change_when_detail_not_allowed(
+        self, staff_client, person,
+    ):
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        from omop_core.services.patient_form import apply_patient_form_patch
+
+        _patch(staff_client, person,
+               {'race': 'Other Race', 'race_other_detail': 'Anyvak'})
+        person.refresh_from_db()
+        with pytest.raises(DjangoValidationError, match='cannot be cleared'):
+            apply_patient_form_patch(
+                person, {'race': 'White'}, allowed_fields={'race'},
+            )
+        person.refresh_from_db()
+        record = PatientRecord.objects.get(person=person)
+        assert person.race_source_value == 'Other Race'
+        assert person.race_other_detail == 'Anyvak'
+        assert record.race == 'Other Race'
+        assert record.race_other_detail == 'Anyvak'
+
+    def test_shared_form_echo_does_not_rewrite_person_source(
+        self, staff_client, person,
+    ):
+        person.race_concept = resolve_concept('race', 'White')
+        person.race_source_value = 'Caucasian'
+        person.save(update_fields=['race_concept', 'race_source_value'])
+        record = PatientRecord.objects.get(person=person)
+        record.race = 'White'
+        record.save(update_fields=['race'])
+
+        resp = staff_client.patch(
+            f'/api/v1/patient-records/{person.person_id}/',
+            {'race': 'White', 'race_other_detail': None, 'email': 'echo@test.com'},
+            format='json', HTTP_X_PATIENT_FORM='1',
+        )
+
+        assert resp.status_code == 200, resp.data
+        person.refresh_from_db()
+        assert person.race_source_value == 'Caucasian'
+        assert person.race_concept.concept_name == 'White'
+
+    def test_derivation_reads_detail_and_clears_it_for_other_categories(self):
+        person = PersonFactory(
+            race_concept=None, race_source_value='Other Race',
+            race_other_detail='Anyvak',
+        )
+        record = PatientRecordFactory(person=person)
+
+        refresh_patient_record(person)
+        record.refresh_from_db()
+        assert record.race == 'Other Race'
+        assert record.race_other_detail == 'Anyvak'
+
+        person.race_source_value = 'White'
+        person.race_concept = resolve_concept('race', 'White')
+        person.save(update_fields=['race_source_value', 'race_concept'])
+        refresh_patient_record(person)
+        record.refresh_from_db()
+        assert record.race == 'White'
+        assert record.race_other_detail is None
+
+    def test_canonical_other_race_keeps_detail_on_lowercase_category(
+        self, staff_client, person,
+    ):
+        _patch(
+            staff_client, person,
+            {'race': 'other race', 'race_other_detail': 'Anyvak'},
+        )
+        person.refresh_from_db()
+
+        resp = _patch(staff_client, person, {'race': 'Other Race'})
+
+        assert resp.status_code == 200, resp.data
+        person.refresh_from_db()
+        record = PatientRecord.objects.get(person=person)
+        assert person.race_other_detail == 'Anyvak'
+        assert record.race_other_detail == 'Anyvak'
+
+    def test_native_detail_projection_rejects_diverged_person_category(
+        self, staff_client, person,
+    ):
+        person.race_source_value = 'White'
+        person.race_concept = resolve_concept('race', 'White')
+        person.save(update_fields=['race_source_value', 'race_concept'])
+        record = PatientRecord.objects.get(person=person)
+        record.race = 'Other Race'
+        record.race_other_detail = None
+        record.save(update_fields=['race', 'race_other_detail'])
+
+        resp = _patch(staff_client, person, {'race_other_detail': 'Anyvak'})
+
+        assert resp.status_code == 400, resp.data
+        record.refresh_from_db()
+        person.refresh_from_db()
+        assert record.race_other_detail is None
+        assert person.race_other_detail is None
+
+    def test_native_explicit_race_pair_repairs_diverged_person(
+        self, staff_client, person,
+    ):
+        person.race_source_value = 'White'
+        person.race_concept = resolve_concept('race', 'White')
+        person.save(update_fields=['race_source_value', 'race_concept'])
+        record = PatientRecord.objects.get(person=person)
+        record.race = 'Other Race'
+        record.race_other_detail = None
+        record.save(update_fields=['race', 'race_other_detail'])
+
+        resp = _patch(
+            staff_client, person,
+            {'race': 'Other Race', 'race_other_detail': 'Anyvak'},
+        )
+
+        assert resp.status_code == 200, resp.data
+        person.refresh_from_db()
+        record.refresh_from_db()
+        assert person.race_source_value == 'Other Race'
+        assert person.race_concept_id is None
+        assert person.race_other_detail == 'Anyvak'
+        assert record.race_other_detail == 'Anyvak'
+
+    def test_native_explicit_race_without_detail_repairs_diverged_person(
+        self, staff_client, person,
+    ):
+        person.race_source_value = 'White'
+        person.race_concept = resolve_concept('race', 'White')
+        person.save(update_fields=['race_source_value', 'race_concept'])
+        record = PatientRecord.objects.get(person=person)
+        record.race = 'Other Race'
+        record.race_other_detail = None
+        record.save(update_fields=['race', 'race_other_detail'])
+
+        resp = _patch(staff_client, person, {'race': 'Other Race'})
+
+        assert resp.status_code == 200, resp.data
+        person.refresh_from_db()
+        assert person.race_source_value == 'Other Race'
+        assert person.race_concept_id is None
+
+    def test_lowercase_other_race_accepts_detail(self, staff_client, person):
+        resp = _patch(
+            staff_client, person,
+            {'race': 'other race', 'race_other_detail': 'Anyvak'},
+        )
+
+        assert resp.status_code == 200, resp.data
+        person.refresh_from_db()
+        record = PatientRecord.objects.get(person=person)
+        assert person.race_other_detail == 'Anyvak'
+        assert record.race_other_detail == 'Anyvak'
+
+    def test_legacy_uncoded_race_over_50_is_preserved(self, staff_client, person):
+        value = 'X' * 120
+        resp = _patch(staff_client, person, {'race': value})
+
+        assert resp.status_code == 200, resp.data
+        person.refresh_from_db()
+        assert person.race_source_value == value
+        assert person.race_concept_id is None
 
 
 class TestGetGenderConceptDelegation:

@@ -224,6 +224,19 @@ def relevance(codes) -> dict:
     }
 
 
+def _condition_names_on_record(person) -> set[str]:
+    """The raw diagnosis names on the person's conditions, before derivation.
+
+    Reading the raw names (not the derived ``PatientRecord.disease_slugs``)
+    keeps a PCL condition from contributing its flattened ``multiple-myeloma``
+    slug: a genuine MM condition on the same record still resolves to MM,
+    while PCL alone does not (#3098).
+    """
+    from omop_core.services.disease_episodes import condition_names_on_record
+
+    return condition_names_on_record(person)
+
+
 def patient_diseases(person) -> list[str]:
     """Every Disease Category the record names, primary first: its profile.
 
@@ -234,11 +247,10 @@ def patient_diseases(person) -> list[str]:
     profile is the base record.
     """
     from omop_core.models import PatientRecord
-    from omop_core.services.disease_episodes import disease_keys_on_record
 
     record = PatientRecord.objects.filter(person=person).only('disease').first()
     known = set(diseases())
     primary = disease_code(record.disease) if record else None
-    others = {disease_code(key) for key in disease_keys_on_record(person)}
-    others = sorted(c for c in others if c in known and c != primary)
-    return ([primary] if primary in known else []) + others
+    others = {disease_code(name) for name in _condition_names_on_record(person)}
+    others = {c for c in others if c in known and c != primary}
+    return ([primary] if primary in known else []) + sorted(others)

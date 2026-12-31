@@ -154,10 +154,19 @@ READ_FIELDS = {
     'serum_beta2_microglobulin_level': (LATEST, 'Measurement', 'latest recorded value (48094-6)'),
     'clonal_b_lymphocyte_count': (LATEST, 'Measurement', 'latest recorded value'),
     'clonal_bone_marrow_b_lymphocytes': (LATEST, 'Measurement', 'latest recorded value'),
+    'ionized_calcium_level': (LATEST, 'Measurement', 'latest recorded value (17863-2)'),
+    'albumin_corrected_serum_calcium_level': (LATEST, 'Measurement', 'latest recorded value (46099-8)'),
+    'protein_expressions': (ALL, 'Measurement', 'every recorded protein marker with its answer'),
 }
 # Declared computed in the field descriptor, but nothing computes it: the
 # column holds what was written, and null otherwise.
 _DECLARED_COMPUTED_NOT_DERIVED = frozenset({'no_concomitant_medication_status'})
+# Answers stated by the patient or a clinician that no recorded fact derives:
+# field -> what a refresh does with the stored answer.
+_STATED_ANSWERS = {
+    'no_pre_existing_conditions': 'a refresh clears it only when a recorded condition contradicts it',
+    'measurable_disease_iwcll': 'a refresh leaves it as it is',
+}
 # Columns a rule in the code decides, which no table above says. Each was read
 # in patient_record_service / PatientRecord.save: (source, rule).
 RULE_FIELDS = {
@@ -174,6 +183,8 @@ RULE_FIELDS = {
     'pod24': ('diagnosis and progression dates', 'true when progression is within 730 days of first-line start'),
     'transformed_to_dlbcl': ('ConditionOccurrence', 'true when a DLBCL transformation is recorded'),
     'bone_only_metastasis_status': ('Observation, ConditionOccurrence', 'rule over the recorded metastatic sites'),
+    'crab_reference_bounds': (
+        'Measurement (reference ranges)', 'the reference bounds of the laboratory rows the CRAB rule reads, and a newest clearance it cannot read'),
     'b_symptoms': ('b_symptom_fever, b_symptom_night_sweats, b_symptom_weight_loss',
                    'true when any B symptom is recorded'),
     'prior_therapy': ('therapy_lines_count', 'wording for the number of stored lines'),
@@ -316,6 +327,9 @@ def _classify(name, context):
         return (ENTERED, 'direct entry or import into PatientRecord',
                 'declared computed, but nothing computes it: null unless written',
                 'no reader, formula or approved mapping', False)
+    if name in _STATED_ANSWERS:
+        return (ENTERED, 'direct entry into PatientRecord',
+                f'the stated answer; {_STATED_ANSWERS[name]}', 'stated-answer list', False)
     if name in RULE_FIELDS:
         source, rule = RULE_FIELDS[name]
         return DERIVED, source, f'rule: {rule}', 'rule read from the code', False

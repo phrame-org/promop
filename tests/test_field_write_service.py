@@ -39,7 +39,7 @@ def test_owned_writable_fields_are_what_the_applier_persists():
     from omop_core.services.write_descriptor import build_writable_field_descriptor, KIND_PROFILE
     ConceptFactory(concept_code='718-7', concept_name='Hemoglobin')  # make a LOINC field resolvable
     owned = owned_writable_fields()
-    assert {'gender', 'race', 'ethnicity', 'city', 'region'} <= owned
+    assert {'gender', 'race', 'race_other_detail', 'ethnicity', 'city', 'region'} <= owned
     # email is _PROFILE_REPLACEABLE — descriptor-writable but bucketed by the applier → not owned.
     desc = build_writable_field_descriptor()
     if desc.get('email', {}).get('kind') == KIND_PROFILE and desc['email'].get('writable'):
@@ -58,6 +58,65 @@ def test_editable_lab_writes_a_measurement_and_rederives():
     assert not result.rejected and not result.profile
     assert Measurement.objects.filter(person=person).count() == 1
     assert float(refresh_patient_record(person).hemoglobin_g_dl) == pytest.approx(12.5)
+
+
+def test_a_canonical_import_retires_a_pending_pair_and_records_it():
+    # The descriptor-driven applier writes the canonical fact and clears the
+    # pair markers before deriving. The entry the patient loses must still
+    # reach the revision history (#2426 review).
+    from decimal import Decimal
+
+    from omop_core.models import PatientRecord, RecordRevision
+    person = _person_with_loinc('718-7', 'Hemoglobin [Mass/volume] in Blood')
+    record = PatientRecord.objects.get(person=person)
+    record.hemoglobin_level = Decimal('120.00')
+    record.hemoglobin_level_units = 'G/L'
+    record.hemoglobin_g_dl = Decimal('12.00')
+    record.user_edited_fields = ['hemoglobin_level', 'hemoglobin_level_units']
+    record.pending_source_pair_dates = {'hemoglobin_level': '2026-08-01'}
+    record.save()
+
+    apply_field_writes(person, {'hemoglobin_g_dl': 13.0}, today=date(2026, 8, 23))
+
+    record.refresh_from_db()
+    assert record.pending_source_pair_dates == {}
+    assert sorted(
+        (row.field, row.old_value, row.new_value) for row in
+        RecordRevision.objects.filter(patient_record=record, changed_by='system')
+    ) == [
+        ('hemoglobin_level', '120.00000', '13.00000'),
+        ('hemoglobin_level_units', 'G/L', 'G/DL'),
+    ]
+
+
+def test_a_canonical_import_without_a_refresh_still_retires_and_records_it():
+    # `refresh=False` skips the derivation the retirement needs, so the applier
+    # derives anyway rather than leaving the pair columns stale and unmarked.
+    from decimal import Decimal
+
+    from omop_core.models import PatientRecord, RecordRevision
+    person = _person_with_loinc('718-7', 'Hemoglobin [Mass/volume] in Blood')
+    record = PatientRecord.objects.get(person=person)
+    record.hemoglobin_level = Decimal('120.00')
+    record.hemoglobin_level_units = 'G/L'
+    record.hemoglobin_g_dl = Decimal('12.00')
+    record.user_edited_fields = ['hemoglobin_level', 'hemoglobin_level_units']
+    record.pending_source_pair_dates = {'hemoglobin_level': '2026-08-01'}
+    record.save()
+
+    apply_field_writes(
+        person, {'hemoglobin_g_dl': 13.0}, today=date(2026, 8, 23), refresh=False)
+
+    record.refresh_from_db()
+    assert not {'hemoglobin_level', 'hemoglobin_level_units'} & set(
+        record.user_edited_fields or [])
+    assert sorted(
+        (row.field, row.old_value, row.new_value) for row in
+        RecordRevision.objects.filter(patient_record=record, changed_by='system')
+    ) == [
+        ('hemoglobin_level', '120.00000', '13.00000'),
+        ('hemoglobin_level_units', 'G/L', 'G/DL'),
+    ]
 
 
 def test_same_day_re_edit_upserts_not_duplicates():
@@ -96,14 +155,44 @@ def test_location_write_upserts_and_links_a_location_row():
     assert (loc.city, loc.state) == ('Boston', 'MA')  # region → OMOP Location.state
 
 
+def test_race_demographic_write_keeps_long_value_and_detail():
+    person = _person_with_loinc('718-7', 'Hemoglobin [Mass/volume] in Blood')
+    long_race = 'X' * 120
+
+    result = apply_field_writes(
+        person, {'race': 'Other Race', 'race_other_detail': long_race},
+        today=date(2026, 8, 23),
+    )
+
+    assert {'race', 'race_other_detail'} <= set(result.applied)
+    assert not result.rejected
+    person.refresh_from_db()
+    assert person.race_source_value == 'Other Race'
+    assert person.race_other_detail == long_race
+
+
+def test_race_demographic_write_refuses_over_255():
+    from omop_core.services.write_refusal import WriteRefused
+
+    person = _person_with_loinc('718-7', 'Hemoglobin [Mass/volume] in Blood')
+
+    with pytest.raises(WriteRefused):
+        apply_field_writes(
+            person, {'race': 'Other Race', 'race_other_detail': 'X' * 256},
+            today=date(2026, 8, 23),
+        )
+    person.refresh_from_db()
+    assert person.race_other_detail is None
+
+
 def test_replaceable_identity_field_is_bucketed_not_written():
     # An identity/admin KIND_PROFILE field this applier does not own (email/phone/validated/…) is
     # handed back in `profile`, never silently written here. Pick one from the live descriptor so the
     # test tracks the real contract rather than a guessed field name.
     from omop_core.services.write_descriptor import build_writable_field_descriptor, KIND_PROFILE
     desc = build_writable_field_descriptor()
-    owned = set(('gender', 'race', 'ethnicity', 'city', 'region', 'postal_code', 'country',
-                 'latitude', 'longitude'))
+    owned = set(('gender', 'race', 'race_other_detail', 'ethnicity', 'city', 'region',
+                 'postal_code', 'country', 'latitude', 'longitude'))
     replaceable = [f for f, e in desc.items()
                    if e.get('kind') == KIND_PROFILE and e.get('writable') and f not in owned]
     if not replaceable:
@@ -402,20 +491,31 @@ def test_canonical_inverse_concept_with_custom_source_still_roundtrips():
 # variant→value_as_string, origin→qualifier_concept, interpretation→value_as_concept). Genes dropped
 # from a later PATCH are marked entered-in-error (a safe delete of OUR 32865-typed rows). Every test
 # anchors the write to the SAME derivation the read path uses.
-from omop_core.services.patient_record_service import _GENETIC_MUTATION_LOINCS, _GENETIC_MUTATION_WRITE_LOINCS  # noqa: E402
+from omop_core.services.patient_record_service import _GENETIC_MUTATION_WRITE_LOINCS  # noqa: E402
 
 # The code the editor writes per gene. Readers accept more (the demo generators'
 # codes too), so the reader table cannot be inverted to find it.
 _GENE_CODE = dict(_GENETIC_MUTATION_WRITE_LOINCS)
-_MUT_SNOMED_IDS = (255395001, 255461003, 30166007, 10828004, 42425007)  # germline/somatic + path/benign/vus
+# The LOINC answer concepts the writer and the derivation key on, with their
+# real names: the old maps stored SNOMED codes here and meant "Struck by" by
+# pathogenic (cancerbot #5671).
+_MUT_CONCEPT_NAMES = {
+    45880308: 'Germline',
+    45880309: 'Somatic',
+    45884094: 'Pathogenic',
+    21498358: 'Likely pathogenic',
+    45880925: 'Benign',
+    21498359: 'Likely benign',
+    21498841: 'Uncertain significance',
+}
 
 
 def _seed_genetic_vocab(genes=('BRCA1', 'BRCA2', 'TP53')):
     for g in genes:
         ConceptFactory(concept_code=_GENE_CODE[g], concept_name=f'{g} gene mutation analysis')  # LOINC
     _seed_patient_reported_type()
-    for cid in _MUT_SNOMED_IDS:  # the applier/derivation key origin & interpretation by concept_id
-        ConceptFactory(concept_id=cid, concept_code=str(cid), concept_name=f'SNOMED {cid}')
+    for cid, name in _MUT_CONCEPT_NAMES.items():
+        ConceptFactory(concept_id=cid, concept_code=f'LOINC:{cid}', concept_name=name)
 
 
 def _person_with_genetic_vocab(genes=('BRCA1', 'BRCA2', 'TP53')):
@@ -436,8 +536,8 @@ def test_genetic_mutation_write_creates_measurement_and_rederives():
     m = Measurement.objects.get(person=person, measurement_concept__concept_code=_GENE_CODE['BRCA1'])
     assert m.value_as_string == 'c.68_69delAG'
     assert m.measurement_type_concept_id == 32865
-    assert m.qualifier_concept_id == 255395001            # germline
-    assert m.value_as_concept_id == 30166007              # pathogenic
+    assert m.qualifier_concept_id == 45880308             # germline (LA6683-2)
+    assert m.value_as_concept_id == 45884094              # pathogenic (LA6668-3)
     mutation = refresh_patient_record(person).genetic_mutations[0]
     assert {key: mutation[key] for key in (
         'gene', 'variant', 'test_date', 'origin', 'interpretation'
@@ -445,6 +545,74 @@ def test_genetic_mutation_write_creates_measurement_and_rederives():
         'gene': 'brca1', 'variant': 'c.68_69delAG', 'test_date': '2026-08-23',
         'origin': 'germline', 'interpretation': 'pathogenic',
     }
+
+
+def test_genetic_mutation_likely_pathogenic_and_somatic_round_trip():
+    person = _person_with_genetic_vocab()
+    muts = [{'gene': 'BRCA1', 'mutation': 'c.68_69delAG', 'origin': 'Somatic',
+             'interpretation': 'Likely pathogenic'}]
+
+    result = apply_field_writes(person, {'genetic_mutations': muts}, today=date(2026, 8, 23))
+
+    assert result.applied == ['genetic_mutations']
+    m = Measurement.objects.get(person=person, measurement_concept__concept_code=_GENE_CODE['BRCA1'])
+    assert m.qualifier_concept_id == 45880309             # somatic (LA6684-0)
+    assert m.value_as_concept_id == 21498358              # likely pathogenic (LA26332-9)
+    mutation = refresh_patient_record(person).genetic_mutations[0]
+    assert (mutation['origin'], mutation['interpretation']) == (
+        'somatic', 'likely_pathogenic',
+    )
+
+
+def test_genetic_mutation_uncertain_label_maps_to_vus():
+    person = _person_with_genetic_vocab()
+    apply_field_writes(
+        person,
+        {'genetic_mutations': [{
+            'gene': 'BRCA1', 'mutation': 'c.68_69delAG', 'interpretation': 'Uncertain',
+        }]},
+        today=date(2026, 8, 23),
+    )
+
+    mutation = refresh_patient_record(person).genetic_mutations[0]
+
+    assert mutation['interpretation'] == 'vus'
+
+
+@pytest.mark.parametrize('label,stored,concept_id', [
+    ('Pathogenic', 'pathogenic', 45884094),
+    ('Likely pathogenic', 'likely_pathogenic', 21498358),
+    ('Benign', 'benign', 45880925),
+    ('Likely benign', 'likely_benign', 21498359),
+    ('VUS', 'vus', 21498841),
+])
+def test_every_interpretation_label_round_trips(label, stored, concept_id):
+    person = _person_with_genetic_vocab()
+    apply_field_writes(
+        person,
+        {'genetic_mutations': [{
+            'gene': 'BRCA1', 'mutation': 'c.68_69delAG', 'interpretation': label,
+        }]},
+        today=date(2026, 8, 23),
+    )
+
+    m = Measurement.objects.get(person=person, measurement_concept__concept_code=_GENE_CODE['BRCA1'])
+    assert m.value_as_concept_id == concept_id
+    assert refresh_patient_record(person).genetic_mutations[0]['interpretation'] == stored
+
+
+def test_no_mutation_detected_is_rejected_until_reviewed():
+    person = _person_with_genetic_vocab()
+
+    with pytest.raises(ValueError, match='not a supported/loaded value'):
+        apply_field_writes(
+            person,
+            {'genetic_mutations': [{
+                'gene': 'BRCA1', 'mutation': 'c.68_69delAG',
+                'interpretation': 'No mutation detected',
+            }]},
+            today=date(2026, 8, 23),
+        )
 
 
 def test_genetic_mutation_same_gene_upserts_not_duplicates():

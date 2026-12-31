@@ -30,8 +30,14 @@ def reconcile_frontend_providers(root, frontend, tables):
         record = {'file': rule['file'], 'expression': rule['expression'], 'kind': rule['kind'],
                   'sources': rule['sources'], 'reason': rule['reason'],
                   'status': 'source_changed' if drift else 'source_provider_accounted_for', 'changed_files': drift}
-        if rule['kind'] == 'lookup_titles' and rule['table'] not in tables:
+        if rule['kind'] in {'lookup_titles', 'catalog_options'} and rule['table'] not in tables:
             record['status'] = 'reference_table_missing'
+        if rule['kind'] == 'catalog_options' and rule['table'] in tables:
+            required = {rule['value_column'], rule.get('label_column', rule['value_column'])}
+            if rule.get('scope_column'):
+                required.add(rule['scope_column'])
+            if any(not required.issubset(r) for r in tables[rule['table']]):
+                record['status'] = 'reference_table_missing'
         evidence.append(record)
         if record['status'] != 'source_provider_accounted_for':
             continue
@@ -43,6 +49,28 @@ def reconcile_frontend_providers(root, frontend, tables):
                           descriptor_precedence=True)
             values = [{'value': r['title'], 'label': r['title'], 'reference_id': r['id'], 'reference_code': r['code']}
                       for r in tables[rule['table']]]
+        elif rule['kind'] == 'catalog_options':
+            value_column = rule['value_column']
+            label_column = rule.get('label_column', value_column)
+            record.update(table=rule['table'], value_column=value_column, label_column=label_column)
+            if rule.get('scope_column'):
+                record.update(scope_column=rule['scope_column'], scope_key=rule.get('scope_key', 'disease'))
+            if rule.get('fallback_values'):
+                record['fallback_values'] = rule['fallback_values']
+            values = []
+            for r in tables[rule['table']]:
+                scope = {}
+                if rule.get('scope_column'):
+                    scope[rule.get('scope_key', 'disease')] = r[rule['scope_column']]
+                values.append({'value': r[value_column], 'label': r[label_column],
+                               'reference_id': r.get('id'),
+                               'reference_code': r.get(rule.get('code_column', value_column)),
+                               'scope': scope})
+            for fallback in rule.get('fallback_values', []):
+                values.append({'value': fallback['value'], 'label': fallback['label'],
+                               'reference_id': None, 'reference_code': fallback['value'],
+                               'scope': {'basis': 'enum_fallback'},
+                               'method': 'reviewed_source_provider_fallback'})
         elif rule['kind'] == 'language_capabilities':
             values = rule['values']
             for constant in frontend['unresolved']:
@@ -53,9 +81,13 @@ def reconcile_frontend_providers(root, frontend, tables):
             destination = rule.get('field') or rule.get('destination')
             item = inventory_row('frontend_provider', f"{rule['file']}:{rule['expression']}",
                                  value['value'], value['label'], field=destination, value=value['value'],
-                                 evidence=[{'method': 'reviewed_source_provider', 'sources': rule['sources'],
+                                 scope=value.get('scope') or None,
+                                 evidence=[{'method': value.get('method', 'reviewed_source_provider'),
+                                            'sources': rule['sources'],
                                             'reference_table': rule.get('table'), 'source_record': value}],
                                  reason=rule['reason'])
+            if rule['kind'] == 'catalog_options':
+                item['reference_table'] = rule['table']
             if rule['kind'] == 'language_capabilities':
                 item.update(disposition='requires_structured_representation', mapping_role='reference')
             record['option_row_ids'].append(item['id'])

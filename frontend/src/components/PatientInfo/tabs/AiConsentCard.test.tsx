@@ -31,6 +31,16 @@ describe('AiConsentCard', () => {
     expect(onChange.mock.calls).toEqual([[true], [false]]);
   });
 
+  it('on a read-only form can be turned off but not on', async () => {
+    get.mockResolvedValue({ data: { available: true, granted: true } });
+    post.mockResolvedValue({ data: { available: true, granted: false } });
+    render(<AiConsentCard onChange={vi.fn()} readOnly />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Turn off' }));
+    expect(await screen.findByRole('button', { name: 'Turn on' })).toBeDisabled();
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
   it('shows nothing where the deployment cannot write notes', async () => {
     get.mockResolvedValue({ data: { available: false, granted: false } });
     const { container } = render(<AiConsentCard onChange={vi.fn()} />);

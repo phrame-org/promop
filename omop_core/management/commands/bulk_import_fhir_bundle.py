@@ -32,12 +32,19 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import close_old_connections, connection, connections, transaction
 from django.utils import timezone
 
+from omop_core.services.local_code_system import LOCAL_CODE_SYSTEM
 from omop_core.services.mappings import HK_OBSERVATION_SYSTEM, HK_OBSERVATION_VOCABULARY
 
 logger = logging.getLogger(__name__)
 
+# A locally minted (hko:) code arrives under either URL; the upload reads both too.
+HK_CODE_SYSTEMS = (HK_OBSERVATION_SYSTEM, LOCAL_CODE_SYSTEM)
+
 # Socket timeout for remote DB connections
 _SOCKET_TIMEOUT = 120  # seconds — more generous for bulk writes
+
+# OMOP operator concepts (CDM 5.4) for FHIR's ``Quantity.comparator`` values.
+_OPERATOR_IDS = {'>': 4172704, '>=': 4171755, '<': 4171754, '<=': 4171756}
 
 
 def _patch_db_timeouts():
@@ -92,6 +99,22 @@ class Command(BaseCommand):
             bundle = json.load(f)
         if bundle.get('resourceType') != 'Bundle':
             raise CommandError('File must be a FHIR Bundle')
+        # Refuse an over-long race/ethnicity before --wipe-existing can delete
+        # the organization's current data.
+        from omop_core.services.demographics import (
+            normalize_demographic_source, normalize_race_source,
+        )
+        from omop_core.services.write_refusal import WriteRefused
+        for entry in bundle.get('entry', []):
+            resource = entry.get('resource') or {}
+            if resource.get('resourceType') != 'Patient':
+                continue
+            ext_data = self._parse_patient_extensions(resource)
+            try:
+                normalize_race_source(ext_data.get('race'))
+                normalize_demographic_source('ethnicity', ext_data.get('ethnicity'))
+            except WriteRefused as exc:
+                raise CommandError(str(exc)) from exc
 
         # ── Get user ────────────────────────────────────────────────────
         close_old_connections()
@@ -220,7 +243,7 @@ class Command(BaseCommand):
                         loinc_codes.add(code)
                     elif 'snomed' in system:
                         snomed_codes.add(code)
-                    elif system == HK_OBSERVATION_SYSTEM:
+                    elif system in HK_CODE_SYSTEMS:
                         hk_observation_codes.add(code)
                     elif 'rxnorm' in system:
                         rxnorm_codes.add(code)
@@ -256,7 +279,8 @@ class Command(BaseCommand):
                 cache[('FHIR', c.concept_code)] = c
 
         # Load system concepts by ID
-        system_ids = [32817, 32856, 32869, 32531, 1147094, 8507, 8532, 8551]
+        system_ids = [32817, 32856, 32869, 32531, 1147094, 8507, 8532, 8551,
+                      *_OPERATOR_IDS.values()]
         for c in Concept.objects.filter(concept_id__in=system_ids):
             cache[('_id', c.concept_id)] = c
 
@@ -364,8 +388,8 @@ class Command(BaseCommand):
         # ── LOINC codes that should go to Measurement (labs) ────────────
         # Everything else goes to Observation
         MEASUREMENT_LOINC = {
-            '718-7', '4544-3', '6690-2', '789-8', '777-3', '751-8', '731-0', '742-7',
-            '26499-4', '17861-6', '2000-8', '2160-0', '2164-2', '33914-3', '69405-9',
+            '718-7', '59260-0', '4544-3', '6690-2', '789-8', '777-3', '751-8', '731-0', '742-7',
+            '26499-4', '17861-6', '2000-8', '2160-0', '14682-9', '2164-2', '33914-3', '69405-9',
             '3094-0', '2951-2', '2823-3', '19123-9', '2601-3', '2777-1',
             '1975-2', '1968-7', '1742-6', '1920-8', '6768-6', '1751-7', '2885-2',
             '1754-1', '1952-1', '1988-5', '4537-7', '30341-2',  # 48346-3 was not a LOINC code
@@ -474,6 +498,12 @@ class Command(BaseCommand):
 
             # Extract extensions
             ext_data = self._parse_patient_extensions(patient_res)
+            from omop_core.services.demographics import (
+                normalize_demographic_source, normalize_race_source,
+            )
+            race_source_value = normalize_race_source(ext_data.get('race'))
+            ethnicity_source_value = normalize_demographic_source(
+                'ethnicity', ext_data.get('ethnicity'))
 
             # Location
             loc_id = _next(_li)
@@ -501,8 +531,8 @@ class Command(BaseCommand):
                 month_of_birth=mob,
                 day_of_birth=dob,
                 location_id=loc_id,
-                race_source_value=ext_data.get('race', '')[:50] or None,
-                ethnicity_source_value=ext_data.get('ethnicity', '')[:50] or None,
+                race_source_value=race_source_value,
+                ethnicity_source_value=ethnicity_source_value,
             )
             persons.append(person)
 
@@ -586,7 +616,7 @@ class Command(BaseCommand):
                         obs_loinc = coding.get('code')
                     elif 'snomed' in sys:
                         obs_snomed = coding.get('code')
-                    elif sys == HK_OBSERVATION_SYSTEM:
+                    elif sys in HK_CODE_SYSTEMS:
                         obs_hk = coding.get('code')
 
                 obs_code = obs_loinc or obs_snomed or obs_hk or ''
@@ -613,9 +643,17 @@ class Command(BaseCommand):
                     m_concept = self._get_concept(cache, 'LOINC', obs_loinc)
                     if m_concept is None:
                         m_concept = concept_0
+                    # `>5 mmol/L` is a bound, not a result of 5. The wording
+                    # says so where no operator concept is loaded.
+                    comparator = _obs_comparator(obs)
+                    operator = (self._get_concept_by_id(cache, _OPERATOR_IDS.get(comparator))
+                                if comparator else None)
+                    if comparator:
+                        val_str = f"{comparator}{obs['valueQuantity'].get('value')}"
                     measurements.append(Measurement(
                         measurement_id=m_pk,
                         person_id=person_id,
+                        operator_concept=operator,
                         measurement_concept=m_concept,
                         measurement_date=obs_date_val,
                         measurement_datetime=timezone.make_aware(obs_datetime)
@@ -767,6 +805,11 @@ class Command(BaseCommand):
                         line_num = ext.get('valueInteger')
                     elif 'therapy-outcome' in url:
                         outcome = ext.get('valueString')
+                mrd_status = None
+                from omop_core.services.mrd_status import is_legacy_mrd_outcome
+                if is_legacy_mrd_outcome(outcome):
+                    mrd_status = 'negative'
+                    outcome = None
 
                 # Create Episode for this therapy line
                 if ep_pk is not None and line_num is not None and tx_regimen and ehr_type:
@@ -795,32 +838,40 @@ class Command(BaseCommand):
                             episode_event_field_concept=de_field,
                         ))
 
-                    # Store outcome as Observation
-                    if outcome:
-                        outcome_snomed = {
-                            'Complete Response': '182840001',
-                            'Very Good Partial Response': '182840001',
-                            'Partial Response': '182841002',
-                            'Stable Disease': '182843004',
-                            'Progressive Disease': '182842009',
-                        }.get(outcome)
+                    # Store outcome as Observation; legacy MRD outcomes become
+                    # line-local MRD status facts (#6151).
+                    if outcome or mrd_status:
                         o_pk = _next(_oi)
                         if o_pk is not None:
-                            outcome_concept = concept_0
-                            if outcome_snomed:
-                                c = self._get_concept(cache, 'SNOMED', outcome_snomed)
-                                if c:
-                                    outcome_concept = c
+                            if mrd_status:
+                                observation_concept = concept_0
+                                value = mrd_status
+                                source_value = f'LOT-{line_num}-mrd-status'[:50]
+                            else:
+                                outcome_snomed = {
+                                    'Complete Response': '182840001',
+                                    'Very Good Partial Response': '182840001',
+                                    'Partial Response': '182841002',
+                                    'Stable Disease': '182843004',
+                                    'Progressive Disease': '182842009',
+                                }.get(outcome)
+                                observation_concept = concept_0
+                                if outcome_snomed:
+                                    c = self._get_concept(cache, 'SNOMED', outcome_snomed)
+                                    if c:
+                                        observation_concept = c
+                                value = outcome[:60]
+                                source_value = f'LOT-{line_num}-outcome'[:50]
                             observations.append(Observation(
                                 observation_id=o_pk,
                                 person_id=person_id,
-                                observation_concept=outcome_concept,
+                                observation_concept=observation_concept,
                                 observation_date=de_end or de_start,
                                 observation_datetime=timezone.make_aware(
                                     datetime.combine(de_end or de_start, datetime.min.time())),
                                 observation_type_concept=ehr_type,
-                                value_as_string=outcome[:60],
-                                observation_source_value=f'LOT-{line_num}-outcome'[:50],
+                                value_as_string=value,
+                                observation_source_value=source_value,
                             ))
 
             # Process individual drug entries → DrugExposure
@@ -1192,6 +1243,12 @@ def _observation_effective_time(obs):
         return effective_date, None
 
 
+def _obs_comparator(obs):
+    """The FHIR ``valueQuantity.comparator``, or '' for an exact result."""
+    comparator = str((obs.get('valueQuantity') or {}).get('comparator') or '').strip()
+    return '' if comparator == '=' else comparator
+
+
 def _extract_obs_value(obs):
     """Extract numeric value, string value, and unit from a FHIR Observation."""
     val_num = None
@@ -1206,7 +1263,8 @@ def _extract_obs_value(obs):
                 val_num = Decimal(str(raw))
             except (InvalidOperation, TypeError, ValueError):
                 pass
-        unit = vq.get('unit', '')
+        # The display unit is optional in FHIR; the coded one names it too.
+        unit = vq.get('unit') or vq.get('code') or ''
     elif 'valueInteger' in obs:
         try:
             val_num = Decimal(obs['valueInteger'])

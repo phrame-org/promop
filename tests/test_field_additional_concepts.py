@@ -186,3 +186,28 @@ def test_additional_concepts_travel_with_the_curation_payload(mapping):
 def test_a_payload_without_any_stays_unchanged(mapping):
     payload = field_curation_transfer.read_payload('default', tables=('mappings',))
     assert all('additional_concepts' not in r for r in payload['mappings'])
+
+
+@pytest.mark.parametrize('answer,stored', [(1, False), (0, True)])
+def test_an_additional_concept_answers_in_its_own_sense(answer, stored):
+    """"Substance abuse: yes" is "no substance use: no", whatever the primary concept is."""
+    primary = ConceptFactory(concept_code='no-substance-use')
+    abuse = ConceptFactory(concept_code='424848002')
+    field_mapping, _ = FieldConceptMapping.objects.update_or_create(
+        field_name='no_substance_use_status', defaults=dict(
+            concept=primary, omop_table='observation', source_value='',
+            value_kind='boolean', status='approved'))
+    FieldConceptMappingConcept.objects.create(
+        mapping=field_mapping, concept=abuse, source_value='abuse-local', status='approved')
+    person = PatientRecordFactory().person
+    with suppress_patient_record_refresh():
+        row = ObservationFactory(
+            person=person, observation_concept=abuse, observation_source_value='abuse-local',
+            value_as_number=answer, value_as_string=None, observation_date=date(2026, 1, 1))
+        own = ObservationFactory(
+            person=person, observation_concept=primary, observation_source_value='no-substance-use',
+            value_as_number=answer, value_as_string=None, observation_date=date(2025, 1, 1))
+    assert _read(row)['no_substance_use_status'] is stored
+    assert _read(row, own)['no_substance_use_status'] is stored
+    # The primary concept keeps its own sense.
+    assert _read(own)['no_substance_use_status'] is not stored

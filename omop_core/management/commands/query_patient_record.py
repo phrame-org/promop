@@ -134,7 +134,7 @@ class Command(BaseCommand):
         # Nullable: only a recorded False is tobacco use; null is unknown.
         if patient_info.no_tobacco_use_status is False:
             risk_factors.append('Tobacco use')
-        if not patient_info.no_substance_use_status:
+        if patient_info.no_substance_use_status is False:
             risk_factors.append('Substance use')
         if not patient_info.no_active_infection_status:
             risk_factors.append('Active infection')

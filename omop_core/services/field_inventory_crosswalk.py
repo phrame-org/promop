@@ -60,8 +60,10 @@ def reviewed_routes():
     add('stemCellTransplantHistory stemCellTransplantHistoryExcluded', 'stem_cell_transplant_history',
         'Completed transplant history, exclusion criteria and eligibility are distinct assertions; retain source consumer.',
         representation='structured')
-    add('boneLesions', 'bone_lesions', 'Source count 1/2/>2 is not equivalent to PRomop presence Yes/No.',
-        representation='semantic_conflict', disease='MM')
+    add('boneLesions', 'bone_lesions',
+        'Source count buckets 1/2/more than 2 map to the local count concept; '
+        'a presence-only fact leaves the count unpopulated (#3076).',
+        representation='scalar', disease='MM')
     add('preExistingConditionCategories upreExistingConditionCategories', 'preexisting_conditions',
         'Eligibility categories require category/concept-set representation, not fabricated diagnosis occurrences.',
         representation='structured')

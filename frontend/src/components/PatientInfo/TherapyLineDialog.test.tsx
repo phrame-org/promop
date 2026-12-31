@@ -9,6 +9,8 @@
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
 import TherapyLineDialog from './TherapyLineDialog';
+import { PatientFormContext } from '@/federation/PatientFormContext';
+import type { PatientFormStore } from '@/federation/patientFormStore';
 
 const mockGet = vi.fn();
 const mockOutcomes = vi.fn();
@@ -169,6 +171,7 @@ describe('TherapyLineDialog', () => {
       start_date: '2025-03-01',
       end_date: null,
       outcome: null,
+      mrd_status: null,
       intent: null,
       discontinuation_reason: null,
       progression_date: null,
@@ -179,6 +182,43 @@ describe('TherapyLineDialog', () => {
     const keys = Object.keys(body as Record<string, unknown>);
     expect(keys).not.toContain('episode_id');
     expect(keys).not.toContain('episode_concept');
+  });
+
+  it('sends the per-line MRD status separately from the outcome (#6151)', async () => {
+    open();
+    await addDrug('lenalidomide');
+    fireEvent.change(screen.getByLabelText(/^mrd status$/i), { target: { value: 'negative' } });
+    fireEvent.click(screen.getByRole('button', { name: /record line/i }));
+
+    await waitFor(() => expect(mockPost).toHaveBeenCalled());
+    const [, body] = mockPost.mock.calls.at(-1)!;
+    expect((body as { mrd_status: string; outcome: string | null }).mrd_status).toBe('negative');
+    expect((body as { outcome: string | null }).outcome).toBeNull();
+  });
+
+  it('keeps an existing MRD status when unchanged and clears it explicitly', async () => {
+    render(
+      <TherapyLineDialog
+        personId={262}
+        defaultLineNumber={1}
+        line={{ episode_id: 98, line: 1, start_date: '2025-01-01',
+          mrd_status: 'positive', drugs: [LENALIDOMIDE] }}
+        onClose={onClose}
+        onAuthored={onAuthored}
+      />,
+    );
+    const select = await screen.findByLabelText(/^mrd status$/i) as HTMLSelectElement;
+    expect(select.value).toBe('positive');
+    fireEvent.change(screen.getByLabelText(/^end date$/i), { target: { value: '2025-05-01' } });
+    fireEvent.click(screen.getByRole('button', { name: /update line/i }));
+    await waitFor(() => expect(mockPatch).toHaveBeenCalled());
+    expect(mockPatch.mock.calls.at(-1)![1]).not.toHaveProperty('mrd_status');
+
+    mockPatch.mockClear();
+    fireEvent.change(screen.getByLabelText(/^mrd status$/i), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: /update line/i }));
+    await waitFor(() => expect(mockPatch).toHaveBeenCalled());
+    expect(mockPatch.mock.calls.at(-1)![1]).toMatchObject({ mrd_status: null });
   });
 
   it('sends the outcome value the server can code, not the display label', async () => {
@@ -192,6 +232,23 @@ describe('TherapyLineDialog', () => {
     await waitFor(() => expect(mockPost).toHaveBeenCalled());
     const [, body] = mockPost.mock.calls.at(-1)!;
     expect((body as { outcome: string }).outcome).toBe('Partial Response');
+  });
+
+  it('keeps and names a stored intent the reviewed list does not carry (#2634 review)', async () => {
+    render(
+      <TherapyLineDialog
+        personId={262}
+        defaultLineNumber={1}
+        line={{ episode_id: 98, line: 1, start_date: '2025-01-01',
+          intent: 'DEFINITIVE_LOCAL', drugs: [LENALIDOMIDE] }}
+        onClose={onClose}
+        onAuthored={onAuthored}
+      />,
+    );
+    const intent = await screen.findByLabelText(/^intent$/i) as HTMLSelectElement;
+    // The select must not show "not recorded" for a value the tab above shows.
+    expect(intent.value).toBe('DEFINITIVE_LOCAL');
+    expect(intent.selectedOptions[0].textContent).toBe('Definitive local');
   });
 
   it('hands the re-derived record back and closes', async () => {
@@ -229,6 +286,31 @@ describe('TherapyLineDialog', () => {
       expect(screen.getByRole('alert')).toHaveTextContent('Unknown drug concept_id 99999999'),
     );
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('records a failed write before releasing the host hold', async () => {
+    // A host gates navigation on the widget save state. Releasing the bypass
+    // hold before recording the failure would let it observe a clean
+    // {pending: false, failed: false} for a write that did not land.
+    const calls: string[] = [];
+    const store = {
+      beginBypassWrite: vi.fn(() => calls.push('begin')),
+      failBypassWrite: vi.fn(() => calls.push('fail')),
+      endBypassWrite: vi.fn(() => calls.push('end')),
+    } as unknown as PatientFormStore;
+    mockPost.mockRejectedValue({ response: { status: 500 } });
+    render(
+      <PatientFormContext.Provider value={store}>
+        <TherapyLineDialog personId={262} defaultLineNumber={1}
+          onClose={onClose} onAuthored={onAuthored} />
+      </PatientFormContext.Provider>,
+    );
+    await addDrug('lenalidomide');
+    fireEvent.click(screen.getByRole('button', { name: /record line/i }));
+
+    await waitFor(() => expect(store.endBypassWrite).toHaveBeenCalled());
+    expect(calls).toEqual(['begin', 'fail', 'end']);
+    expect(store.failBypassWrite).toHaveBeenCalledWith('Could not record the therapy line.');
   });
 
   it('does not list the same ingredient twice', async () => {
@@ -308,6 +390,70 @@ describe('TherapyLineDialog', () => {
     expect((regimenCall![1] as { params: Record<string, unknown> }).params).not.toHaveProperty('disease');
   });
 
+  it('says an unsupported diagnosis has no disease-specific regimens yet', async () => {
+    mockGet.mockResolvedValue({ data: [] });
+    render(
+      <TherapyLineDialog
+        personId={262}
+        defaultLineNumber={1}
+        diseaseUnsupported
+        onClose={onClose}
+        onAuthored={onAuthored}
+      />,
+    );
+
+    expect(await screen.findByText(
+      /No disease-specific regimens are available for this diagnosis yet/,
+    )).toBeInTheDocument();
+    expect(screen.getByLabelText(/outcome/i)).toBeDisabled();
+    expect(screen.getByText(
+      'No disease-specific outcomes are available for this diagnosis yet.',
+    )).toBeInTheDocument();
+    // No disease code means no parent catalog is requested.
+    expect(mockGet.mock.calls.some(
+      ([url]) => typeof url === 'string' && url.includes('therapy-regimens'),
+    )).toBe(false);
+  });
+
+  it('clears stale outcomes and regimens when the diagnosis becomes unsupported', async () => {
+    const rd = { code: 'rd', title: 'Rd', concept_id: 35806112 };
+    mockGet.mockResolvedValue({ data: [rd] });
+    mockOutcomes.mockResolvedValue({ data: [{
+      code: 'VGPR', value: 'Very Good Partial Response',
+      label: 'Very Good Partial Response (VGPR)' }] });
+    const view = (unsupported: boolean) => (
+      <TherapyLineDialog
+        personId={262}
+        defaultLineNumber={1}
+        diseaseCode={unsupported ? undefined : 'C3242'}
+        diseaseUnsupported={unsupported}
+        onClose={onClose}
+        onAuthored={onAuthored}
+      />
+    );
+    const { rerender } = render(view(false));
+    await screen.findByRole('option', { name: 'Very Good Partial Response (VGPR)' });
+    const regimenSelect = await screen.findByLabelText('Select regimen');
+    await waitFor(() => expect(mockGet.mock.calls.some(
+      ([url]) => typeof url === 'string' && url.includes('therapy-regimens'),
+    )).toBe(true));
+    fireEvent.change(regimenSelect, { target: { value: 'rd' } });
+    await waitFor(() => expect(screen.getByText('Rd')).toBeInTheDocument());
+    fireEvent.change(screen.getByLabelText(/outcome/i), {
+      target: { value: 'Very Good Partial Response' } });
+
+    rerender(view(true));
+
+    await waitFor(() => expect(screen.queryByRole('option', {
+      name: 'Very Good Partial Response (VGPR)' })).not.toBeInTheDocument());
+    expect((screen.getByLabelText(/outcome/i) as HTMLSelectElement).value).toBe('');
+    expect(screen.queryByText('Rd')).not.toBeInTheDocument();
+    expect(screen.getByText(
+      /No disease-specific regimens are available for this diagnosis yet/,
+    )).toBeInTheDocument();
+    expect(screen.queryByLabelText('Select regimen')).not.toBeInTheDocument();
+  });
+
   it('pre-selects existing regimen by concept_id when editing', async () => {
     const rd = { code: 'rd', title: 'Rd', concept_id: 35806112 };
     mockGet.mockResolvedValue({ data: [rd] });
@@ -353,8 +499,25 @@ describe('TherapyLineDialog', () => {
     );
     // The regimen chip should still show the current value even though it's not in the list.
     await waitFor(() => expect(screen.getByText('Rd')).toBeInTheDocument());
-    // The HemOnc concept_id should be shown alongside the name.
+    // The concept_id should be shown alongside the name.
     expect(screen.getByText(/35806112/)).toBeInTheDocument();
+  });
+
+  it('labels a non-HemOnc line concept without claiming HemOnc (#2760)', async () => {
+    // A line can be identified by a SNOMED procedure or an RxNorm drug, not only a HemOnc regimen.
+    mockGet.mockResolvedValue({ data: [] });
+    render(
+      <TherapyLineDialog
+        personId={262}
+        defaultLineNumber={1}
+        diseaseCode="C3242"
+        line={{ episode_id: 99, line: 1, regimen: 'Mastectomy', regimen_concept_id: 4066543, drugs: [] }}
+        onClose={onClose}
+        onAuthored={onAuthored}
+      />,
+    );
+    await waitFor(() => expect(screen.getByText('OMOP 4066543')).toBeInTheDocument());
+    expect(screen.queryByText(/HemOnc 4066543/)).not.toBeInTheDocument();
   });
 
   it('preserves regimen_concept_id on no-op save when editing', async () => {
@@ -384,6 +547,83 @@ describe('TherapyLineDialog', () => {
     await waitFor(() => expect(mockPatch).toHaveBeenCalled());
     const [, body] = mockPatch.mock.calls.at(-1)!;
     expect((body as { regimen_concept_id: number }).regimen_concept_id).toBe(35806112);
+  });
+
+  it('keeps a searched regimen when the round changes without a diseaseCode', async () => {
+    mockGet.mockResolvedValue({ data: [{ code: 'rd', title: 'Rd', concept_id: 35806112 }] });
+    render(
+      <TherapyLineDialog
+        personId={262}
+        defaultLineNumber={1}
+        onClose={onClose}
+        onAuthored={onAuthored}
+      />,
+    );
+
+    fireEvent.click(screen.getByText(/search all regimens/i));
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    fireEvent.change(screen.getByLabelText('Search regimens'), { target: { value: 'Rd' } });
+    await act(async () => { vi.advanceTimersByTime(400); });
+    vi.useRealTimers();
+    await waitFor(() => expect(screen.getByRole('button', { name: /Rd/ })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /Rd/ }));
+    await waitFor(() => expect(screen.getByLabelText('Clear regimen')).toBeInTheDocument());
+
+    fireEvent.change(screen.getByLabelText(/line number/i), { target: { value: '2' } });
+
+    expect(screen.getByLabelText('Clear regimen')).toBeInTheDocument();
+    expect(screen.getByText('Rd')).toBeInTheDocument();
+  });
+
+  it('lets an unsupported diagnosis clear an existing legacy outcome', async () => {
+    render(
+      <TherapyLineDialog
+        personId={262}
+        defaultLineNumber={1}
+        diseaseUnsupported
+        line={{
+          episode_id: 98,
+          line: 1,
+          outcome: 'Legacy Orphan',
+          drugs: [LENALIDOMIDE],
+        }}
+        onClose={onClose}
+        onAuthored={onAuthored}
+      />,
+    );
+
+    const outcomeSelect = screen.getByLabelText(/outcome/i) as HTMLSelectElement;
+    expect(outcomeSelect).toBeEnabled();
+    expect(outcomeSelect.value).toBe('Legacy Orphan');
+    fireEvent.change(outcomeSelect, { target: { value: '' } });
+    expect(outcomeSelect.value).toBe('');
+  });
+
+  it('keeps a searched regimen for an unsupported diagnosis on round change', async () => {
+    mockGet.mockResolvedValue({ data: [{ code: 'rd', title: 'Rd', concept_id: 35806112 }] });
+    render(
+      <TherapyLineDialog
+        personId={262}
+        defaultLineNumber={1}
+        diseaseUnsupported
+        onClose={onClose}
+        onAuthored={onAuthored}
+      />,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Search all regimens' }));
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    fireEvent.change(screen.getByLabelText('Search regimens'), { target: { value: 'Rd' } });
+    await act(async () => { vi.advanceTimersByTime(400); });
+    vi.useRealTimers();
+    await waitFor(() => expect(screen.getByRole('button', { name: /Rd/ })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /Rd/ }));
+    await waitFor(() => expect(screen.getByLabelText('Clear regimen')).toBeInTheDocument());
+
+    fireEvent.change(screen.getByLabelText(/line number/i), { target: { value: '2' } });
+
+    expect(screen.getByLabelText('Clear regimen')).toBeInTheDocument();
+    expect(screen.getByText('Rd')).toBeInTheDocument();
   });
 
   it('restores regimen when no diseaseCode is available', async () => {
@@ -463,7 +703,11 @@ it('loads disease-specific outcomes and submits the selected response', async ()
   await addDrug('lenalidomide');
   fireEvent.change(screen.getByLabelText(/outcome/i), { target: { value: 'Very Good Partial Response' } });
   fireEvent.click(screen.getByRole('button', { name: /record line/i }));
-  await waitFor(() => expect(mockPost).toHaveBeenCalledWith('/v1/therapy-lines/', expect.objectContaining({ outcome: 'Very Good Partial Response' })));
+  await waitFor(() => expect(mockPost).toHaveBeenCalledWith(
+    '/v1/therapy-lines/',
+    expect.objectContaining({ outcome: 'Very Good Partial Response' }),
+    { headers: { 'X-Client-Timezone': expect.any(String) } },
+  ));
 });
 
 

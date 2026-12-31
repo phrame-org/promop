@@ -80,6 +80,10 @@ export const TAB_LAYOUT: TabLayout = {
           "race"
         ],
         [
+          "Please specify",
+          "race_other_detail"
+        ],
+        [
           "Ethnicity",
           "ethnicity"
         ]
@@ -142,15 +146,15 @@ export const TAB_LAYOUT: TabLayout = {
       "component": "GeneralTab",
       "fields": [
         [
-          "HIV Positive",
+          "HIV status",
           "hiv_status"
         ],
         [
-          "Hepatitis B Positive",
+          "Hepatitis B status",
           "hepatitis_b_status"
         ],
         [
-          "Hepatitis C Positive",
+          "Hepatitis C status",
           "hepatitis_c_status"
         ]
       ]
@@ -210,6 +214,14 @@ export const TAB_LAYOUT: TabLayout = {
           "tumor_grade"
         ],
         [
+          "Breast Tumor Laterality",
+          "breast_tumor_laterality"
+        ],
+        [
+          "Breast Tumor Location",
+          "breast_tumor_location"
+        ],
+        [
           "Menopausal Status",
           "menopausal_status"
         ],
@@ -228,6 +240,10 @@ export const TAB_LAYOUT: TabLayout = {
         [
           "Distant Metastasis Stage",
           "distant_metastasis_stage"
+        ],
+        [
+          "Sites of Distant Metastasis",
+          "distant_metastasis_sites"
         ],
         [
           "Bone-Only Metastasis",
@@ -266,6 +282,10 @@ export const TAB_LAYOUT: TabLayout = {
         [
           "Androgen Receptor Status",
           "androgen_receptor_status"
+        ],
+        [
+          "Triple Negative Status",
+          "tnbc_status"
         ]
       ]
     },
@@ -340,7 +360,7 @@ export const TAB_LAYOUT: TabLayout = {
       ]
     },
     {
-      "title": "Transformation to DLBCL",
+      "title": "Transformation",
       "component": "LymphomaSection",
       "fields": [
         [
@@ -426,6 +446,40 @@ export const TAB_LAYOUT: TabLayout = {
       ]
     },
     {
+      "title": "Myeloma Related Disorders",
+      "component": "MyelomaSection",
+      "fields": [
+        [
+          "MGUS",
+          "mgus"
+        ],
+        [
+          "Smoldering Multiple Myeloma",
+          "smoldering_multiple_myeloma"
+        ],
+        [
+          "Waldenström Macroglobulinemia",
+          "waldenstrom_macroglobulinemia"
+        ],
+        [
+          "IgM Multiple Myeloma",
+          "igm_multiple_myeloma"
+        ],
+        [
+          "Light-Chain (AL) Amyloidosis",
+          "al_amyloidosis"
+        ],
+        [
+          "POEMS Syndrome",
+          "poems_syndrome"
+        ],
+        [
+          "Plasma Cell Leukemia",
+          "plasma_cell_leukemia"
+        ]
+      ]
+    },
+    {
       "title": "Myeloma Markers",
       "component": "MyelomaSection",
       "fields": [
@@ -500,7 +554,7 @@ export const TAB_LAYOUT: TabLayout = {
       "component": "CLLSection",
       "fields": [
         [
-          "Absolute Lymphocyte Count (×10⁹/L)",
+          "Absolute Lymphocyte Count (cells/µL)",
           "absolute_lymphocyte_count"
         ],
         [
@@ -528,7 +582,7 @@ export const TAB_LAYOUT: TabLayout = {
           "largest_lymph_node_size"
         ],
         [
-          "Spleen Size (cm)",
+          "Spleen Tip Distance (cm)",
           "spleen_size"
         ]
       ]
@@ -602,7 +656,7 @@ export const TAB_LAYOUT: TabLayout = {
           "splenomegaly"
         ],
         [
-          "Spleen Size (cm)",
+          "Spleen Tip Distance (cm)",
           "spleen_size"
         ],
         [
@@ -612,6 +666,24 @@ export const TAB_LAYOUT: TabLayout = {
         [
           "Largest Lymph Node Size (cm)",
           "largest_lymph_node_size"
+        ]
+      ]
+    },
+    {
+      "title": "Computed Criteria",
+      "component": "MCLSection",
+      "fields": [
+        [
+          "MIPI Risk",
+          "mipi_risk"
+        ],
+        [
+          "MIPI-c Risk",
+          "mipi_c_risk"
+        ],
+        [
+          "High-Risk MCL Criteria",
+          "high_risk_mcl_criteria"
         ]
       ]
     },
@@ -658,6 +730,16 @@ export const TAB_LAYOUT: TabLayout = {
         [
           "Refractory Status",
           "refractory_status"
+        ]
+      ]
+    },
+    {
+      "title": "Planned Therapies",
+      "component": "TreatmentTab",
+      "fields": [
+        [
+          "Planned Therapies",
+          "planned_therapies"
         ]
       ]
     }
@@ -734,6 +816,14 @@ export const TAB_LAYOUT: TabLayout = {
           "serum_calcium_mg_dl"
         ],
         [
+          "Ionized Calcium (mg/dL)",
+          "ionized_calcium_mg_dl"
+        ],
+        [
+          "Albumin-Corrected Serum Calcium (mg/dL)",
+          "albumin_corrected_serum_calcium_mg_dl"
+        ],
+        [
           "Magnesium (mg/dL)",
           "magnesium_mg_dl"
         ],
@@ -776,7 +866,7 @@ export const TAB_LAYOUT: TabLayout = {
           "bilirubin_total_mg_dl"
         ],
         [
-          "Direct Bilirubin (mg/dL)",
+          "Direct Bilirubin",
           "serum_bilirubin_level_direct"
         ]
       ]
@@ -862,11 +952,11 @@ export const TAB_LAYOUT: TabLayout = {
       "component": "LabsTab",
       "fields": [
         [
-          "Pulmonary Function Test Normal",
+          "Pulmonary Function Test Done",
           "pulmonary_function_test_result"
         ],
         [
-          "Bone Imaging Normal",
+          "Bone Imaging Performed",
           "bone_imaging_result"
         ]
       ]
@@ -968,12 +1058,24 @@ export const TAB_LAYOUT: TabLayout = {
           "pregnancy_test_date"
         ],
         [
-          "Pregnancy Test Result",
-          "pregnancy_test_result_value"
+          "Negative Pregnancy Test Result",
+          "pregnancy_test_result"
+        ],
+        [
+          "Pregnancy Status",
+          "pregnancy_status"
+        ],
+        [
+          "Breastfeeding Status",
+          "breastfeeding_status"
         ],
         [
           "Using Contraceptives",
           "contraceptive_use"
+        ],
+        [
+          "Not Pregnant or Lactating",
+          "no_pregnancy_or_lactation_status"
         ]
       ]
     },
@@ -996,11 +1098,11 @@ export const TAB_LAYOUT: TabLayout = {
       "component": "BehaviorTab",
       "fields": [
         [
-          "Mental Health Disorders",
+          "No Mental Health Disorders",
           "no_mental_health_disorder_status"
         ],
         [
-          "Non-prescription Recreational Drug Use",
+          "No Recreational Drug Use (non-prescription)",
           "no_substance_use_status"
         ],
         [
@@ -1014,7 +1116,7 @@ export const TAB_LAYOUT: TabLayout = {
       "component": "BehaviorTab",
       "fields": [
         [
-          "Geographic/Occupational/Environmental/Infectious Disease Exposure Risk",
+          "No Geographic/Occupational/Environmental/Infectious Disease Exposure Risk",
           "no_geographic_exposure_risk"
         ],
         [

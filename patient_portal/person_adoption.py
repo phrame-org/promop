@@ -68,6 +68,7 @@ def person_has_own_data(person_id: int) -> bool:
 _SIGNUP_DEFAULTS = {
     'year_of_birth': (None, 1900), 'month_of_birth': (None,), 'day_of_birth': (None,),
     'gender_source_value': (None, '', 'unknown'), 'race_source_value': (None, '', 'unknown'),
+    'race_other_detail': (None, ''),
     'ethnicity_source_value': (None, '', 'unknown'), 'location_id': (None,),
     'phone_number': (None, ''),
 }

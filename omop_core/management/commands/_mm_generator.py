@@ -14,7 +14,7 @@ Each patient includes all attributes screened by the EXACT eligibility engine:
   - Prior lines of therapy (MM-specific regimens) with outcomes
   - Stem cell transplant history (ASCT/allo/tandem/pre/post/ineligible)
   - Refractory status (lenalidomide, bortezomib, daratumumab, PI, IMiD, CD38)
-  - Plasma cell leukemia status
+  - Plasma cell leukemia diagnosis (derived from the Condition resource)
   - Measurable disease (IMWG)
   - Standard labs: CBC (ANC, WBC, RBC, Hgb, plt), CMP (Na, K, Ca, BUN, creatinine),
     LFTs (AST, ALT, ALP, bilirubin, albumin), LDH, ejection fraction
@@ -25,6 +25,8 @@ Usage:
 
 import json
 import random
+
+from omop_core.services.local_code_system import LOCAL_CODE_SYSTEM
 import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -263,6 +265,10 @@ class Command(BaseCommand):
 
         _entry(self._patient_resource(p))
         _entry(self._condition_resource(p, diag_date))
+        if p['plasma_cell_leukemia']:
+            # The flag is derived from a diagnosis, not from a boolean fact
+            # (#2739), so the bundle carries the diagnosis itself.
+            _entry(self._pcl_condition_resource(p, diag_date))
         for enc in self._encounters(p, diag_date):
             _entry(enc)
 
@@ -445,6 +451,8 @@ class Command(BaseCommand):
 
         bone_prob = {'I': 0.28, 'II': 0.50, 'III': 0.70}[p['iss_stage']]
         p['bone_lesions'] = random.random() < bone_prob
+        p['bone_lesions_count'] = (
+            random.choice(['1', '2', 'more than 2']) if p['bone_lesions'] else None)
         p['crab_bone'] = p['bone_lesions']
         p['meets_crab'] = any([p['crab_anemia'], p['crab_calcium'], p['crab_renal'], p['crab_bone']])
 
@@ -635,8 +643,6 @@ class Command(BaseCommand):
                  'valueString': ','.join(p['cytogenetics']) if p['cytogenetics'] else ''},
                 {'url': 'https://healthkey.ai/fhir/StructureDefinition/mm-refractory-status',
                  'valueString': ','.join(p['refractory']) if p['refractory'] else ''},
-                {'url': 'https://healthkey.ai/fhir/StructureDefinition/mm-plasma-cell-leukemia',
-                 'valueBoolean': p['plasma_cell_leukemia']},
                 {'url': 'https://healthkey.ai/fhir/StructureDefinition/mm-disease-progression',
                  'valueString': p['progression']},
                 {'url': 'https://healthkey.ai/fhir/StructureDefinition/mm-measurable-disease-imwg',
@@ -691,6 +697,47 @@ class Command(BaseCommand):
                 f"prior lines: {p['prior_lines']}, "
                 f"SCT: {p['sct_history']}"
             )}],
+        }
+
+    def _pcl_condition_resource(self, p, diag_date):
+        """A recorded plasma cell leukemia diagnosis (#2739).
+
+        The PatientRecord flag is derived from this condition, so the bundle
+        carries a diagnosis instead of the retired boolean observation on
+        LOINC 47082-2 (a marrow plasma-cell count). PCL most often develops
+        from existing myeloma, so its onset follows the myeloma diagnosis.
+
+        The synthetic PCL is recorded in remission: a second, newer *active*
+        cancer would outrank the myeloma as the record's primary cancer and
+        move ``diagnosis_date`` to the PCL onset, turning an MM patient into a
+        PCL patient. Remission still sets the flag (the SME decision), while
+        the myeloma stays primary.
+        """
+        onset = diag_date + timedelta(days=random.randint(30, 365))
+        date_str = onset.strftime('%Y-%m-%d')
+        return {
+            'resourceType': 'Condition',
+            'id': f"cond-pcl-{p['id']}",
+            'clinicalStatus': {'coding': [{'system': 'http://terminology.hl7.org/CodeSystem/condition-clinical',
+                                           'code': 'remission'}]},
+            'verificationStatus': {'coding': [{'system': 'http://terminology.hl7.org/CodeSystem/condition-ver-status',
+                                               'code': 'confirmed'}]},
+            'category': [{'coding': [{'system': 'http://terminology.hl7.org/CodeSystem/condition-category',
+                                      'code': 'encounter-diagnosis'}]}],
+            'code': {
+                'coding': [
+                    {'system': 'http://snomed.info/sct', 'code': '95210003',
+                     'display': 'Plasma cell leukemia'},
+                    {'system': 'http://hl7.org/fhir/sid/icd-10-cm', 'code': 'C90.11',
+                     'display': 'Plasma cell leukemia, in remission'},
+                ],
+                'text': 'Plasma cell leukemia',
+            },
+            'subject': {'reference': f"Patient/{p['id']}"},
+            'onsetDateTime': date_str,
+            'recordedDate': date_str,
+            'note': [{'text': ('Secondary plasma cell leukemia arising from multiple '
+                               'myeloma, treated and in remission.')}],
         }
 
     def _obs(self, pid, obs_id, loinc, display, category, date_str, value_type, value, unit=None, unit_system=None,
@@ -827,6 +874,12 @@ class Command(BaseCommand):
             pid, f"obs-{pid}-bone-lesions", 'hko:bone-lesions', 'Lytic bone lesions present',
             'imaging', dt, 'boolean', p['bone_lesions'], system=HK_OBSERVATION_SYSTEM,
         ))
+        if p['bone_lesions_count'] is not None:
+            obs_list.append(self._obs(
+                pid, f"obs-{pid}-bone-lesion-count", 'hko:number-of-bone-lesions',
+                'Number of bone lesions', 'imaging', dt, 'string',
+                p['bone_lesions_count'], system=LOCAL_CODE_SYSTEM,
+            ))
         obs_list.append(self._obs(
             pid, f"obs-{pid}-meets-crab", 'hko:meets-crab-criteria', 'Meets CRAB criteria',
             'laboratory', dt, 'boolean', p['meets_crab'], system=HK_OBSERVATION_SYSTEM,
@@ -1234,10 +1287,6 @@ class Command(BaseCommand):
         # Each code below is the field's approved FieldConceptMapping concept
         # or a HealthKey mint; the codes used before (47082-2, 85598-2,
         # 33728-8, 21908-9-riss, 21861-0, 85330-2) were not LOINC codes.
-        obs_list.append(self._obs(
-            pid, f"obs-{pid}-pcl", '95210003', 'Plasma cell leukemia',
-            'laboratory', dt, 'boolean', p['plasma_cell_leukemia'], system=SNOMED_SYSTEM,
-        ))
         obs_list.append(self._obs(
             pid, f"obs-{pid}-measurable-imwg", 'hko:measurable-disease-imwg',
             'Measurable disease per IMWG criteria',

@@ -18,9 +18,11 @@ per line of therapy per person. Previously the FHIR/enrich paths keyed on
 """
 import logging
 from datetime import date
-from typing import Any, Iterable, Mapping
 from time import sleep as _sleep
+from typing import Any, Iterable, Mapping
+
 from django.db import transaction
+from django.utils import timezone
 
 from omop_core.models import Concept, Observation, Person
 from omop_core.services.pk import next_pk
@@ -30,9 +32,9 @@ from omop_core.services.mappings import (
     CONCEPT_DRUG_EXPOSURE_FIELD,
 )
 from omop_oncology.models import Episode, EpisodeEvent
-from omop_core.services.therapy_errors import TherapyLineValidationError
+from omop_core.services.therapy_errors import MESSAGES, TherapyLineValidationError
 from omop_core.services.therapy_transactions import (
-    lock_therapy_patients, run_therapy_write,
+    TherapyLineRejected, lock_therapy_patients, run_therapy_write,
 )
 from omop_core.signals import suppress_patient_record_refresh
 
@@ -53,7 +55,7 @@ class TherapyLineEpisodeResult:
     event_ids   — EpisodeEvent pks touched (created or pre-existing links)
     """
 
-    __slots__ = ('episode', 'created', 'event_ids',
+    __slots__ = ('episode', 'created', 'event_ids', 'created_observations',
                  # Attached by author_therapy_line, which also writes the
                  # exposures the episode groups.
                  'drug_exposure_ids', 'drugs_created')
@@ -62,6 +64,7 @@ class TherapyLineEpisodeResult:
         self.episode = episode
         self.created = created
         self.event_ids = event_ids
+        self.created_observations = []
 
 # SNOMED CT response-assessment codes for per-line outcomes. Anything without a
 # mapping (e.g. "Very Good Partial Response") still records value_as_string.
@@ -89,6 +92,7 @@ def upsert_therapy_line_episode(
     outcome=_UNSET,
     intent=_UNSET,
     discontinuation_reason=_UNSET,
+    mrd_status=_UNSET,
     progression_date=_UNSET,
     source_value=None,
     today=None,
@@ -98,8 +102,10 @@ def upsert_therapy_line_episode(
     episode=None,
     preserve_end_date_when_none=False,
     overwrite_source_concept=False,
+    therapy_replaced=False,
     assert_line=True,
     asserted_by='authoring',
+    write_guard=None,
     type_concept_id=None,
 ):
     """Upsert one line-of-therapy Episode and its links; return the Episode.
@@ -122,12 +128,21 @@ def upsert_therapy_line_episode(
         overwrite_source_concept: when True, a provided regimen_source_concept replaces an
             existing episode_source_concept (the CB reverse-sync, authoritative for its own
             patients); default False keeps "fill only if empty" so import paths never clobber
-            an asserted source concept. A None concept never clears either way.
+            an asserted source concept. A None concept does not clear under this
+            flag either way; only therapy_replaced can.
+        therapy_replaced: the caller states that the line's therapy was replaced
+            (#2763). A concept slot it does not supply is reset, because the
+            stored one names the old therapy: episode_source_concept is cleared,
+            episode_object_concept goes to concept 0. Default False: a re-send
+            that does not say so never clears, whatever the stored name.
         preserve_end_date_when_none: compatibility for callers where None means
             "omitted" (the CB reverse-sync); explicit _UNSET still means leave
             unchanged, and the default preserves explicit None-as-clear behavior.
         drug_exposure_ids: iterable of drug_exposure_id to link via EpisodeEvent.
         outcome: optional outcome string → LOT-{n}-outcome Observation.
+        mrd_status: optional per-line MRD status (`negative`/`positive`, or
+            empty/None to clear) → LOT-{n}-mrd-status Observation under the
+            no-match concept, never the overall mrd_status LOINC 98847-0.
         progression_date: optional date → LOT-{n}-progression Observation.
         source_value: episode_source_value to store. Defaults to 'LOT-{n}'.
             Callers that record a human name or phase-labelled regimen
@@ -144,6 +159,16 @@ def upsert_therapy_line_episode(
     Returns a TherapyLineEpisodeResult; result.episode is None if the required
     Treatment Regimen concept is absent.
     """
+    if outcome is not _UNSET and outcome:
+        from omop_core.services.mrd_status import is_legacy_mrd_outcome
+        if is_legacy_mrd_outcome(outcome):
+            raise TherapyLineValidationError('mrd_outcome_retired')
+    if mrd_status is not _UNSET:
+        from omop_core.services.mrd_status import normalize_mrd_status
+        try:
+            mrd_status = normalize_mrd_status(mrd_status)
+        except ValueError as exc:
+            raise TherapyLineValidationError('mrd_status_invalid') from exc
     tx_regimen_concept = _concept(CONCEPT_TREATMENT_REGIMEN)
     if tx_regimen_concept is None:
         logger.warning(
@@ -196,6 +221,14 @@ def upsert_therapy_line_episode(
         if episode.episode_source_value != episode_source_value:
             episode.episode_source_value = episode_source_value
             dirty.append('episode_source_value')
+        # A replaced therapy: a concept slot the caller did not supply still names the old therapy (#2763).
+        if therapy_replaced and regimen_source_concept is None and episode.episode_source_concept_id is not None:
+            episode.episode_source_concept = None
+            dirty.append('episode_source_concept')
+        if (therapy_replaced and regimen_concept is None
+                and episode.episode_object_concept_id != object_concept.concept_id):
+            episode.episode_object_concept = object_concept
+            dirty.append('episode_object_concept')
         if regimen_concept and episode.episode_object_concept_id != regimen_concept.concept_id:
             episode.episode_object_concept = regimen_concept
             dirty.append('episode_object_concept')
@@ -204,12 +237,13 @@ def upsert_therapy_line_episode(
         # line from regimen A to a different resolved regimen B updates episode_object_concept but leaves
         # episode_source_concept on A, and the derivation (which reads the source slot first) keeps
         # reporting A. The default stays "fill only if empty" so the enrich/FHIR import paths never clobber
-        # a concept they asserted from the source. A None here is always "not provided, keep what's there"
+        # a concept they asserted from the source. In this block a None is "not provided, keep what's there"
         # (mirrors preserve_end_date_when_none): the whole-line re-send carries a null concept for every
         # unmapped slug, and clearing on that would destroy an imported regimen concept on an unrelated
-        # (e.g. outcome-only) edit — so we never clear, only overwrite with another resolved concept.
+        # (e.g. outcome-only) edit — so this never clears. The one clear is `therapy_replaced` above,
+        # when the caller says the therapy itself was replaced.
         if (regimen_source_concept
-                and (overwrite_source_concept or not episode.episode_source_concept_id)
+                and (overwrite_source_concept or therapy_replaced or not episode.episode_source_concept_id)
                 and episode.episode_source_concept_id != regimen_source_concept.concept_id):
             episode.episode_source_concept = regimen_source_concept
             dirty.append('episode_source_concept')
@@ -251,36 +285,56 @@ def upsert_therapy_line_episode(
 
     if replace_metadata is None:
         replace_metadata = replace_events
+    created_observations = []
     if outcome is not _UNSET and outcome:
         _upsert_outcome_observation(person, line_number, outcome, ehr_type_concept, no_match_concept,
                                     obs_date=effective_end or effective_start or today,
-                                    line=episode, adopt=adopts_unparented)
+                                    line=episode, adopt=adopts_unparented, write_guard=write_guard,
+                                    created_observations=created_observations)
     elif outcome is not _UNSET and replace_metadata:
-        _delete_outcome_observation(person, line_number, line=episode, adopt=adopts_unparented)
+        _delete_outcome_observation(person, line_number, line=episode, adopt=adopts_unparented,
+                                    write_guard=write_guard)
 
     obs_date = effective_end or effective_start or today
     if intent is not _UNSET and intent:
         _upsert_line_observation(person, line_number, 'intent', intent,
                                  ehr_type_concept, no_match_concept, obs_date=obs_date,
-                                 line=episode, adopt=adopts_unparented)
+                                 line=episode, adopt=adopts_unparented, write_guard=write_guard,
+                                 created_observations=created_observations)
     elif intent is not _UNSET and replace_metadata:
-        _delete_line_observation(person, line_number, 'intent', line=episode, adopt=adopts_unparented)
+        _delete_line_observation(person, line_number, 'intent', line=episode, adopt=adopts_unparented,
+                                 write_guard=write_guard)
+
+    if mrd_status is not _UNSET and mrd_status:
+        _upsert_line_observation(person, line_number, 'mrd-status', mrd_status,
+                                 ehr_type_concept, no_match_concept, obs_date=obs_date,
+                                 line=episode, adopt=adopts_unparented, write_guard=write_guard,
+                                 created_observations=created_observations)
+    elif mrd_status is not _UNSET and replace_metadata:
+        _delete_line_observation(person, line_number, 'mrd-status', line=episode,
+                                 adopt=adopts_unparented, write_guard=write_guard)
 
     if discontinuation_reason is not _UNSET and discontinuation_reason:
         _upsert_line_observation(person, line_number, 'discontinuation', discontinuation_reason,
                                  ehr_type_concept, no_match_concept, obs_date=obs_date,
-                                 line=episode, adopt=adopts_unparented)
+                                 line=episode, adopt=adopts_unparented, write_guard=write_guard,
+                                 created_observations=created_observations)
     elif discontinuation_reason is not _UNSET and replace_metadata:
-        _delete_line_observation(person, line_number, 'discontinuation', line=episode, adopt=adopts_unparented)
+        _delete_line_observation(person, line_number, 'discontinuation', line=episode, adopt=adopts_unparented,
+                                 write_guard=write_guard)
 
     if progression_date is not _UNSET and progression_date:
         _upsert_line_observation(person, line_number, 'progression', 'Progressive Disease',
                                  ehr_type_concept, no_match_concept, obs_date=progression_date,
-                                 line=episode, adopt=adopts_unparented)
+                                 line=episode, adopt=adopts_unparented, write_guard=write_guard,
+                                 created_observations=created_observations)
     elif progression_date is not _UNSET and replace_metadata:
-        _delete_line_observation(person, line_number, 'progression', line=episode, adopt=adopts_unparented)
+        _delete_line_observation(person, line_number, 'progression', line=episode, adopt=adopts_unparented,
+                                 write_guard=write_guard)
 
-    return TherapyLineEpisodeResult(episode, created, event_ids)
+    result = TherapyLineEpisodeResult(episode, created, event_ids)
+    result.created_observations = created_observations
+    return result
 
 
 def _assert_therapy_line(episode, source):
@@ -398,7 +452,7 @@ def _line_observations(person, src_value, line, adopt):
 
 
 def _upsert_outcome_observation(person, line_number, outcome, type_concept, no_match_concept, obs_date,
-                                line=None, adopt=True):
+                                line=None, adopt=True, write_guard=None, created_observations=None):
     src_value = f'LOT-{line_number}-outcome'
     snomed_code = OUTCOME_SNOMED_CODES.get(outcome)
     outcome_concept = (
@@ -410,7 +464,7 @@ def _upsert_outcome_observation(person, line_number, outcome, type_concept, no_m
     value = outcome[:60]
 
     field = _episode_field() if line is not None else None
-    existing = _line_observations(person, src_value, line, adopt).first()
+    existing = _writable_line_observations(person, src_value, line, adopt, write_guard, single=True).first()
     if existing:
         if line is not None and (existing.observation_event_id != line.episode_id
                                  or existing.obs_event_field_concept_id != (field.concept_id if field else None)):
@@ -448,14 +502,16 @@ def _upsert_outcome_observation(person, line_number, outcome, type_concept, no_m
     )
     obs._skip_patient_record_refresh = True
     obs.save()
+    if created_observations is not None:
+        created_observations.append(obs)
 
 
-def _delete_outcome_observation(person, line_number, line=None, adopt=True):
-    _line_observations(person, f'LOT-{line_number}-outcome', line, adopt).delete()
+def _delete_outcome_observation(person, line_number, line=None, adopt=True, write_guard=None):
+    _writable_line_observations(person, f'LOT-{line_number}-outcome', line, adopt, write_guard).delete()
 
 
 def _upsert_line_observation(person, line_number, suffix, value, type_concept, no_match_concept, obs_date,
-                             line=None, adopt=True):
+                             line=None, adopt=True, write_guard=None, created_observations=None):
     """Upsert a LOT-{n}-{suffix} Observation (intent, discontinuation, etc.)."""
     src_value = f'LOT-{line_number}-{suffix}'
     obs_concept = no_match_concept
@@ -464,7 +520,7 @@ def _upsert_line_observation(person, line_number, suffix, value, type_concept, n
     text = value[:60]
 
     field = _episode_field() if line is not None else None
-    existing = _line_observations(person, src_value, line, adopt).first()
+    existing = _writable_line_observations(person, src_value, line, adopt, write_guard, single=True).first()
     if existing:
         dirty = []
         if line is not None and existing.observation_event_id != line.episode_id:
@@ -497,10 +553,26 @@ def _upsert_line_observation(person, line_number, suffix, value, type_concept, n
     )
     obs._skip_patient_record_refresh = True
     obs.save()
+    if created_observations is not None:
+        created_observations.append(obs)
 
 
-def _delete_line_observation(person, line_number, suffix, line=None, adopt=True):
-    _line_observations(person, f'LOT-{line_number}-{suffix}', line, adopt).delete()
+def _delete_line_observation(person, line_number, suffix, line=None, adopt=True, write_guard=None):
+    _writable_line_observations(person, f'LOT-{line_number}-{suffix}', line, adopt, write_guard).delete()
+
+
+def _writable_line_observations(person, source, line, adopt, write_guard, *, single=False):
+    rows = _line_observations(person, source, line, adopt).filter(is_erroneous=False)
+    if write_guard is None:
+        return rows
+    locked = rows.select_for_update(nowait=True).order_by('pk')
+    if single:
+        locked = locked[:1]
+    ids = list(locked.values_list('pk', flat=True))
+    write_guard(Observation, ids)
+    # Freeze exactly the checked set; a later matching insert is not permission
+    # to mutate/delete a foreign row that was never locked or attributed here.
+    return rows.filter(pk__in=ids)
 
 
 def author_therapy_line(person, *, line_number, drugs=_UNSET, **kwargs):
@@ -520,11 +592,15 @@ def author_therapy_line(person, *, line_number, drugs=_UNSET, **kwargs):
 
 def author_therapy_lines(
     person: Person, lines: Iterable[Mapping[str, Any]], *, asserted_by: str = 'authoring',
+    write_guard=None, retry=True,
 ) -> list[TherapyLineEpisodeResult] | None:
     """Author several lines of one person as one all-or-nothing write.
 
     Each entry holds ``author_therapy_line`` kwargs without ``person``.
     Returns None and writes nothing when the Treatment Regimen concept is not loaded.
+    The optional guard runs on existing episodes and affected observations under locks,
+    before mutation. A caller disabling retries must own the complete transaction
+    retry boundary, including any preparation and post-write work.
     """
     # Copied once so every retry replays the same input
     lines = [dict(line) for line in lines]
@@ -536,17 +612,22 @@ def author_therapy_lines(
             results = []
             for index, line in enumerate(lines):
                 try:
-                    result = _author_therapy_line_inner(person, asserted_by=asserted_by, **line)
+                    result = _author_therapy_line_inner(
+                        person, asserted_by=asserted_by,
+                        write_guard=write_guard, **line,
+                    )
                 except TherapyLineValidationError as exc:
-                    exc.index = index  # which request line was refused
-                    raise
+                    # The bulk endpoint reports which submitted line failed; the
+                    # catalog text is the message. ``str(exc)`` would add the
+                    # ``[detail]`` suffix, which is for logs and Python callers.
+                    raise TherapyLineRejected(MESSAGES[exc.code], index=index) from exc
                 if result.episode is None:
                     transaction.set_rollback(True)
                     return None
                 results.append(result)
             return results
 
-    return run_therapy_write(once, backoff=_sleep)
+    return run_therapy_write(once, backoff=_sleep) if retry else once()
 
 
 def _author_therapy_line_once(
@@ -560,12 +641,14 @@ def _author_therapy_line_once(
     outcome=_UNSET,
     intent=_UNSET,
     discontinuation_reason=_UNSET,
+    mrd_status=_UNSET,
     progression_date=_UNSET,
     source_value=_UNSET,
     replace=False,
     disease=None,
     episode=None,
     asserted_by='authoring',
+    write_guard=None,
     type_concept_id=None,
 ):
     """Record a line of therapy: its drug exposures, its Episode, and the links.
@@ -607,6 +690,7 @@ def _author_therapy_line_once(
         regimen_concept_id: resolved regimen concept, used as
             ``episode_object_concept`` and asserted via ``episode_source_concept``.
         outcome: optional outcome string → ``LOT-{n}-outcome`` Observation.
+        mrd_status: optional per-line MRD status → ``LOT-{n}-mrd-status``.
         source_value: ``episode_source_value``; defaults to ``LOT-{n}``.
         replace: submitted fields replace their previous state; omitted fields
             are preserved. Removed exclusive owned facts are retained as
@@ -636,12 +720,14 @@ def _author_therapy_line_once(
             outcome=outcome,
             intent=intent,
             discontinuation_reason=discontinuation_reason,
+            mrd_status=mrd_status,
             progression_date=progression_date,
             source_value=source_value,
             replace=replace,
             disease=disease,
             episode=episode,
             asserted_by=asserted_by,
+            write_guard=write_guard,
             type_concept_id=type_concept_id,
         )
         if result.episode is None:
@@ -660,12 +746,14 @@ def _author_therapy_line_inner(
     outcome=_UNSET,
     intent=_UNSET,
     discontinuation_reason=_UNSET,
+    mrd_status=_UNSET,
     progression_date=_UNSET,
     source_value=_UNSET,
     replace=False,
     disease=None,
     episode=None,
     asserted_by='authoring',
+    write_guard=None,
     type_concept_id=None,
 ):
     from omop_core.models import DrugExposure
@@ -692,6 +780,9 @@ def _author_therapy_line_inner(
         episode = _find_line(person, line_number, parent, primary)
         if episode is not None:
             episode = Episode.objects.select_for_update(nowait=True).get(pk=episode.pk)
+
+    if episode is not None and write_guard is not None:
+        write_guard(Episode, [episode.pk])
 
     start = (episode.episode_start_date if episode else None) if start_date is _UNSET else start_date
     end = (episode.episode_end_date if episode else None) if end_date is _UNSET else end_date
@@ -744,7 +835,7 @@ def _author_therapy_line_inner(
         validated[key] = (values, concept, raw)
     if not start:
         raise TherapyLineValidationError('start_date_required')
-    if start > date.today():
+    if start > timezone.localdate():
         raise TherapyLineValidationError('future_line')
 
     # Establish the line before exposures. Any later failure rolls back this
@@ -753,12 +844,13 @@ def _author_therapy_line_inner(
         person, line_number=line_number, regimen_concept=object_regimen,
         regimen_source_concept=regimen, overwrite_source_concept=True,
         start_date=start, end_date=end, outcome=outcome, intent=intent,
-        discontinuation_reason=discontinuation_reason,
+        discontinuation_reason=discontinuation_reason, mrd_status=mrd_status,
         progression_date=progression_date, source_value=source_value,
         disease=disease, episode=episode,
         replace_events=replace and composition_supplied,
         replace_metadata=replace,
         asserted_by=asserted_by,
+        write_guard=write_guard,
         type_concept_id=type_concept_id,
     )
     if result.episode is None:
@@ -813,14 +905,16 @@ def _author_therapy_line_inner(
         drug_end = values.get('end_date', existing.drug_exposure_end_date if existing else end)
         if not drug_start or (drug_end and drug_end < drug_start):
             raise TherapyLineValidationError('drug_dates_invalid')
-        if drug_start > date.today():
+        if drug_start > timezone.localdate():
             raise TherapyLineValidationError('future_drug')
         shared = existing is not None and EpisodeEvent.objects.filter(
             event_id=existing.pk, episode_event_field_concept_id=CONCEPT_DRUG_EXPOSURE_FIELD,
         ).exclude(episode_id=line.pk).exists()
         if existing is not None and existing.person_id != person.pk:
-            raise ValueError('Exposure ownership does not match the patient.')
-        is_maint = bool(values.get('maintenance', False))
+            raise TherapyLineRejected('Exposure ownership does not match the patient.')
+        # Older clients omit this attribute even when echoing the drugs list.
+        # Absence preserves an authored flag; explicit False clears it.
+        is_maint = values.get('maintenance', owned.is_maintenance if owned else False)
         if existing is not None and (existing.drug_concept_id == concept.pk
                        and existing.drug_source_value == raw
                        and existing.drug_exposure_start_date == drug_start
@@ -880,7 +974,7 @@ def _author_therapy_line_inner(
                 event_id=old.pk, episode_event_field_concept_id=CONCEPT_DRUG_EXPOSURE_FIELD,
             ).exclude(episode_id=line.pk).exists()
             if old.person_id != person.pk:
-                raise ValueError('Exposure ownership does not match the patient.')
+                raise TherapyLineRejected('Exposure ownership does not match the patient.')
             if not shared and not old.is_erroneous:
                 old.is_erroneous = True
                 old.erroneous_reason = 'Superseded by an explicit therapy-line edit.'

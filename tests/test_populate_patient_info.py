@@ -175,12 +175,13 @@ class TestCllMeasurements:
         data = _cmd().get_cll_data(person)
         assert data['qtcf_value'] == pytest.approx(430.0)
 
-    def test_spleen_size(self):
+    def test_spleen_diameter_does_not_answer_tip_distance(self):
+        """44996-6 is an ultrasound diameter, not the reviewed field (#3126)."""
         person = PersonFactory()
         concept = _loinc_concept('44996-6', 'Spleen Diameter US')
         MeasurementFactory(person=person, measurement_concept=concept, value_as_number=14.5)
         data = _cmd().get_cll_data(person)
-        assert data['spleen_size'] == pytest.approx(14.5)
+        assert 'spleen_size' not in data
 
     def test_largest_lymph_node_size(self):
         person = PersonFactory()
@@ -753,7 +754,7 @@ class TestMeasurableDiseaseImwg:
 
 
 # ---------------------------------------------------------------------------
-# _compute_derived_fields — measurable_disease_iwcll (issue #544)
+# _compute_derived_fields — measurable_disease_iwcll is a user answer (#5651)
 # ---------------------------------------------------------------------------
 
 class TestMeasurableDiseaseIwcll:
@@ -762,33 +763,28 @@ class TestMeasurableDiseaseIwcll:
         """PatientRecord with controlled CLL fields; skip save() side effects."""
         return PatientRecordFactory.build(**kwargs)
 
-    def test_alc_above_threshold_sets_true(self):
-        """alc_thousand_per_ul >= 5.0 (10³/µL) → iwCLL measurable."""
-        pi = self._pi(alc_thousand_per_ul=5.5)
+    @pytest.mark.parametrize('stored', [True, False, None])
+    def test_compute_does_not_calculate_or_overwrite_iwcll(self, stored):
+        """iwCLL is a patient-entered yes/no/unknown answer, not a derivation."""
+        pi = self._pi(
+            alc_thousand_per_ul=8.0,
+            largest_lymph_node_size=3.0,
+            splenomegaly=True,
+            hepatomegaly=True,
+            measurable_disease_iwcll=stored,
+        )
         _cmd()._compute_derived_fields(pi)
-        assert pi.measurable_disease_iwcll is True
+        assert pi.measurable_disease_iwcll is stored
 
-    def test_alc_below_threshold_alone_sets_false(self):
-        """alc_thousand_per_ul < 5.0 with no other criteria → not measurable."""
-        pi = self._pi(alc_thousand_per_ul=3.0, largest_lymph_node_size=None,
-                      splenomegaly=None, hepatomegaly=None)
+    def test_old_inputs_do_not_create_an_answer(self):
+        pi = self._pi(
+            alc_thousand_per_ul=8.0,
+            largest_lymph_node_size=3.0,
+            splenomegaly=True,
+            hepatomegaly=True,
+            measurable_disease_iwcll=None,
+        )
         _cmd()._compute_derived_fields(pi)
-        assert pi.measurable_disease_iwcll is False
-
-    def test_all_none_stays_none(self):
-        pi = self._pi(alc_thousand_per_ul=None, largest_lymph_node_size=None,
-                      splenomegaly=None, hepatomegaly=None)
-        _cmd()._compute_derived_fields(pi)
-        assert pi.measurable_disease_iwcll is None
-
-    def test_old_absolute_lymphocyte_count_ignored(self):
-        """absolute_lymphocyte_count is no longer read by the IWCLL check."""
-        pi = self._pi(absolute_lymphocyte_count=50.0, alc_thousand_per_ul=None,
-                      largest_lymph_node_size=None, splenomegaly=None,
-                      hepatomegaly=None)
-        _cmd()._compute_derived_fields(pi)
-        # absolute_lymphocyte_count is set but alc_thousand_per_ul is None
-        # and no other criteria are present → None
         assert pi.measurable_disease_iwcll is None
 
 

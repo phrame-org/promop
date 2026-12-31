@@ -1,16 +1,18 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useVocabulary } from '@/hooks/useVocabulary';
 import { useCategoryObjects, useAllDiseaseMappings } from '@/hooks/useDiseaseCategories';
 import { useAuth } from '@/hooks/useAuth';
 import api from '@/api/axios';
 import { isStaffOrOrgAdmin } from '@/utils/roles';
-import { useWritableFields } from '@/hooks/useWritableFields';
+import { editableWithoutFormStore, useWritableFields } from '@/hooks/useWritableFields';
 import ClinicalField from '../ClinicalField';
 import TreatingInstitutionField from '../TreatingInstitutionField';
 import Section from '../Section';
 import { Input } from '@/components/shadcn/input';
+import { usePatientFormReadOnly } from '@/federation/PatientFormContext';
 import SelectControl from '../controls/SelectControl';
 import { today } from '@/api/clinicalFacts';
+import PreexistingConditionsAnswer from '../PreexistingConditionsAnswer';
 import {
   COUNTRY_OPTIONS, US_STATES,
   ECOG_OPTIONS, KARNOFSKY_OPTIONS, DISEASE_MANAGEMENT_OPTIONS, DISEASE_STATUS_OPTIONS, CARE_SETTING_OPTIONS,
@@ -18,7 +20,7 @@ import {
 
 interface Props {
   formData: Record<string, unknown>;
-  onChange: (field: string, value: unknown) => void;
+  onChange: (field: string, value: unknown, date?: string) => void;
   editedName: string;
   onNameChange: (name: string) => void;
   onZipcodeChange: (zip: string) => void;
@@ -26,6 +28,10 @@ interface Props {
   /** Precise coordinates are matched from the host's own address data; a federated
    *  host that withholds them must not be offered inputs whose save it refuses. */
   showCoordinates?: boolean;
+  /** Server values to adopt without a write: an explicit answer's response,
+   *  which travels through its own endpoint rather than the PATCH queue. */
+  onServerValues?: (values: Record<string, unknown>) => void | Promise<void>;
+  conditionsReadOnly?: boolean;
 }
 
 interface OrgChoice { id: number; slug: string; name: string }
@@ -52,12 +58,17 @@ export default function GeneralTab({
   formData, onChange, editedName, onNameChange, onZipcodeChange,
   patientMode = false,
   showCoordinates = true,
+  onServerValues,
+  conditionsReadOnly = false,
 }: Props) {
   // Ask about *this* patient: whether a field may be edited depends on who is
   // asking and whose record it is, not only on whether the field is mapped.
   const personId = (formData?.person_id ?? formData?.person) as number | undefined;
   const { descriptors, loading } = useWritableFields(personId);
-  const [date, setDate] = useState(today());
+  // A read-only form keeps navigation usable, so each writing control opts out.
+  const locked = usePatientFormReadOnly();
+  const [dates, setDates] = useState<Record<string, string>>({});
+  const dateFor = (name: string) => dates[name] ?? today();
 
   const { source: ecogSource }        = useVocabulary('ecog-status', 'code');
   const { source: karnofskySource }   = useVocabulary('karnofsky-score', 'code');
@@ -117,6 +128,37 @@ export default function GeneralTab({
     ? calculateAge(formData.date_of_birth as string)
     : null;
 
+  // The API keeps both coordinates or neither; the OR covers the moment a
+  // correction has cleared one side, which must not close the pair mid-edit
+  // (#2616).
+  const hasCoordinate = (value: unknown) => value !== null && value !== undefined && value !== '';
+  const hasCoordinates = hasCoordinate(formData?.latitude) || hasCoordinate(formData?.longitude);
+  // Opened once, never closed on a keystroke: clearing the only recorded side
+  // empties both inputs, and unmounting the pair there would take the focus
+  // and autosave the deletion before the replacement is typed (#2616 review).
+  const [coordinateEditorOpen, setCoordinateEditorOpen] = useState(hasCoordinates);
+  useEffect(() => {
+    if (hasCoordinates) setCoordinateEditorOpen(true);
+  }, [hasCoordinates]);
+  // A first point stays reachable from the empty state, but only through an
+  // explicit action: the row must not look like two broken boxes, and must not
+  // offer a write the caller cannot make (#2616 review).
+  // The write is the pair: offering the action with one side refused would open
+  // a form that can never be completed (#2616 review).
+  const canAddCoordinates = !locked
+    && editableWithoutFormStore(descriptors.latitude)
+    && editableWithoutFormStore(descriptors.longitude);
+  // The action replaces the row that holds the button, so the revealed control
+  // must take the focus; otherwise a keyboard reader lands on <body> (#2616
+  // review).
+  const latitudeWrap = useRef<HTMLDivElement>(null);
+  const [focusCoordinate, setFocusCoordinate] = useState(false);
+  useEffect(() => {
+    if (!focusCoordinate || !coordinateEditorOpen) return;
+    latitudeWrap.current?.querySelector('input')?.focus();
+    setFocusCoordinate(false);
+  }, [focusCoordinate, coordinateEditorOpen]);
+
   /**
    * A measurement is an event, so it needs a date; a Person attribute is not, so
    * it does not. Offering a result date beside a gender picker would suggest the
@@ -129,7 +171,19 @@ export default function GeneralTab({
     extra: { options?: string[]; vocabSource?: ReturnType<typeof useVocabulary>['source'] } = {},
   ) => {
     const descriptor = descriptors[name];
-    const dated = descriptor?.writable && descriptor.projection?.omop_table === 'measurement';
+    // Only the server's `dated` contract accepts a result date; a measurement
+    // projection alone is not enough (#2439).
+    const dated = descriptor?.dated === true;
+    const changeWithDate = (field: string, value: unknown) => (
+      dated && dates[field] ? onChange(field, value, dates[field]) : onChange(field, value)
+    );
+    const changeDate = (field: string, next: string) => {
+      setDates((current) => ({ ...current, [field]: next }));
+      const value = formData?.[field];
+      if (value !== undefined && value !== null && value !== '') {
+        onChange(field, value, next);
+      }
+    };
     const prec = name === 'date_of_birth'
       ? ((formData?.date_of_birth_precision as string) ?? 'day')
       : undefined;
@@ -142,10 +196,12 @@ export default function GeneralTab({
         descriptor={descriptor}
         options={extra.options}
         vocabSource={extra.vocabSource}
-        onChange={onChange}
+        onChange={changeWithDate}
+        personId={personId}
+        onServerValues={onServerValues}
         precision={prec as 'day' | 'month' | 'year' | undefined}
-        date={dated ? date : undefined}
-        onDateChange={dated ? setDate : undefined}
+        date={dated ? dateFor(name) : undefined}
+        onDateChange={dated ? (next) => changeDate(name, next) : undefined}
       />
     );
   };
@@ -164,7 +220,7 @@ export default function GeneralTab({
         <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
           <div className="space-y-1.5">
             <label className="text-sm font-medium text-portal-text-primary">Patient Name</label>
-            <Input value={editedName} onChange={(e) => onNameChange(e.target.value)} />
+            <Input value={editedName} disabled={locked} onChange={(e) => onNameChange(e.target.value)} />
           </div>
 
           {showOrg && (
@@ -190,6 +246,7 @@ export default function GeneralTab({
             <label className="text-sm font-medium text-portal-text-primary">Date Precision</label>
             <SelectControl
               value={(formData?.date_of_birth_precision as string) ?? 'day'}
+              disabled={locked}
               options={[
                 { value: 'day', label: 'Full date' },
                 { value: 'month', label: 'Month & year' },
@@ -233,6 +290,7 @@ export default function GeneralTab({
             <label className="text-sm font-medium text-portal-text-primary">Disease Category</label>
             <SelectControl
               value={selectedCategory ?? ''}
+              disabled={locked}
               options={categories.map((c) => ({ value: c.value, label: c.label }))}
               onChange={(v: unknown) => {
                 const cat = (v as string) || null;
@@ -260,7 +318,7 @@ export default function GeneralTab({
             <SelectControl
               value={(formData?.disease as string) ?? ''}
               options={categoryDiseaseOptions.map((d) => ({ value: d, label: d }))}
-              disabled={!selectedCategory}
+              disabled={locked || !selectedCategory}
               placeholder={selectedCategory ? 'Select…' : 'Select a category first'}
               allowClear
               onChange={(v: unknown) => onChange('disease', (v as string) || null)}
@@ -282,6 +340,7 @@ export default function GeneralTab({
             <label className="text-sm font-medium text-portal-text-primary">Postal Code / Zip Code</label>
             <Input
               value={(formData?.postal_code as string) || ''}
+              disabled={locked}
               onChange={(e) => onZipcodeChange(e.target.value)}
               placeholder="Enter 5-digit US zip code to auto-fill city and state"
             />
@@ -293,12 +352,53 @@ export default function GeneralTab({
             ? field('State', 'region', 'select', { options: US_STATES })
             : field('Region/State', 'region', 'text')}
 
-          {/* Normally filled in by the zip lookup above, but writable: trial
-              matching measures distance to sites from these, so a wrong pair is
-              worth being able to correct by hand. A federated host that does not
-              send precise location passes showCoordinates={false}. */}
-          {showCoordinates && field('Latitude', 'latitude', 'number')}
-          {showCoordinates && field('Longitude', 'longitude', 'number')}
+          {/* A point that exists is worth being able to correct by hand (the
+              matcher measures distance to sites from it). A record without one
+              says so instead of offering two empty boxes a reader takes for a
+              broken control; the postal-code lookup fills city and region, not
+              the point, and a first point is added through an explicit action.
+              A host mounted through the federation adapter gets neither (the
+              `showCoordinates={false}` mount), so withheld and unrecorded never
+              read the same (#2616). */}
+          {showCoordinates && (formData?.demographics_redacted ? (
+            // The serializer nulls the point for a non-owner when the patient
+            // suppresses demographics. It cannot say whether a point exists, so
+            // the row must not claim either way.
+            <div className="space-y-1.5 sm:col-span-2">
+              <div className="text-sm font-medium text-portal-text-primary">Coordinates</div>
+              <p className="text-sm text-muted-foreground">Withheld or not recorded.</p>
+            </div>
+          ) : coordinateEditorOpen ? (
+            <div ref={latitudeWrap} className="contents">
+              {field('Latitude', 'latitude', 'number')}
+              {field('Longitude', 'longitude', 'number')}
+              {!hasCoordinates && (
+                <div className="sm:col-span-2">
+                  <button type="button"
+                    className="text-sm text-muted-foreground underline"
+                    onClick={() => setCoordinateEditorOpen(false)}>
+                    Cancel
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-1.5 sm:col-span-2">
+              <div className="text-sm font-medium text-portal-text-primary">Coordinates</div>
+              <p className="text-sm text-muted-foreground">
+                Not recorded.
+                {canAddCoordinates && (
+                  <>
+                    {' '}
+                    <button type="button" className="font-medium underline"
+                      onClick={() => { setCoordinateEditorOpen(true); setFocusCoordinate(true); }}>
+                      Add coordinates
+                    </button>
+                  </>
+                )}
+              </p>
+            </div>
+          ))}
         </div>
       </Section>
 
@@ -312,9 +412,12 @@ export default function GeneralTab({
         </Section>
       )}
 
-      <Section title="Race &amp; Ethnicity" description="Self-reported race and ethnicity (OMB standard categories).">
+      <Section title="Race &amp; Ethnicity" description="Self-reported race and ethnicity. You may decline to answer.">
         <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
           {field('Race', 'race', 'select')}
+          {typeof formData?.race === 'string'
+            && formData.race.trim().toLowerCase() === 'other race'
+            && field('Please specify', 'race_other_detail', 'text')}
           {field('Ethnicity', 'ethnicity', 'select', { vocabSource: ethnicitySource })}
         </div>
       </Section>
@@ -330,10 +433,27 @@ export default function GeneralTab({
         </div>
       </Section>
 
+      {/*
+        No "Organ Function" section: hepatic and haematological adequacy are
+        assessed by the trial investigator (cancerbot#6155), so the tab does
+        not ask for them. The stored answers and their write path are unchanged.
+      */}
+
       <Section title="Medical History" description="Pre-existing conditions and clinical status.">
         <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
           <div className="sm:col-span-2">
-            {field('Pre-existing Conditions', 'preexisting_conditions', 'text')}
+            {personId && onServerValues ? <PreexistingConditionsAnswer
+              key={personId}
+              personId={personId}
+              flag={formData.no_pre_existing_conditions}
+              categories={formData.preexisting_conditions}
+              // The explicit answer has its own snapshot/write endpoint; the
+              // generic field descriptor deliberately does not advertise it
+              // (a PATCH to these columns is not how they are authored). The
+              // host's write gate and that endpoint's own 409 are the authority.
+              readOnly={conditionsReadOnly || loading}
+              onSaved={onServerValues}
+            /> : <p className="text-sm">Pre-existing conditions require the explicit answer editor.</p>}
           </div>
           {field('Peripheral Neuropathy Grade', 'peripheral_neuropathy_grade', 'number')}
           {field('No Other Active Malignancies', 'no_other_active_malignancies', 'boolean')}
@@ -343,9 +463,9 @@ export default function GeneralTab({
 
       <Section title="Infection Status" description="Viral infection history.">
         <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
-          {field('HIV Positive', 'hiv_status', 'boolean')}
-          {field('Hepatitis B Positive', 'hepatitis_b_status', 'boolean')}
-          {field('Hepatitis C Positive', 'hepatitis_c_status', 'boolean')}
+          {field('HIV status', 'hiv_status', 'boolean')}
+          {field('Hepatitis B status', 'hepatitis_b_status', 'boolean')}
+          {field('Hepatitis C status', 'hepatitis_c_status', 'boolean')}
         </div>
       </Section>
 

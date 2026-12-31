@@ -27,7 +27,7 @@ def test_every_column_is_listed_once_with_a_known_kind(entries):
 
 def test_a_rule_or_formula_is_never_a_selection(entries):
     for name in ('hr_status', 'tnbc_status', 'meets_crab', 'meets_slim', 'bmi', 'flipi_score',
-                 'no_pre_existing_conditions', 'no_other_active_malignancies', 'patient_age',
+                 'bone_imaging_result', 'no_other_active_malignancies', 'patient_age',
                  'pod24', 'transformed_to_dlbcl', 'relapse_count', 'prior_therapy'):
         assert entries[name].kind == fa.DERIVED, name
 
@@ -55,7 +55,7 @@ def test_lines_of_therapy_are_projected_from_stored_episodes(entries):
 
 def test_columns_no_reader_fills_are_entered(entries):
     for name in ('preexisting_conditions', 'condition_code_icd_10', 'condition_code_snomed_ct',
-                 'bone_imaging_result', 'pulmonary_function_test_result', 'pregnancy_test_result',
+                 'no_pre_existing_conditions', 'measurable_disease_iwcll',
                  'concomitant_medication_date', 'supportive_therapy_date',
                  'no_concomitant_medication_status', 'lymph_node_status', 'liver_enzyme_levels'):
         assert entries[name].kind == fa.ENTERED, name

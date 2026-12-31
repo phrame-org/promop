@@ -5,7 +5,7 @@ import pytest
 from django.test import override_settings
 from rest_framework.test import APIClient
 
-from omop_core.models import Concept, DrugExposure, PatientRecord
+from omop_core.models import Concept, DrugExposure, Observation, PatientRecord
 from omop_core.services.patient_record_service import refresh_patient_record
 from omop_oncology.models import Episode
 from patient_portal.models import Identity
@@ -37,6 +37,7 @@ def test_the_endpoints_require_authentication():
     with override_settings(**PACKAGED):
         assert APIClient().get('/federation/v1/therapy-outcomes/').status_code in (401, 403)
         assert APIClient().post('/federation/v1/therapy-lines/', {}, format='json').status_code in (401, 403)
+        assert APIClient().post('/federation/v1/therapy-history/completeness/', {}, format='json').status_code in (401, 403)
 
 
 @override_settings(**PACKAGED)
@@ -44,6 +45,49 @@ def test_outcomes_come_from_the_packaged_catalog(api):
     response = api.get('/federation/v1/therapy-outcomes/', {'disease': 'Multiple Myeloma'})
     assert response.status_code == 200
     assert any(item['value'] == 'Very Good Partial Response' for item in response.data)
+    assert {
+        'code': 'MR', 'value': 'Minimal Response', 'label': 'Minimal Response (MR)',
+    } in response.data
+
+    for disease in ('Follicular Lymphoma', 'Chronic Lymphocytic Leukemia',
+                    'Mantle Cell Lymphoma', 'Breast Cancer', 'Unknown Disease', ''):
+        response = api.get('/federation/v1/therapy-outcomes/', {'disease': disease})
+        assert response.status_code == 200, disease
+        assert 'MR' not in {item['code'] for item in response.data}, disease
+
+
+@override_settings(**PACKAGED)
+@pytest.mark.parametrize('outcome', ['MR', 'Minimal Response', 'Minimal Response (MR)'])
+def test_saving_a_minimal_response_through_the_packaged_endpoint(api, person, outcome):
+    PatientRecord.objects.filter(person=person).update(disease='Multiple Myeloma')
+    drug = ConceptFactory(concept_name='Bortezomib')
+    response = api.post('/federation/v1/therapy-lines/', {
+        'person': person.pk, 'line_number': 1, 'start_date': START.isoformat(),
+        'drugs': [{'concept_id': drug.pk, 'source_value': 'bortezomib'}],
+        'outcome': outcome,
+    }, format='json')
+
+    assert response.status_code == 201, response.data
+    observation = Observation.objects.get(
+        person=person, observation_source_value='LOT-1-outcome')
+    assert observation.value_as_string == 'Minimal Response'
+
+
+@override_settings(**PACKAGED)
+def test_minimal_response_is_refused_for_a_non_mm_packaged_line(api, person):
+    PatientRecord.objects.filter(person=person).update(disease='Follicular Lymphoma')
+    drug = ConceptFactory(concept_name='Bortezomib')
+    response = api.post('/federation/v1/therapy-lines/', {
+        'person': person.pk, 'line_number': 1, 'start_date': START.isoformat(),
+        'drugs': [{'concept_id': drug.pk, 'source_value': 'bortezomib'}],
+        'outcome': 'MR',
+    }, format='json')
+
+    assert response.status_code == 400
+    assert 'outcome' in response.data
+    assert not Episode.objects.filter(person=person).exists()
+    assert not Observation.objects.filter(
+        person=person, observation_source_value='LOT-1-outcome').exists()
 
 
 @override_settings(**PACKAGED)
@@ -213,6 +257,32 @@ def test_history_is_not_complete_until_the_patient_says_so(api, person):
     assert response.status_code == 200, response.data
     assert response.data['therapy_history_complete'] is True
     assert PatientRecord.objects.get(person=person).therapy_history_complete is True
+
+
+@pytest.mark.parametrize('complete', [True, False])
+def test_protected_therapy_mount_does_not_expose_ungated_confirmation(api, person, complete):
+    from django.urls import include, path
+    from rest_framework.response import Response
+    from omop_core.api.urls import urlpatterns_for
+    from omop_core.api.views import TherapyLineViewSet
+    if not complete:
+        from omop_core.services.therapy_history import confirm_therapy_history
+        confirm_therapy_history(person)
+        refresh_patient_record(person)
+    before = PatientRecord.objects.get(person=person).therapy_history_complete
+
+    class ProtectedLines(TherapyLineViewSet):
+        def patient_write_denied(self, request, person):
+            return Response({'detail': 'Host refused this patient.'}, status=403)
+
+    class HostUrls:
+        urlpatterns = [path('federation/', include(urlpatterns_for(ProtectedLines)))]
+
+    with override_settings(ROOT_URLCONF=HostUrls):
+        response = api.post('/federation/v1/therapy-history/completeness/',
+                            {'person': person.pk, 'complete': complete}, format='json')
+    assert response.status_code == 403
+    assert PatientRecord.objects.get(person=person).therapy_history_complete == before
 
 
 @override_settings(**PACKAGED)

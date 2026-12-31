@@ -99,12 +99,52 @@ export const STAGING_MODALITIES_OPTIONS = [
   'yp → Pathological after neoadjuvant therapy',
 ];
 
-export const ER_OPTIONS = ['Positive', 'Negative', 'Equivocal', 'Unknown'];
-export const PR_OPTIONS = ['Positive', 'Negative', 'Equivocal', 'Unknown'];
-export const HER2_OPTIONS = ['Positive', 'Negative', 'Equivocal', 'Unknown'];
+export const ER_OPTIONS = [
+  'Positive',
+  'Positive with low expression',
+  'Positive with high expression',
+  'Negative',
+  'Equivocal',
+  'Unknown',
+];
+export const PR_OPTIONS = [
+  'Positive',
+  'Positive with low expression',
+  'Positive with high expression',
+  'Negative',
+  'Equivocal',
+  'Unknown',
+];
+export const HER2_OPTIONS = ['Positive', 'Negative', 'HER2-low', 'Equivocal', 'Unknown'];
+export const ANDROGEN_RECEPTOR_OPTIONS = ['Positive', 'Negative', 'Equivocal', 'Unknown'];
 export const HR_OPTIONS = ['HR+', 'HR-', 'HR+ with low expression', 'HR+ with high expression', 'Unknown'];
 export const HRD_OPTIONS = ['HRD+', 'HRD-', 'Unknown'];
 export const MENOPAUSAL_OPTIONS = ['Pre-menopausal', 'Peri-menopausal', 'Post-menopausal', 'Unknown'];
+export const BREAST_TUMOR_LATERALITY_OPTIONS = ['Left', 'Right', 'Bilateral', 'Unknown'];
+export const BREAST_TUMOR_LOCATION_OPTIONS = [
+  'Upper Outer Quadrant (UOQ)',
+  'Upper Inner Quadrant (UIQ)',
+  'Lower Outer Quadrant (LOQ)',
+  'Lower Inner Quadrant (LIQ)',
+  'Central Portion of Breast',
+  'Nipple and Areola',
+  'Axillary Tail of Breast',
+  'Overlapping Sites of Breast',
+  'Other Specified Site',
+  'Unknown',
+];
+export const DISTANT_METASTASIS_SITE_OPTIONS = [
+  'Bone',
+  'Lung',
+  'Liver',
+  'Central Nervous System',
+  'Distant Lymph Nodes',
+  'Peritoneum',
+  'Pleura',
+  'Skin',
+  'Other',
+  'None',
+];
 export const FLIPI_RISK_OPTIONS = ['Low', 'Intermediate', 'High'];
 export const FLIPI_FACTOR_OPTIONS = ['Age ≥ 60', 'Stage III/IV', 'Hgb < 12 g/dL', 'Nodal areas > 4', 'Elevated LDH'];
 export const GELF_OPTIONS = ['Met', 'Not Met', 'Unknown'];
@@ -143,7 +183,7 @@ export const THERAPY_OUTCOME_OPTIONS = [
 export const SMOKING_STATUS_OPTIONS = ['Never Smoker', 'Former Smoker', 'Current Smoker', 'Unknown'];
 export const ALCOHOL_USE_OPTIONS = ['None', 'Occasional', 'Moderate', 'Heavy', 'Unknown'];
 export const EXERCISE_FREQUENCY_OPTIONS = ['None', 'Rarely', '1-2 times/week', '3-4 times/week', '5+ times/week', 'Daily', 'Unknown'];
-export const REFRACTORY_STATUS_OPTIONS = ['Unknown', 'Not Refractory', 'Primary Refractory', 'Secondary Refractory', 'Multi-Refractory'];
+export const REFRACTORY_STATUS_OPTIONS = ['Unknown', 'Not Refractory', 'Primary Refractory', 'Secondary Refractory'];
 export const THERAPY_INTENT_OPTIONS = ['Adjuvant', 'Neoadjuvant', 'Metastatic'];
 export const DISCONTINUATION_REASON_OPTIONS = ['Progression', 'Toxicity', 'Completion'];
 export const DIET_TYPE_OPTIONS = ['Regular', 'Vegetarian', 'Vegan', 'Mediterranean', 'Low-carb', 'Ketogenic', 'Other'];
@@ -177,8 +217,10 @@ export const PROTEIN_EXPRESSION_OPTIONS = [
   'CD49d +ve', 'CD49d -ve', 'CD19 +ve', 'CD19 -ve',
   'CD5 +ve', 'CD5 -ve', 'CD20 +ve', 'CD20 -ve',
   'CD23 +ve', 'CD23 -ve',
-  'Kappa (κ) light chain +ve', 'Kappa (κ) light chain -ve',
-  'Lambda (λ) light chain +ve', 'Lambda (λ) light chain -ve',
+  // The curated FieldChoice values (#2574): the tab and the federated picker
+  // must submit the same strings or a selection cannot be toggled.
+  'Kappa light chain +ve', 'Kappa light chain -ve',
+  'Lambda light chain +ve', 'Lambda light chain -ve',
 ];
 
 export const RICHTER_TRANSFORMATION_OPTIONS = [

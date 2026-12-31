@@ -29,6 +29,8 @@ interface Props {
   // all wearable fields are read-only (derived from OMOP, not user-editable).
   onChange?: (field: string, value: unknown) => void;
   onRefresh?: () => void;
+  /** A viewer who may not upload: the drop zone ignores drops (#2398). */
+  readOnly?: boolean;
   /**
    * True when the signed-in person is the patient of this record. A Garmin
    * Connect sync is filed under whoever is signed in, so the panel is offered
@@ -161,7 +163,7 @@ const DERIVATION_WAIT_MS = 8000;
 /** A pending removal of ?wtab after the Wearables page closed; see the effect in WearableTab. */
 let pendingStrip: ReturnType<typeof setTimeout> | undefined;
 
-export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = false, ownRecord = false, onOpenOmopRows, canOpenMappings = false }: Props) {
+export default function WearableTab({ formData, onRefresh, readOnly = false, canSyncOwnDevice = false, ownRecord = false, onOpenOmopRows, canOpenMappings = false }: Props) {
   // Ask about *this* patient: whether a field may be edited depends on who is
   // asking and whose record it is, not only on whether the field is mapped.
   const personId = (formData?.person_id ?? formData?.person) as number | undefined;
@@ -375,10 +377,13 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
     onToggleUpload: (id: number) => setExpandedUpload(expandedUpload === id ? null : id),
     onDelete: handleDelete,
     deletingId,
-    busy: syncing,
+    // A read-only mount keeps the list expandable but not deletable (#2418).
+    busy: syncing || readOnly,
   };
 
-  // Last sync and coverage: part of the settings view on the person's own record.
+  // Last sync and coverage: part of the settings view on the person's own record,
+  // unless that view cannot be opened (a read-only mount).
+  const coverageOnPage = !ownRecord || readOnly;
   const dataCoverage = (
     <Section title="Data Coverage">
         <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
@@ -477,6 +482,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
             type="button"
             aria-label="Wearable settings"
             title="Wearable settings"
+            disabled={readOnly}
             aria-expanded={showSetup}
             aria-controls={setupId}
             onClick={() => setShowSetup(open => !open)}
@@ -498,12 +504,12 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
           page keep working with the panels closed. */}
       {ownRecord && (
         <div id={setupId} hidden={!showSetup}>
-          {dataCoverage}
+          {!coverageOnPage && dataCoverage}
       {/* A phone app built on Open Wearables, connected with a one-time code:
           it then sends what it reads from Apple Health or Health Connect. */}
       {canSyncOwnDevice && (
         <OpenWearablesLink
-          disabled={uploading || syncing || deletingId !== null}
+          disabled={readOnly || uploading || syncing || deletingId !== null}
           onShownChange={setPhonePanelShown}
         >
           {!uploadsLoading && <UploadsList {...uploadsProps} uploads={phoneUploads} name="phone" />}
@@ -518,10 +524,10 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
         <section aria-labelledby={garminHeadingId} className="mb-4 rounded-md border border-gray-200 px-4 pt-3 pb-2">
           <h3 id={garminHeadingId} className="text-sm font-medium text-portal-text-primary">Garmin</h3>
           <div className="divide-y divide-gray-200">
-            <GarminAccountLink disabled={uploading || syncing || deletingId !== null} />
+            <GarminAccountLink disabled={readOnly || uploading || syncing || deletingId !== null} />
             <GarminConnectSync
               personId={personId}
-              disabled={uploading || deletingId !== null}
+              disabled={readOnly || uploading || deletingId !== null}
               metricLabels={METRIC_LABELS}
               onBusyChange={setSyncing}
               onSynced={afterSync}
@@ -535,7 +541,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
           and under it the export file Oura's Membership Hub sends (#2889). */}
       {ownRecord && (
         <OuraUpload
-          disabled={uploading || syncing || deletingId !== null}
+          disabled={readOnly || uploading || syncing || deletingId !== null}
           uploading={uploading && messageAt === 'oura'}
           result={messageAt === 'oura' ? uploadResult : null}
           error={messageAt === 'oura' ? uploadError : null}
@@ -543,7 +549,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
           account={canSyncOwnDevice ? (
             <OuraAccountLink
               personId={personId}
-              disabled={uploading || deletingId !== null}
+              disabled={readOnly || uploading || deletingId !== null}
               onBusyChange={setSyncing}
               onSynced={afterSync}
             />
@@ -558,7 +564,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
       {canSyncOwnDevice && (
         <WhoopAccountLink
           personId={personId}
-          disabled={uploading || deletingId !== null}
+          disabled={readOnly || uploading || deletingId !== null}
           onBusyChange={setSyncing}
           onSynced={afterSync}
           hasUploads={!uploadsLoading && whoopUploads.length > 0}
@@ -566,15 +572,16 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
           {!uploadsLoading && <UploadsList {...uploadsProps} uploads={whoopUploads} name="whoop" />}
         </WhoopAccountLink>
       )}
+        </div>
+      )}
 
       {/* Uploads with no section above to sit in (#2861): a device whose panel
           is not offered on this page, as on the embedded page. Collapsed, and
-          still reachable, so no upload is hidden. */}
+          still reachable, so no upload is hidden. It stays outside the hidden
+          settings panel so a read-only record can still open its history. */}
       {ownRecord && !uploadsLoading && leftoverUploads.length > 0 && (
         <div className="mb-4 rounded-md border border-gray-200 px-4">
           <UploadsList {...uploadsProps} uploads={leftoverUploads} name="other" />
-        </div>
-      )}
         </div>
       )}
 
@@ -586,8 +593,8 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
         </p>
       )}
 
-      {/* Where the record has no settings (somebody else's), coverage stays on the page. */}
-      {!ownRecord && dataCoverage}
+      {/* Where the settings are not there or cannot be opened, coverage stays on the page. */}
+      {coverageOnPage && dataCoverage}
 
       <div className="mb-5 rounded-md border border-border bg-muted/40 px-4 py-3">
         <p className="text-xs text-muted-foreground">
@@ -601,7 +608,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
         </p>
       </div>
 
-      {ownRecord && <AiConsentCard onChange={onAiChoice} />}
+      {ownRecord && <AiConsentCard onChange={onAiChoice} readOnly={readOnly} />}
 
       <KeyMetricsStrip values={formData as Record<string, unknown> | undefined} />
 
@@ -614,7 +621,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
 
       {shown === 'activity' && (
       <Section title="Activity & Energy (30-Day)" aside={<SectionSummary section="activity" />}>
-        <SortableMetricGrid section="activity">
+        <SortableMetricGrid section="activity" readOnly={readOnly}>
           <MetricField
             label="Median Daily Steps"
             name="median_daily_steps_30d"
@@ -701,7 +708,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
 
       {shown === 'sleep' && (
       <Section title="Sleep (30-Day)" aside={<SectionSummary section="sleep" />}>
-        <SortableMetricGrid section="sleep">
+        <SortableMetricGrid section="sleep" readOnly={readOnly}>
           <MetricField
             label="Avg Sleep Duration (hours)"
             name="sleep_duration_hours_avg_30d"
@@ -778,7 +785,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
 
       {shown === 'body' && (
       <Section title="Body (30-Day)" aside={<SectionSummary section="body" />}>
-        <SortableMetricGrid section="body">
+        <SortableMetricGrid section="body" readOnly={readOnly}>
           <MetricField
             label="Body Mass (kg)"
             name="body_mass_avg_30d"
@@ -861,7 +868,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
         {/* Two to a line: resting and max heart rate, min and mean heart rate,
             systolic and diastolic pressure, then both HRV methods, then breathing:
             oxygen saturation, respiratory rate and VO2 max. */}
-        <SortableMetricGrid section="cardiovascular">
+        <SortableMetricGrid section="cardiovascular" readOnly={readOnly}>
           <MetricField
             label="Resting Heart Rate (bpm)"
             name="resting_heart_rate_avg_30d"
@@ -996,7 +1003,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
         <p className="mb-3 text-xs text-portal-text-secondary">
           Reported by an iPhone or Apple Watch. Oura and Garmin do not measure these.
         </p>
-        <SortableMetricGrid section="gait-mobility">
+        <SortableMetricGrid section="gait-mobility" readOnly={readOnly}>
           <MetricField
             label="Walking Speed (km/hr)"
             name="walking_speed_avg_30d"

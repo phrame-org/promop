@@ -18,6 +18,7 @@ here so a test database has them too.
 """
 from datetime import date
 
+from django.core.management.base import CommandError
 from django.db import transaction
 
 from omop_core.models import Concept, ConceptClass, Domain, Vocabulary
@@ -69,6 +70,21 @@ _VOCABULARIES = [
          vocabulary_reference='https://healthkey.ai',
          vocabulary_version='1.0',
          vocabulary_concept_id=0),
+    # Locally-authored marker concepts with no exact standard identity (#5674).
+    # Same quarantine rules as the other phrame-* vocabularies: source='HealthKey',
+    # standard_concept=None, concept_id in the OHDSI custom range.
+    dict(vocabulary_id='phrame-genomics',
+         vocabulary_name='HealthKey genomic marker concepts',
+         vocabulary_reference='https://healthkey.ai',
+         vocabulary_version='1.0',
+         vocabulary_concept_id=0),
+    # Locally-authored residual therapy-class concept (#4459). Same quarantine
+    # rules as the other phrame-* vocabularies.
+    dict(vocabulary_id='phrame-drug',
+         vocabulary_name='HealthKey local drug quarantine',
+         vocabulary_reference='https://healthkey.ai',
+         vocabulary_version='1.0',
+         vocabulary_concept_id=0),
     dict(vocabulary_id='Episode',
          vocabulary_name='OMOP Episode',
          vocabulary_reference='OMOP generated',
@@ -105,6 +121,7 @@ _DOMAINS = [
     dict(domain_id='Metadata',     domain_name='Metadata',       domain_concept_id=0),
     dict(domain_id='Gender',       domain_name='Gender',          domain_concept_id=0),
     dict(domain_id='Procedure',    domain_name='Procedure',       domain_concept_id=0),
+    dict(domain_id='Drug',         domain_name='Drug',            domain_concept_id=0),
 ]
 
 _CONCEPT_CLASSES = [
@@ -125,6 +142,7 @@ _CONCEPT_CLASSES = [
     dict(concept_class_id='Observable Entity',   concept_class_name='Observable Entity',    concept_class_concept_id=0),
     dict(concept_class_id='Procedure',           concept_class_name='Procedure',            concept_class_concept_id=0),
     dict(concept_class_id='Morph Abnormality',   concept_class_name='Morph Abnormality',    concept_class_concept_id=0),
+    dict(concept_class_id='Component Class',     concept_class_name='Component Class',      concept_class_concept_id=0),
 ]
 
 
@@ -165,6 +183,7 @@ def _c(concept_id, concept_name, domain_id, vocabulary_id, concept_class_id,
 # allocates there. phrame-labs occupies 2029606279-2029606349 on staging, so the
 # wearable block continues immediately above it.
 LOCAL_CONCEPT_ID_MIN = 2_000_000_000
+
 _HK_WEARABLE_ID_BASE = 2_029_606_350
 
 
@@ -284,6 +303,10 @@ _CONCEPTS = [
     _c(3051825, 'Creatinine [Mass/volume] in Blood',           'Measurement', 'LOINC', 'Lab Test', None, '38483-4'),  # mCODE variant
     _c(3006906, 'Calcium [Mass/volume] in Serum or Plasma',    'Measurement', 'LOINC', 'Lab Test', 'S', '17861-6'),
     _c(3032503, 'Calcium [Mass/volume] in Blood',              'Measurement', 'LOINC', 'Lab Test', None, '49765-1'),
+    # The moles/volume codes routed to the same mass fields (#3423, #2538)
+    _c(3020564, 'Creatinine [Moles/volume] in Serum or Plasma', 'Measurement', 'LOINC', 'Lab Test', 'S', '14682-9'),
+    _c(3015377, 'Calcium [Moles/volume] in Serum or Plasma',   'Measurement', 'LOINC', 'Lab Test', 'S', '2000-8'),
+    _c(40762351, 'Hemoglobin [Moles/volume] in Blood',         'Measurement', 'LOINC', 'Lab Test', 'S', '59260-0'),
     _c(3016436, 'Lactate dehydrogenase [Enzymatic activity/volume] in Serum or Plasma',
                                                                'Measurement', 'LOINC', 'Lab Test', 'S', '2532-0'),
     _c(3000285, 'Sodium [Moles/volume] in Blood',              'Measurement', 'LOINC', 'Lab Test', None, '2947-0'),
@@ -572,6 +595,32 @@ _CONCEPTS = [
        'phrame-observation', 'Clinical Observation', None, 'hko:consent-capability', source='HealthKey'),
     _c(2_100_007_877, 'Histologic transformation to DLBCL', 'Observation',
        'phrame-observation', 'Clinical Observation', None, 'hko:fl-transformed-dlbcl', source='HealthKey'),
+    # Bone-lesion count bucket (#3076). Duplicated from migration 0391 so a
+    # test database has it; the mapping is what makes the field writable.
+    _c(2_100_007_901, 'Number of bone lesions', 'Observation',
+       'phrame-observation', 'Clinical Observation', None, 'hko:number-of-bone-lesions',
+       source='HealthKey'),
+    # Metastatic disease restricted to bone (#3068). Duplicated from migration
+    # 0402 so a test database has it.
+    _c(2_100_007_903, 'Bone-only metastasis', 'Observation',
+       'phrame-observation', 'Clinical Observation', None, 'hko:bone-only-metastasis',
+       source='HealthKey'),
+    # PD-L1 assay clone/version (#3125). Duplicated from migration 0413 so a
+    # test database has it; the field stores the clone (SP142, 22C3, ...), not
+    # the LOINC scoring method 105302-4 that was proposed for it.
+    _c(2_100_007_902, 'PD-L1 Assay (Clone/Version)', 'Observation',
+       'phrame-observation', 'Clinical Observation', None,
+       'hko:pd-l1-assay-clone-version', source='HealthKey'),
+    # Whether the patient takes concomitant medication (#3070). Duplicated from
+    # migration 0410 so a test database has it.
+    _c(2_100_007_904, 'Takes concomitant medication', 'Observation',
+       'phrame-observation', 'Clinical Observation', None, 'hko:concomitant-medication',
+       source='HealthKey'),
+    # Residual Other Chemotherapy bucket (#4459). Duplicated from migration 0428
+    # so a test database has it.
+    _c(2_100_010_000, 'Other Chemotherapy', 'Drug',
+       'phrame-drug', 'Component Class', None, 'hkd:other-chemotherapy',
+       source='HealthKey'),
 
     # Language capabilities (#827). Domain is 'Meas Value' because these are
     # answers, not attributes: they are what a person's skill in a language IS,
@@ -590,6 +639,16 @@ _CONCEPTS = [
        'phrame-language', 'Qualifier Value', None, 'hkl:write', source='HealthKey'),
     _c(2_100_007_856, 'Understands language', 'Meas Value',
        'phrame-language', 'Qualifier Value', None, 'hkl:understand', source='HealthKey'),
+
+    # BCMA protein expression (#5674). The trial criteria name the marker as
+    # `bcmaExpression`; the loaded vocabulary has no exact standard concept
+    # (only an IL2::TNFRSF17 fusion and anti-BCMA therapy classes), so the
+    # marker is minted locally instead of aliased onto a different meaning.
+    # The trial envelope still carries the canonical code until it is
+    # recompiled to emit this feature.
+    _c(2_100_007_900, 'BCMA protein expression', 'Measurement',
+       'phrame-genomics', 'Lab Test', None, 'phrame-marker:bcma-expression',
+       source='HealthKey'),
 
     # ------------------------------------------------------------------
     # HemOnc therapy regimen concepts — required for first_line_therapy_id

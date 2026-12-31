@@ -15,8 +15,10 @@ Both paths return the same 20 named fields. The raw path applies the
 derivation's rules for age (from the full date of birth), disease (the shared
 disease-title rule), stage (R-ISS before the overall stage group, so a myeloma
 patient's stage is the one the projection holds; the two extra subqueries run
-for every patient, also in a cohort with no R-ISS) and blood counts (only with
-a readable unit). It takes the newest row of a code as stored, where the
+for every patient, also in a cohort with no R-ISS) blood counts (only with
+a readable unit), the labs PROMOP keeps as a reported pair (hemoglobin,
+creatinine, calcium, bilirubin and albumin) and creatinine clearance, each
+converted from its stored unit. It takes the newest row of a code as stored, where the
 derivation skips a blank row or one entered in error; it is not a
 second implementation of the whole derivation, so the command does not assume
 the two agree: it reports, per field, how many patients each path returned a
@@ -47,22 +49,27 @@ import sys
 import time
 from datetime import date, datetime, timezone
 from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal, InvalidOperation
+from types import SimpleNamespace
 
 import django
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection
 from django.db.models import (
+    BigIntegerField,
     Case,
     CharField,
     DecimalField,
+    F,
+    Func,
     IntegerField,
     OuterRef,
     Q,
     Subquery,
+    Value,
     When,
 )
-from django.db.models.functions import Coalesce, JSONObject
+from django.db.models.functions import Cast, Coalesce, JSONObject, Lower, NullIf
 
 from omop_core.models import (
     PERSON_YEAR_PLACEHOLDERS,
@@ -72,7 +79,35 @@ from omop_core.models import (
     PatientRecord,
     Person,
 )
+from omop_core.services.chemistry_units import (
+    PAIRS as CHEMISTRY_PAIRS,
+    canonical_from_pair as chemistry_canonical_from_pair,
+    canonical_in_range as chemistry_canonical_in_range,
+    normalize_unit as normalize_chemistry_unit,
+)
+from omop_core.services.canonical_units import value_in_source_unit
 from omop_core.services.clinical_units import blood_count_to_canonical, count_unit, wbc_to_canonical
+from omop_core.services.creatinine_units import (
+    DEFAULT_UNIT as CREATININE_DEFAULT_UNIT,
+    canonical_from_pair as creatinine_canonical_from_pair,
+    canonical_in_range as creatinine_canonical_in_range,
+    normalize_unit as normalize_creatinine_unit,
+)
+from omop_core.services.hemoglobin_units import (
+    canonical_from_pair as hemoglobin_canonical_from_pair,
+    canonical_in_range as hemoglobin_canonical_in_range,
+    imported_pair as hemoglobin_imported_pair,
+)
+from omop_core.services.patient_record_service import (
+    STAGE_BOOLEAN_ANSWERS,
+    _LOINC_CODE_RE,
+    _clearance_canonical,
+    _operator_is_bounded,
+    _resolve_hemoglobin_unit,
+    _resolve_reported_unit,
+    resolve_lab_code_fields,
+)
+from omop_core.services.stage_labels import normalise_stage_label
 
 
 TRIAL_ELIGIBILITY_FIELDS = [
@@ -151,23 +186,134 @@ def _cohort_person_ids(org_slugs, person_ids_arg, limit):
     return list(qs[:limit]) if limit else list(qs)
 
 
-def _latest_measurement_text_subquery(concept_codes):
+def _effective_code():
+    """The row's named code, with `_measurement_code`'s precedence.
+
+    A LOINC-shaped concept code wins; otherwise the source value, else the
+    concept code. Matching either column read a row whose concept names a
+    different analyte through its source value (#2475/#2708).
+    """
+    return Case(
+        When(measurement_concept__concept_code__regex=_LOINC_CODE_PATTERN,
+             then=F('measurement_concept__concept_code')),
+        default=Coalesce(
+            NullIf(F('measurement_source_value'), Value('')),
+            F('measurement_concept__concept_code')),
+        output_field=CharField(),
+    )
+
+
+def _non_empty(field):
+    return Q(**{f'{field}__isnull': False}) & ~Q(**{field: ''})
+
+
+#: The characters ``str.strip()`` removes, spelled out: what PostgreSQL's
+#: ``\s`` matches depends on the database's ctype, and under en_US.utf8 it
+#: leaves NBSP, NEL and U+001C-U+001F (#2720 review). None of these is special
+#: inside a bracket expression. Every ``str.isspace`` character is below U+3001.
+PYTHON_WHITESPACE = ''.join(c for c in map(chr, range(0x3001)) if c.isspace())
+_STRIP_PATTERN = f'^[{PYTHON_WHITESPACE}]+|[{PYTHON_WHITESPACE}]+$'
+
+
+def _python_strip(expression):
+    """``str.strip()`` in SQL, independent of the database locale."""
+    return Func(expression, Value(_STRIP_PATTERN), Value(''), Value('g'),
+                function='REGEXP_REPLACE', output_field=CharField())
+
+
+def _stage_row_text():
+    """`_stage_row_value`'s answer for one row, in SQL.
+
+    The first non-empty of the string, the answer concept's name and the
+    number truncated to an integer, then stripped. The field is chosen before
+    the row is judged, so a whitespace-only string rejects the row even when an
+    answer concept is present, as in the extractor. ``value_source_value`` is
+    not an answer there, so it is not one here.
+    """
+    chosen = Case(
+        When(_non_empty('value_as_string'), then=F('value_as_string')),
+        When(_non_empty('value_as_concept__concept_name'),
+             then=F('value_as_concept__concept_name')),
+        When(value_as_number__isnull=False, then=Cast(
+            Cast(Func(F('value_as_number'), function='TRUNC'), BigIntegerField()),
+            CharField())),
+        output_field=CharField(),
+    )
+    return _python_strip(chosen)
+
+
+_STAGE_TABLES = {
+    Measurement: ('measurement_concept__concept_code', 'measurement_source_value',
+                  '-measurement_date', '-measurement_id'),
+    Observation: ('observation_concept__concept_code', 'observation_source_value',
+                  '-observation_date', '-observation_id'),
+}
+
+
+def _stage_subquery(model, code):
+    """The stage `_stage_value` reads from one table for one code.
+
+    The extractor walks the concept-coded rows, newest first, before the
+    source-only rows, and stops at the first row with a usable answer: one
+    that is not empty and not a boolean RECIST result (#2720 review). Its
+    snapshot holds neither entered-in-error nor provisional rows.
+
+    Not mirrored (#2708): a row hidden by a later clear in the snapshot's
+    cleared history still counts here.
+    """
+    concept, source, *ordering = _STAGE_TABLES[model]
+    qs = (
+        model.objects
+        .filter(person=OuterRef('pk'), is_erroneous=False, confidence__isnull=True)
+        .filter(Q(**{concept: code}) | Q(**{source: code}))
+        .annotate(
+            _concept_match=Case(When(**{concept: code}, then=Value(0)), default=Value(1)),
+            stage_text=_stage_row_text(),
+        )
+        .annotate(_stage_key=Lower('stage_text'))
+        .filter(stage_text__gt='')
+        .exclude(_stage_key__in=sorted(STAGE_BOOLEAN_ANSWERS))
+        .order_by('_concept_match', *ordering)
+        .values('stage_text')[:1]
+    )
+    return Subquery(qs, output_field=CharField())
+
+
+def _stage_expression():
+    """`_get_staging_data`'s coded overall stage: R-ISS before ISS, and within
+    each code Measurement before Observation.
+
+    Not mirrored (#2708): the extractor's uncoded fallbacks (a FHIR
+    Condition.stage assertion, the sample-patient stage) when no coded row
+    answers.
+    """
+    return Coalesce(*(
+        _stage_subquery(model, code)
+        for code in ('hko:r-iss-stage', '21908-9')
+        for model in (Measurement, Observation)
+    ))
+
+
+def _receptor_answer_subquery(concept_code):
+    """The answer `_receptor_status` reads off `_latest_coded`'s row.
+
+    The row is the newest real Measurement that names the receptor by its
+    concept code or its source value. The newest row wins even when it holds
+    no answer, as in the extractor. Its answer is the concept name, then the
+    string, then the source value, each skipped when empty (#2720 review).
+    """
     qs = (
         Measurement.objects
-        .filter(person=OuterRef('pk'))
-        .filter(
-            Q(measurement_concept__concept_code__in=concept_codes)
-            | Q(measurement_source_value__in=concept_codes)
-        )
-        .annotate(
-            raw_text=Coalesce(
-                'value_as_string',
-                'value_source_value',
-                'value_as_concept__concept_name',
-                output_field=CharField(),
-            )
-        )
+        .filter(Q(measurement_concept__concept_code=concept_code)
+                | Q(measurement_source_value=concept_code),
+                person=OuterRef('pk'), is_erroneous=False, confidence__isnull=True)
         .order_by('-measurement_date', '-measurement_id')
+        .annotate(raw_text=Coalesce(
+            NullIf(F('value_as_concept__concept_name'), Value('')),
+            NullIf(F('value_as_string'), Value('')),
+            NullIf(F('value_source_value'), Value('')),
+            output_field=CharField(),
+        ))
         .values('raw_text')[:1]
     )
     return Subquery(qs, output_field=CharField())
@@ -176,11 +322,9 @@ def _latest_measurement_text_subquery(concept_codes):
 def _latest_measurement_number_subquery(concept_codes, output_field):
     qs = (
         Measurement.objects
-        .filter(person=OuterRef('pk'))
-        .filter(
-            Q(measurement_concept__concept_code__in=concept_codes)
-            | Q(measurement_source_value__in=concept_codes)
-        )
+        .filter(person=OuterRef('pk'), is_erroneous=False)
+        .annotate(effective_code=_effective_code())
+        .filter(effective_code__in=concept_codes)
         .exclude(value_as_number__isnull=True)
         .order_by('-measurement_date', '-measurement_id')
         .values('value_as_number')[:1]
@@ -188,47 +332,158 @@ def _latest_measurement_number_subquery(concept_codes, output_field):
     return Subquery(qs, output_field=output_field)
 
 
-def _latest_blood_count_subquery(code):
-    """Keep the source unit alongside the newest count, including unknowns."""
+def _latest_blood_count_subquery(concept_codes):
+    """Keep the source unit alongside the newest count, including unknowns.
+
+    The selection follows the derivation's blood-count projection, which takes
+    the newest row across every code routed to the field and converts its unit.
+    WBC keeps its single code: its derivation path converts ``6690-2`` only.
+    """
+    return _latest_measurement_pair_subquery(concept_codes)
+
+
+#: A code that names the row's measurement, as ``_measurement_code`` decides it:
+#: a LOINC-shaped concept code wins over the source value, so a row that carries
+#: a different LOINC concept is not read through a LOINC-shaped source value.
+#: The derivation's own pattern, so the two dialects cannot drift.
+_LOINC_CODE_PATTERN = _LOINC_CODE_RE.pattern
+
+
+def _codes_for(code_fields, field):
+    """The LOINC codes the derivation routes to *field*.
+
+    The curation tables are the authority (#1796): reading the benchmark's own
+    hardcoded list would miss an alias a curator approved, and a row whose
+    concept is that alias would silently drop out of the benchmark while the
+    derivation still reads it (#2475).
+
+    Resolved once per run without measurements, so the derivation's
+    "no LOINC lab on this person means no curation" fallback is approximated
+    here; #2708 tracks it.
+    """
+    return tuple(sorted(
+        code for code, (target, _cast) in code_fields.items() if target == field))
+
+
+def _latest_measurement_pair_subquery(concept_codes):
+    """The newest measurement with its value, source unit and UCUM unit.
+
+    The derivation reads a value in its canonical unit, so a benchmark that
+    compared the raw ``value_as_number`` would report 221 umol/L creatinine as
+    221 mg/dL (#2438 class). The payload carries the unit to convert with.
+
+    The row is selected by its effective code, the same precedence
+    ``_measurement_code`` uses: a LOINC-shaped concept code names the
+    measurement, and only a concept that is not LOINC-shaped defers to the
+    source value. Matching either column, as this query did before #2475, read a
+    row through a source value that names a different analyte. The payload keeps
+    both identifiers: a molar code in either one has no default unit (#3423).
+    A row that states no number still wins its day here, where the derivation
+    prefers a usable result of the same day.
+
+    The number builders use the same effective code. The text fields follow
+    their own extractors instead: stage reads concept or source value, the
+    receptors read the concept code only. This does not make the benchmark row
+    equal the derived record; the module docstring lists what still differs
+    (#2708).
+    """
     return Subquery(
-        Measurement.objects.filter(person=OuterRef('pk'), is_erroneous=False).filter(
-            Q(measurement_concept__concept_code=code) | Q(measurement_source_value=code)
-        ).order_by('-measurement_date', '-measurement_id').annotate(
-            count_payload=JSONObject(
+        Measurement.objects.filter(person=OuterRef('pk'), is_erroneous=False)
+        .annotate(effective_code=_effective_code())
+        .filter(effective_code__in=concept_codes)
+        .exclude(value_as_number__isnull=True)
+        .order_by('-measurement_date', '-measurement_id').annotate(
+            measurement_payload=JSONObject(
                 value='value_as_number',
                 unit='unit_source_value',
                 ucum=Case(When(unit_concept__vocabulary_id='UCUM', then='unit_concept__concept_code')),
+                concept_id='unit_concept_id',
+                concept_code='unit_concept__concept_code',
+                concept_vocabulary='unit_concept__vocabulary_id',
+                source_value='value_source_value',
+                test_concept_id='measurement_concept_id',
+                test_code='measurement_concept__concept_code',
+                test_source='measurement_source_value',
+                text='value_as_string',
+                operator_id='operator_concept_id',
+                operator_code='operator_concept__concept_code',
+                operator_name='operator_concept__concept_name',
             ),
-        ).values('count_payload')[:1]
+        ).values('measurement_payload')[:1]
     )
+
+
+def _reading(payload):
+    """The measurement shape ``canonical_units`` and ``_resolve_reported_unit`` read."""
+    concept_id = payload.get('concept_id')
+    return SimpleNamespace(
+        value_as_number=payload['value'],
+        unit_source_value=payload['unit'],
+        unit_concept_id=concept_id,
+        unit_concept=(SimpleNamespace(
+            vocabulary_id=payload.get('concept_vocabulary'),
+            concept_code=payload.get('concept_code'),
+        ) if concept_id is not None else None),
+        value_source_value=payload.get('source_value'),
+        value_as_string=payload.get('text'),
+        measurement_source_value=payload.get('test_source'),
+        measurement_concept_id=payload.get('test_concept_id'),
+        measurement_concept=SimpleNamespace(concept_code=payload.get('test_code')),
+        operator_concept=(SimpleNamespace(
+            concept_id=payload['operator_id'],
+            concept_code=payload.get('operator_code'),
+            concept_name=payload.get('operator_name'),
+        ) if payload.get('operator_id') is not None else None),
+    )
+
+
+def _canonical_pair(payload, resolve_unit, from_pair, in_range, reads_bounds=False):
+    """A measurement payload in its canonical unit, or None (no evidence).
+
+    Read exactly as the derivation does: first put the number back in
+    ``unit_source_value``'s unit (a row converted on write holds it in
+    ``unit_concept``'s, #2249), then resolve the reported unit and convert.
+    A unit that cannot be proven is no evidence, not a number to guess, and so
+    is a canonical the destination column cannot hold (``in_range``, the same
+    predicate the derivation applies after conversion, #2475). A stated
+    comparison is no evidence either, except for a field whose derivation keeps
+    its number (``reads_bounds``).
+    """
+    if not payload:
+        return None
+    reading = _reading(payload)
+    sent = value_in_source_unit(reading)
+    if sent is None or (_operator_is_bounded(reading) and not reads_bounds):
+        return None
+    reading.value_as_number = sent
+    _reported, code = resolve_unit(reading)
+    if code is None:
+        return None
+    recognised, canonical = from_pair(sent, code)
+    if not recognised or not in_range(canonical):
+        return None
+    return canonical
+
+
+def _chemistry_unit_resolver(field):
+    return lambda reading: _resolve_reported_unit(
+        reading, lambda unit: normalize_chemistry_unit(field, unit),
+        CHEMISTRY_PAIRS[field]['canonical_unit'])
 
 
 def _canonical_blood_count(payload):
+    """A count in thousands/µL, read the way the derivation does.
+
+    A converted row holds the stored count in ``unit_concept``'s unit and the
+    sent one in ``value_source_value``; ``count_unit`` then names the source
+    unit. Without a proven sent value the count is no evidence.
+    """
     if not payload:
         return None
-    return blood_count_to_canonical(payload['value'], count_unit(payload['unit'], payload['ucum']))
-
-
-def _latest_observation_text_subquery(concept_codes):
-    qs = (
-        Observation.objects
-        .filter(person=OuterRef('pk'))
-        .filter(
-            Q(observation_concept__concept_code__in=concept_codes)
-            | Q(observation_source_value__in=concept_codes)
-        )
-        .annotate(
-            raw_text=Coalesce(
-                'value_as_string',
-                'value_source_value',
-                'value_as_concept__concept_name',
-                output_field=CharField(),
-            )
-        )
-        .order_by('-observation_date', '-observation_id')
-        .values('raw_text')[:1]
-    )
-    return Subquery(qs, output_field=CharField())
+    sent = value_in_source_unit(_reading(payload))
+    if sent is None:
+        return None
+    return blood_count_to_canonical(sent, count_unit(payload['unit'], payload['ucum']))
 
 
 def _latest_observation_number_subquery(concept_codes, output_field):
@@ -294,17 +549,9 @@ def _normalize_gender(raw):
     return 'U'
 
 
-def _normalize_receptor_status(raw):
-    if not raw:
-        return None
-    value = str(raw).lower()
-    if 'positive' in value:
-        return 'Positive'
-    if 'negative' in value:
-        return 'Negative'
-    if 'equivocal' in value:
-        return 'Equivocal'
-    return str(raw).strip().title()
+def _normalize_receptor_status(raw, kind):
+    from omop_core.services.receptor_status import normalize_receptor_status
+    return normalize_receptor_status(raw, kind)
 
 
 def _normalize_disease(payload):
@@ -343,9 +590,13 @@ def _age(year, month, day, today):
 
 
 def _canonical_wbc(payload):
+    """A WBC in 10^3/uL, read from the number as sent (see `_canonical_blood_count`)."""
     if not payload or payload['value'] is None:
         return None
-    value = wbc_to_canonical(payload['value'], count_unit(payload['unit'], payload['ucum']))
+    sent = value_in_source_unit(_reading(payload))
+    if sent is None:
+        return None
+    value = wbc_to_canonical(sent, count_unit(payload['unit'], payload['ucum']))
     return None if value is None else Decimal(str(value))
 
 
@@ -358,39 +609,46 @@ def _fetch_patient_record_trial_row(person_id):
     )
 
 
-def omop_trial_queryset():
-    """The raw OMOP eligibility query for every person; filter it to a cohort or one person."""
+def omop_trial_queryset(code_fields=None):
+    """The raw OMOP eligibility query for every person; filter it to a cohort or one person.
+
+    ``code_fields`` is the lab routing, resolved once per run by the caller.
+    """
+    code_fields = code_fields or resolve_lab_code_fields()
     return (
         Person.objects
         .annotate(
             gender_raw=Coalesce('gender_concept__concept_name', 'gender_source_value'),
             disease=_latest_cancer_condition_subquery(),
-            # The derivation's order: R-ISS where a myeloma patient has one,
-            # else the overall stage group.
-            stage=Coalesce(
-                _latest_measurement_text_subquery([_R_ISS_STAGE]),
-                _latest_observation_text_subquery([_R_ISS_STAGE]),
-                _latest_measurement_text_subquery([_STAGE_GROUP]),
-                _latest_observation_text_subquery([_STAGE_GROUP]),
-            ),
+            stage=_stage_expression(),
             ecog_performance_status=_latest_observation_number_name_subquery(['ecog'], IntegerField()),
             karnofsky_performance_score=_latest_observation_number_name_subquery(['karnofsky'], IntegerField()),
-            hemoglobin_g_dl=_latest_measurement_number_subquery(['718-7'], DecimalField(max_digits=5, decimal_places=1)),
-            platelet_count_thousand_per_ul=_latest_blood_count_subquery('777-3'),
-            anc_thousand_per_ul=_latest_blood_count_subquery('751-8'),
-            wbc_count_thousand_per_ul=_latest_blood_count_subquery('6690-2'),
-            serum_creatinine_mg_dl=_latest_measurement_number_subquery(['2160-0', '38483-4'], DecimalField(max_digits=5, decimal_places=2)),
-            creatinine_clearance_ml_min=_latest_measurement_number_subquery(['2164-2'], DecimalField(max_digits=6, decimal_places=1)),
-            serum_calcium_mg_dl=_latest_measurement_number_subquery(['17861-6', '49765-1'], DecimalField(max_digits=5, decimal_places=1)),
-            bilirubin_total_mg_dl=_latest_measurement_number_subquery(['1975-2'], DecimalField(max_digits=5, decimal_places=1)),
+            hemoglobin_g_dl=_latest_measurement_pair_subquery(
+                _codes_for(code_fields, 'hemoglobin_g_dl')),
+            platelet_count_thousand_per_ul=_latest_blood_count_subquery(
+                _codes_for(code_fields, 'platelet_count_thousand_per_ul')),
+            anc_thousand_per_ul=_latest_blood_count_subquery(
+                _codes_for(code_fields, 'anc_thousand_per_ul')),
+            wbc_count_thousand_per_ul=_latest_blood_count_subquery(['6690-2']),
+            serum_creatinine_mg_dl=_latest_measurement_pair_subquery(
+                _codes_for(code_fields, 'serum_creatinine_mg_dl')),
+            creatinine_clearance_ml_min=_latest_measurement_pair_subquery(
+                _codes_for(code_fields, 'creatinine_clearance_ml_min')),
+            serum_calcium_mg_dl=_latest_measurement_pair_subquery(
+                _codes_for(code_fields, 'serum_calcium_mg_dl')),
+            bilirubin_total_mg_dl=_latest_measurement_pair_subquery(
+                _codes_for(code_fields, 'bilirubin_total_mg_dl')),
             # The number as stored, not cast to the projection's integer column:
             # the cast would hide what the comparison is there to show.
-            ast_u_l=_latest_measurement_number_subquery(['1920-8'], _RAW_NUMBER),
-            alt_u_l=_latest_measurement_number_subquery(['1742-6'], _RAW_NUMBER),
-            albumin_g_dl=_latest_measurement_number_subquery(['1751-7'], DecimalField(max_digits=5, decimal_places=1)),
-            her2_raw=_latest_measurement_text_subquery(['48676-1']),
-            estrogen_receptor_raw=_latest_measurement_text_subquery(['16112-5']),
-            progesterone_receptor_raw=_latest_measurement_text_subquery(['16113-3']),
+            ast_u_l=_latest_measurement_number_subquery(
+                _codes_for(code_fields, 'ast_u_l'), _RAW_NUMBER),
+            alt_u_l=_latest_measurement_number_subquery(
+                _codes_for(code_fields, 'alt_u_l'), _RAW_NUMBER),
+            albumin_g_dl=_latest_measurement_pair_subquery(
+                _codes_for(code_fields, 'albumin_g_dl')),
+            her2_raw=_receptor_answer_subquery('48676-1'),
+            estrogen_receptor_raw=_receptor_answer_subquery('16112-5'),
+            progesterone_receptor_raw=_receptor_answer_subquery('16113-3'),
         )
         .values(
             'person_id',
@@ -420,34 +678,61 @@ def omop_trial_queryset():
     )
 
 
-def _fetch_omop_trial_row(person_id):
+def _fetch_omop_trial_row(person_id, code_fields=None):
     today = date.today()
-    row = omop_trial_queryset().filter(person_id=person_id).get()
+    row = omop_trial_queryset(code_fields).filter(person_id=person_id).get()
     return {
         # The year alone is off by one for everyone whose birthday is still to
         # come this year; the projection counts completed years.
         'patient_age': _age(row['year_of_birth'], row['month_of_birth'], row['day_of_birth'], today),
         'gender': _normalize_gender(row['gender_raw']),
         'disease': _normalize_disease(row['disease']),
-        'stage': row['stage'],
+        'stage': normalise_stage_label(row['stage']),
         'ecog_performance_status': row['ecog_performance_status'],
         'karnofsky_performance_score': row['karnofsky_performance_score'],
-        'hemoglobin_g_dl': row['hemoglobin_g_dl'],
+        'hemoglobin_g_dl': _canonical_pair(
+            row['hemoglobin_g_dl'], _resolve_hemoglobin_unit,
+            lambda value, unit: hemoglobin_canonical_from_pair(
+                *hemoglobin_imported_pair(value, unit)),
+            hemoglobin_canonical_in_range),
         'platelet_count_thousand_per_ul': _canonical_blood_count(row['platelet_count_thousand_per_ul']),
         'anc_thousand_per_ul': _canonical_blood_count(row['anc_thousand_per_ul']),
         # Same unit rule as the other counts and as the projection: a white
         # cell count with no readable unit is not a value in 10^3/uL.
         'wbc_count_thousand_per_ul': _canonical_wbc(row['wbc_count_thousand_per_ul']),
-        'serum_creatinine_mg_dl': row['serum_creatinine_mg_dl'],
-        'creatinine_clearance_ml_min': row['creatinine_clearance_ml_min'],
-        'serum_calcium_mg_dl': row['serum_calcium_mg_dl'],
-        'bilirubin_total_mg_dl': row['bilirubin_total_mg_dl'],
+        'serum_creatinine_mg_dl': _canonical_pair(
+            row['serum_creatinine_mg_dl'],
+            lambda reading: _resolve_reported_unit(
+                reading, normalize_creatinine_unit, CREATININE_DEFAULT_UNIT),
+            creatinine_canonical_from_pair,
+            creatinine_canonical_in_range),
+        'creatinine_clearance_ml_min': (
+            _clearance_canonical(_reading(row['creatinine_clearance_ml_min']))
+            if row['creatinine_clearance_ml_min'] else None),
+        'serum_calcium_mg_dl': _canonical_pair(
+            row['serum_calcium_mg_dl'],
+            _chemistry_unit_resolver('serum_calcium_mg_dl'),
+            lambda value, unit: chemistry_canonical_from_pair(
+                'serum_calcium_mg_dl', value, unit),
+            lambda value: chemistry_canonical_in_range('serum_calcium_mg_dl', value)),
+        'bilirubin_total_mg_dl': _canonical_pair(
+            row['bilirubin_total_mg_dl'],
+            _chemistry_unit_resolver('bilirubin_total_mg_dl'),
+            lambda value, unit: chemistry_canonical_from_pair(
+                'bilirubin_total_mg_dl', value, unit),
+            lambda value: chemistry_canonical_in_range('bilirubin_total_mg_dl', value),
+            reads_bounds=True),
         'ast_u_l': row['ast_u_l'],
         'alt_u_l': row['alt_u_l'],
-        'albumin_g_dl': row['albumin_g_dl'],
-        'her2_status': _normalize_receptor_status(row['her2_raw']),
-        'estrogen_receptor_status': _normalize_receptor_status(row['estrogen_receptor_raw']),
-        'progesterone_receptor_status': _normalize_receptor_status(row['progesterone_receptor_raw']),
+        'albumin_g_dl': _canonical_pair(
+            row['albumin_g_dl'],
+            _chemistry_unit_resolver('albumin_g_dl'),
+            lambda value, unit: chemistry_canonical_from_pair(
+                'albumin_g_dl', value, unit),
+            lambda value: chemistry_canonical_in_range('albumin_g_dl', value)),
+        'her2_status': _normalize_receptor_status(row['her2_raw'], 'her2'),
+        'estrogen_receptor_status': _normalize_receptor_status(row['estrogen_receptor_raw'], 'er'),
+        'progesterone_receptor_status': _normalize_receptor_status(row['progesterone_receptor_raw'], 'pr'),
     }
 
 
@@ -523,10 +808,11 @@ def _field_report(person_ids):
         for name in TRIAL_ELIGIBILITY_FIELDS
     }
     patients = 0
+    code_fields = resolve_lab_code_fields()
     for pid in person_ids:
         try:
             projection_row = _fetch_patient_record_trial_row(pid)
-            raw_row = _fetch_omop_trial_row(pid)
+            raw_row = _fetch_omop_trial_row(pid, code_fields)
         except (PatientRecord.DoesNotExist, Person.DoesNotExist):
             continue
         patients += 1
@@ -704,7 +990,12 @@ class Command(BaseCommand):
                 f'Person/PatientRecord — no timing samples collected.'
             )
 
-        timers = {'patient_record': _fetch_patient_record_trial_row, 'omop': _fetch_omop_trial_row}
+        # The lab routing is one lookup per run, not part of a patient's read.
+        code_fields = resolve_lab_code_fields()
+        timers = {
+            'patient_record': _fetch_patient_record_trial_row,
+            'omop': lambda pid: _fetch_omop_trial_row(pid, code_fields),
+        }
         missing = (PatientRecord.DoesNotExist, Person.DoesNotExist)
         times = {'patient_record': [], 'omop': []}
         populated = {'patient_record': [], 'omop': []}

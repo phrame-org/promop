@@ -8,11 +8,13 @@ from django.utils import timezone
 from functools import lru_cache
 from pathlib import Path
 
+from omop_core.services.disease_taxonomy import LEGACY_CATEGORY_TARGETS, category_target
+
 
 @lru_cache(maxsize=1)
 def catalog():
     data = json.loads((Path(__file__).resolve().parent.parent / 'data/genomics_catalog_v1.json').read_text())
-    data['version'] = 2
+    data['version'] = 3
     data['naming_decision'] = 'https://github.com/cancerbot-org/cancerbot/issues/4812#issuecomment-5633297037'
     marker = next(m for m in data['markers'] if m['key'] == 'palb1')
     marker.update(key='palb2', field_name='genomics_palb2', gene='PALB2', label='PALB2',
@@ -40,27 +42,69 @@ def patient_fields():
     return {m['field_name']: m for m in markers()}
 
 
+def gene_concepts():
+    """Reviewed gene spellings mapped to their catalog marker.
+
+    Genes are identified by an OMOP Genomic concept whose ``concept_code`` is
+    the HGNC id (cancerbot #5673), not by the display symbol. Both the current
+    symbol and the reviewed aliases resolve here so legacy source text still
+    lands on one id.
+    """
+    concepts = {}
+    for marker in markers():
+        if marker.get('kind') != 'gene' or not marker.get('omop_concept_id'):
+            continue
+        symbols = {marker['gene'], marker.get('hgnc_symbol') or '', *(marker.get('aliases') or [])}
+        for symbol in symbols:
+            symbol = str(symbol or '').strip().upper()
+            if symbol:
+                concepts[symbol] = marker
+    return concepts
+
+
+def gene_concept_id(gene):
+    """The reviewed OMOP Genomic concept id for a gene symbol, or None."""
+    marker = gene_concepts().get(str(gene or '').strip().upper())
+    return marker.get('omop_concept_id') if marker else None
+
+
 def disease_code(value):
+    """The relevance set key for a disease spelling, or ``None`` (#3098).
+
+    A name resolves through the exact legacy spellings or the reviewed
+    per-name targets in ``docs/disease_taxonomy_crosswalk.csv``; a legacy
+    ``DiseaseCategoryMapping`` row is never evidence on its own. A reviewed
+    new diagnosis whose taxonomy category is not installed yet (``PCD``,
+    ``BCL``, ...) has no set in this phase. Installation categories such as
+    ``PC``/``LEU`` resolve only when the category exists.
+    """
     key = str(value or '').strip().lower().replace('_', ' ').replace('-', ' ')
     aliases = {
         'bc': 'BC', 'breast': 'BC', 'breast cancer': 'BC',
         'mm': 'MM', 'myeloma': 'MM', 'multiple myeloma': 'MM',
-        'fl': 'FL', 'lymphoma': 'FL', 'follicular lymphoma': 'FL',
+        'multiple myeloma (disorder)': 'MM',
+        'fl': 'FL', 'follicular lymphoma': 'FL',
+        'follicular lymphoma (disorder)': 'FL',
         'mcl': 'MCL', 'mantle cell lymphoma': 'MCL',
         'cll': 'CLL', 'chronic lymphocytic leukemia': 'CLL',
         'chronic lymphocytic leukaemia': 'CLL',
+        'chronic lymphocytic leukemia (disorder)': 'CLL',
+        'chronic lymphocytic leukaemia (disorder)': 'CLL',
+        'dlbcl': 'DLBCL', 'diffuse large b cell lymphoma': 'DLBCL',
     }
     code = aliases.get(key)
     if code:
         return code
-    # Fallback: consult the DiseaseCategoryMapping table
+    target = category_target(value)
+    if target is None:
+        return None
+    if target in LEGACY_CATEGORY_TARGETS:
+        return target
     try:
-        from omop_core.models import DiseaseCategoryMapping
-        row = DiseaseCategoryMapping.objects.filter(
-            disease_name__iexact=(value or '').strip(),
-        ).values_list('category', flat=True).first()
-        if row and row != 'Other':
-            return row
+        from omop_core.models import DiseaseCategoryChoice
+        return (DiseaseCategoryChoice.objects.filter(
+            code__iexact=target, published=True,
+        ).values_list('code', flat=True).first())
     except DatabaseError:
         pass  # Table may not exist during early migrations
     return None
@@ -100,6 +144,9 @@ def marker_for_variant(variant):
             return m
     if variant.get('feature_type') not in (None, '', 'Gene'):
         return None
+    reviewed = gene_concepts().get(gene)
+    if reviewed is not None:
+        return reviewed
     return next((m for m in markers() if m['gene'].upper() == gene and m['kind'] == 'gene'), None)
 
 

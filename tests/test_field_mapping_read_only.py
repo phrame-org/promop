@@ -3,6 +3,9 @@ import pytest
 from rest_framework.test import APIClient
 
 from omop_core.models import FieldConceptMapping
+from omop_core.services.source_pair_dates import (
+    SOURCE_PAIR_FIELDS, UNIT_FIELD_DEFAULTS, with_paired_fields,
+)
 from omop_core.services.write_descriptor import build_writable_field_descriptor
 from patient_portal.models import Identity
 from tests.test_custom_field_values import (  # noqa: F401  (fixtures)
@@ -69,3 +72,90 @@ def test_a_questionnaire_style_write_is_not_dropped(db, record):
     actor = Identity.objects.create_user(email='survey@example.org', is_staff=True)
     apply_patient_record_patch(record.person, record, {field: 2}, actor=actor)
     assert getattr(stored(record), field) == 2
+
+
+# A lab result is stored as a reported value, its unit and (but for direct
+# bilirubin) a canonical value; a lock on any of them covers the result.
+LOCKS = [(source, locked) for source in sorted(SOURCE_PAIR_FIELDS)
+         for locked in sorted(with_paired_fields([source]))]
+
+
+def _lock(field):
+    FieldConceptMapping.objects.update_or_create(
+        field_name=field, defaults={'read_only': True, 'status': 'approved'})
+
+
+def _edits(source):
+    """One edit through the reported value, one through the canonical value."""
+    canonical = with_paired_fields([source]) - SOURCE_PAIR_FIELDS[source]
+    units = SOURCE_PAIR_FIELDS[source] - {source}
+    return [{source: 2, **{unit: UNIT_FIELD_DEFAULTS[unit] for unit in units}},
+            *({name: 2} for name in canonical)]
+
+
+@pytest.mark.parametrize('source,locked', LOCKS)
+def test_a_locked_lab_result_takes_no_edit_through_any_of_its_columns(record, staff, source, locked):
+    _lock(locked)
+    group = with_paired_fields([source])
+    before = {name: getattr(stored(record), name) for name in group}
+
+    for edit in _edits(source):
+        response = staff.patch(f'/api/patient-info/{record.person_id}/', edit, format='json')
+        assert response.status_code == 200, response.data
+        assert {name: getattr(stored(record), name) for name in group} == before
+
+    offered = staff.get(WRITABLE, {'person_id': record.person_id}).data
+    assert [name for name in group if offered[name]['writable']] == []
+
+
+@pytest.mark.parametrize('source,locked', LOCKS)
+def test_the_shared_form_refuses_a_locked_lab_result(record, source, locked):
+    from omop_core.services.patient_form import apply_patient_form_patch
+    _lock(locked)
+    group = with_paired_fields([source])
+    before = {name: getattr(stored(record), name) for name in group}
+
+    for edit in _edits(source):
+        saved, result = apply_patient_form_patch(record.person, dict(edit))
+        assert set(edit) <= set(result.rejected)
+        assert {name: getattr(saved, name) for name in group} == before
+
+
+# One column under two API names; a lock on either name closes both.
+REFRACTORY = ('treatment_refractory_status', 'refractory_status')
+
+
+@pytest.mark.parametrize('locked', REFRACTORY)
+@pytest.mark.parametrize('edited', REFRACTORY)
+def test_a_locked_column_takes_no_edit_through_its_other_name(record, staff, locked, edited):
+    from omop_core.models import Observation
+    from omop_core.services.patient_form import apply_patient_form_patch
+    _lock(locked)
+    offered = staff.get(WRITABLE, {'person_id': record.person_id}).data
+    assert [name for name in REFRACTORY if offered[name]['writable']] == []
+
+    edit = {edited: 'Primary Refractory'}
+    response = staff.patch(f'/api/patient-info/{record.person_id}/', edit, format='json')
+    assert response.status_code == 200, response.data
+    _, result = apply_patient_form_patch(record.person, dict(edit))
+
+    assert edited in result.rejected
+    assert stored(record).treatment_refractory_status != 'Primary Refractory'
+    assert not Observation.objects.filter(person=record.person).exists()
+
+
+def test_every_editable_second_name_is_locked_with_its_column():
+    from omop_core.services.provisional_record import read_only_fields
+    aliases = {name: entry['canonical'] for name, entry in build_writable_field_descriptor().items()
+               if entry.get('writable') and entry.get('canonical')}
+    assert aliases
+    for alias, column in aliases.items():
+        FieldConceptMapping.objects.all().delete()
+        _lock(column)
+        assert alias in read_only_fields(), alias
+
+
+def test_every_canonical_lab_value_knows_its_source_pair():
+    for field, entry in build_writable_field_descriptor().items():
+        if entry.get('normalised_read_model'):
+            assert set(entry['inputs']) <= with_paired_fields([field]), field

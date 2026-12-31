@@ -53,6 +53,7 @@ def test_genetic_mutations_use_measurement_source_value_fallback():
         {
             'id': measurement.pk,
             'gene': 'brca1', 'genomic_feature': 'BRCA1', 'feature_type': 'Gene',
+            'gene_concept_id': 35950928,
             'variant': 'BRCA1 pathogenic variant',
             'test_date': '2024-05-01',
             'status': 'present',
@@ -75,6 +76,7 @@ def test_generic_gene_mutation_loinc_round_trips_gene_from_qualifier():
     assert _get_genetic_mutations(person)['genetic_mutations'] == [{
         'id': measurement.pk,
         'gene': 'brca1', 'genomic_feature': 'BRCA1', 'feature_type': 'Gene',
+            'gene_concept_id': 35950928,
         'variant': 'c.68_69delAG',
         'test_date': '2024-01-15',
         'status': 'present',
@@ -236,19 +238,21 @@ def test_mm_specific_data_merges_measurement_and_observation_sources():
 
     MeasurementFactory(
         person=person,
-        measurement_source_value='hko:bone-lesions',
+        measurement_source_value='hko:number-of-bone-lesions',
         value_as_number=1,
     )
     ObservationFactory(
         person=person,
-        observation_source_value='95210003',
+        observation_source_value='hko:meets-crab-criteria',
         value_as_number=1,
     )
 
     data = _get_mm_specific_data(person)
 
-    assert data['bone_lesions'] == 'Present'
-    assert data['plasma_cell_leukemia'] is True
+    assert data['bone_lesions'] == '1'
+    assert data['meets_crab'] is True
+    # plasma_cell_leukemia is a diagnosis (#2739), not an MM observation.
+    assert 'plasma_cell_leukemia' not in data
 
 
 def _energy_rows(person, day, code, value):

@@ -70,9 +70,9 @@ def annotate_unmapped_source_codes(queryset):
     ), Value(0))
     fallback = Value(0)
     for table, (model, _, source_column) in CLINICAL_TABLES.items():
-        rows = model.objects.filter(person_id=OuterRef('person_id')).exclude(
-            **{source_column: ''},
-        ).exclude(**{source_column + '__isnull': True})
+        rows = model.objects.filter(
+            person_id=OuterRef('person_id'), is_erroneous=False,
+        ).exclude(**{source_column: ''}).exclude(**{source_column + '__isnull': True})
         rows = rows.annotate(_destination=Coalesce(
             _source_destination(source_column, table), Value(0),
         )).filter(_destination=0)

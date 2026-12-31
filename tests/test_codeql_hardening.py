@@ -7,7 +7,9 @@ import stat
 import time
 from types import SimpleNamespace
 
-from omop_core.management.commands.backfill_drug_concepts import _strip_trailing_parenthetical
+from omop_core.management.commands.backfill_drug_concepts import (
+    _without_trailing_parenthetical as _strip_trailing_parenthetical,
+)
 from omop_core.services.wearable_mapping_export import xml_safe
 from patient_portal.api.fhir.integrity import _META_HTTP_RFC3230, _asserted_digest
 

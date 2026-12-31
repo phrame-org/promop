@@ -114,7 +114,8 @@ document for interactive edits, and the rules below assume it.
 - **Lab derivation routes through the mapping tables.** Which LOINC code feeds
   which `PatientRecord` lab field is read from the approved, concept-resolved
   `FieldConceptMapping` per field plus its approved `SourceCodeConceptMapping`
-  LOINC aliases (`resolve_lab_code_fields` in `patient_record_service.py`),
+  LOINC aliases and, for the CRAB lab columns, approved additional LOINC
+  concepts (`resolve_lab_code_fields` in `patient_record_service.py`),
   once per refresh, by every lab reader: the extractor, the FLC pairing, the
   SLiM scan, the blood-count selection and the provenance registry.
   `_LOINC_LAB_FIELDS` in that module is the inventory those rows are seeded
@@ -130,7 +131,12 @@ document for interactive edits, and the rules below assume it.
   `backfill_patient_records --all`), while an existing instance
   (0240 is one-shot) derives it from the table until a curator approves it,
   `copy_reference_data` brings it over, or a later migration approves it as
-  0327 does. A new alias code is an approved SCCM row, not a table entry. The
+  0327 does. A new alias code is an approved SCCM row, not a table entry. A
+  code that measures the same analyte in another property (moles instead of
+  mass) is an additional concept instead: an alias rewrites incoming rows to
+  the mass concept, and a result with no unit then reads in the mass default
+  (#3423). Those are read only for `_CRAB_LAB_FIELDS`; another field joins that
+  set when its reader takes the unit from the row. The
   FHIR bundle generators read the table directly: they run before import with
   no database in reach. See
   [field_concept_mapping_architecture.md](docs/field_concept_mapping_architecture.md#lab-derivation-reads-the-mapping-tables).
@@ -626,10 +632,47 @@ rule below for when that is called for.
 2. `git checkout -b <descriptive-branch-name>` before writing any code
 3. Commit the work on the feature branch
 4. Run the targeted tests for the change (see below)
-5. Open a PR targeting `dev`
-6. Perform a code review on the PR. **Stop and present the review to the user before merging** — the user must read the review and approve the merge.
-   - **Exception — small, local, low-risk fixes** (typos, docstring updates, single-line bug fixes, config tweaks): these may proceed all the way through to a merge into `dev` without waiting for user review, provided the code review found no unfixable issues.
-7. **After the PR merges into `dev` successfully, delete the feature branch.** Prefer `gh pr merge --delete-branch`, which removes the remote branch as part of the merge. Then delete the local copy (`git branch -d <branch>`) and remove any worktree created for it (`git worktree remove <path>`). Do not leave merged feature branches lingering locally or on the remote.
+5. Open a PR targeting the branch the work belongs to: `cb-v2` while the CB
+   integration lane is the target (as in
+   [`docs/shared-patient-form_plan.md`](docs/shared-patient-form_plan.md)), `dev`
+   otherwise. Never target `main`.
+6. Perform a code review on the PR and present it to the user. **The user merges; an agent never does**, in this repository or any other, and never by admin merge, auto-merge or a ruleset bypass.
+   - **Exception — small, local, low-risk fixes** (typos, docstring updates, single-line bug fixes, config tweaks): these may skip the separate review round and go straight to the user as merge-ready, provided the review found no unfixable issues. They still wait for the user's merge.
+7. **After the user merges the PR, delete the feature branch.** A merge done with `gh pr merge --delete-branch` has already removed the remote branch. Delete the local copy (`git branch -d <branch>`) and remove any worktree created for it (`git worktree remove <path>`). Do not leave merged feature branches lingering locally or on the remote.
+
+### Rule: Work Landing on `cb-v2` Closes No Issue by Itself
+
+GitHub closes an issue named by `Fixes #N` / `Closes #N` when the commit reaches the
+repository's **default branch**, which is `dev`. Work that lands on `cb-v2` — our
+integration lane, never the default branch — leaves its issue open however plainly
+the keyword is written: PR #2578 said `Fixes #2577`, but #2577 stayed open, and
+#2425 stayed open after its fix landed on `cb-v2`.
+
+So a change merged or pushed to `cb-v2` is not finished until its issues are closed
+by hand. After the user merges it, check which issues it **fully** resolves — the
+ones it only mentions, or fixes in part, stay open — and close those, naming the
+commit and what the change makes true:
+
+```bash
+gh issue close <n> --repo healthkey-ai/promop --comment \
+  "Fixed by #<pr>, merged into cb-v2 as <merge-sha>. <what is true now>."
+```
+
+A fix that reached `cb-v2` without a PR of its own names the commit instead of a
+merge.
+
+Keep `Fixes #N` in the PR body as the reference a reader follows from the issue.
+Automatic closure on a later promotion needs a closing keyword in a commit message
+that reaches `dev`, or in the promotion PR's description; the body of the `cb-v2`
+PR itself counts for nothing there, and a squash promotion does not preserve the
+original commits. So do not rely on it.
+
+The converse trap matters too: a hand-closed issue here is **not** evidence that
+the fix is on `dev` or deployed, since a release checklist built on closed issues
+would count it as shipped. It arrives on the default branch with the promotion.
+
+An issue left open beside a merged `cb-v2` PR is not evidence of unfinished work
+either; check for the merge before picking it up.
 
 ### Rule: Unfinished Means Draft, Not a Title Prefix
 
@@ -670,7 +713,8 @@ data, run only:
   and `npm run build` (see "Frontend Lint" below — neither `tsc` nor the tests
   catch what lint does).
 
-Do not push if any of those fail. Then **wait for CI to pass before merging**;
+Do not push if any of those fail. Then **wait for CI to pass before presenting
+the PR for merge**;
 a red required check blocks the merge, and a failure there is fixed on the
 branch and re-pushed, not reproduced first with a local full run.
 
@@ -1166,11 +1210,24 @@ Rows match on a natural key (`code`, `slug`, `(source_vocabulary_id, source_code
 never on the source pk, and are overwritten from the source. Links travel as
 the related row's natural key. Concepts travel as `(vocabulary_id, concept_code)`:
 Athena ids agree across instances, PHRAME-minted ids do not. A concept not
-loaded here is cleared and reported.
+loaded here is cleared and reported, and the run prints how many links it
+cleared: a host with no vocabulary load must not read a run as clean.
 
 Reference data with a release loader is not copied: Athena vocabularies
 (`load_athena_vocabularies`), UMLS, LOINC classes and survey definitions. Only
 PHRAME-minted concepts are copied, under this instance's own ids.
+
+A host that does not install `patient_portal` (CB ADR 0001) copies the rest:
+`patient_portal.LabMarker` is skipped and the run reports it, and code-mapping
+attributions are still recognised by reading the source's `identity` table.
+When even the source has no such table, every non-empty `origin_system` is
+stamped, so a person's name never travels as free text.
+
+`--only GROUP` copies one curated subset and its foreign-key/m2m closure;
+`--table LABEL` names one table (`TherapyRegimen` or
+`omop_core.TherapyRegimen`, case-insensitive). A filtered run leaves the field
+and code mappings out, so `--prune` is refused there: it rewrites mappings the
+filter does not copy. `--only therapy` is what a therapy-editor host needs.
 
 `--prune` deletes field and code mappings the source lacks. It never deletes
 lookups or therapy reference rows, because patient data can point at them.
@@ -1389,10 +1446,13 @@ Oura and WHOOP rows (0406).
   mapping whose code begins with it only for the device vocabularies (one
   HealthKit identifier is 54 long): two hospital codes that differ after the
   fiftieth character stay two codes.
-- **Lock order.** The importer locks the patient, then the `PatientRecord`
-  row, before touching a clinical row: a re-point marks records stale and
-  then moves rows, and the importer resolves rows and then marks the record
-  stale.
+- **Lock order.** The importer locks the `PatientRecord` row first, then the
+  patient (`FOR NO KEY UPDATE`, so a clinical insert's key-share is not held
+  up), and a connection row after both, before touching a clinical row. That is
+  the order the record PATCH and derivation take, so a PATCH and an import for
+  one patient cannot deadlock (#3027): derivation holds the record while its
+  writes take a key-share lock on the patient, and a re-point marks records
+  stale and then moves rows.
 - **Rows from before #2835** carried their destination concept's code as the
   source value. Migration `0371` re-files the ones an upload's history names
   (`row_id`, since #2794) and writes their inventory; older ones are left,
@@ -4827,6 +4887,9 @@ the unit it is stored in.
   APIs label a value with its stored unit and show no number, range or flag for
   an unknown one (`is_unproven`). Conversion writes the number
   as sent into `value_source_value` when it is empty, so its rows stay provable.
+  The v1 measurement and observation reads History uses carry the same decision
+  as `stored_unit`, with `concept_code` naming the concept, so a client labels a
+  value with its proven unit and spells a heart-rate `/min` as bpm (#3140).
 - **The ETL cleans units, promop reads only valid ones (#2248).** The ETL keeps
   `unit_source_value` as received and puts the UCUM unit it means in
   `unit_concept`. Blood counts (WBC, ANC, ALC, AMC, platelets;
@@ -5168,7 +5231,8 @@ Printable ASCII, no whitespace, at most 512; anything else is a 400.
   rewritten from the incoming one: every column the serializer accepts except
   `person`, `is_erroneous` and `erroneous_reason`, so `value_source_value` and
   the unit columns move with the value (a stale one fails the #2249 read check).
-  Rewritten measurements are unit-normalized like inserted ones.
+  Rewritten measurements follow the same unit handling as inserted ones; see
+  [`docs/canonical_units_architecture.md`](docs/canonical_units_architecture.md).
 - **No key match: the content match, against unkeyed rows only.** Exactly one
   unkeyed row for one incoming key gets the key stamped and is rewritten. Several
   candidates of different attribution, or several incoming keys on one row, is
@@ -5450,6 +5514,13 @@ grants the row level path honours: self, verified representative, professional
 through `GroupAccess`.
 
 Writes are grouped by patched column set, one `bulk_update` per distinct shape.
+Before the groups run, one `UPDATE ... SET source_record_key = NULL` releases the
+keys the batch itself changes (a row that holds a key and whose payload's
+`source_record_key` differs from it; a first stamp has nothing to release),
+inside the same transaction and after the rows are locked and
+validated. A key transfer between two rows of one batch is therefore allowed and
+does not depend on group order; if any group fails, the rollback restores every
+key.
 A single call takes one column list for every instance, so an ungrouped batch
 would write a column back onto rows whose payload never carried it, clobbering
 a concurrent change.
@@ -5576,9 +5647,10 @@ Run generator:
 - This is a standing user preference: do not run pytest, Django, frontend or
   async e2e suites for documentation-only changes, and do not ask the user to
   approve skipping them again.
-- For an authorized documentation-only merge, run any lightweight docs-only
-  status gates GitHub requires and complete the merge without asking for another
-  confirmation. These status gates do not require application test results.
+- For a documentation-only PR, run any lightweight docs-only status gates GitHub
+  requires and then hand it to the user as merge-ready, without asking again to
+  skip the application suites. These status gates do not require application test
+  results; the user merges.
 - Do not use `[skip ci]` for a protected-branch PR when it would leave required
   statuses missing and block the merge. Let the existing docs-only detector
   skip the application jobs and satisfy the required status gates instead.
@@ -5607,8 +5679,9 @@ Run generator:
 - CI is the gate for the full suites. Before a push, run only the tests the
   change touches (plus `npm run lint` and `npm run build` for frontend work);
   do not run the full Django or pytest suite locally. Wait for the required
-  checks before merging. See [Targeted Tests Before a Push, CI for the Full
-  Suites](#rule-targeted-tests-before-a-push-ci-for-the-full-suites) above.
+  checks before presenting it for merge. See [Targeted Tests Before a Push, CI
+  for the Full Suites](#rule-targeted-tests-before-a-push-ci-for-the-full-suites)
+  above.
 
 #### Migration conflicts
 
@@ -5623,10 +5696,10 @@ so a stale green check does not catch it.
 - **Rebase before creating a migration.** `git fetch origin dev && git rebase
   origin/dev`, then run `makemigrations`, so the migration gets the next number
   and depends on the current leaf.
-- **Rebase again immediately before merging a PR that adds a migration.** If
+- **Rebase again immediately before a migration PR goes to the user.** If
   `omop_core/migrations/` on `dev` changed since the branch's last CI run,
-  rebase, check the graph, push, and wait for CI to pass on the new head. Do
-  not merge on the older green result.
+  rebase, check the graph, push, and wait for CI to pass on the new head. An
+  older green result does not describe the branch that would merge.
 - **Check the graph locally after every rebase.** With `DATABASE_URL` pointed at
   local PostgreSQL and `DEBUG=True`, run
   `.venv/bin/python manage.py makemigrations --check --dry-run`. It fails with
@@ -5646,9 +5719,9 @@ so a stale green check does not catch it.
   `0295_merge_source_code_upload_and_facility_review`). Check that nobody has
   already opened the same fix, because two identical merge migrations create a
   new pair of leaves (#1833).
-- **Merge migration PRs one at a time.** When several open PRs add
-  migrations, merge one, then rebase the next onto the new `dev`, check it, and
-  let CI pass before merging it.
+- **Hand migration PRs over one at a time.** When several open PRs add
+  migrations, wait for the user to merge one, then rebase the next onto the new
+  `dev`, check it, and let CI pass before presenting it.
 
 - **Before `gh pr merge` of any PR that adds or changes a migration, re-check the
   number against `dev` as it is now.** This is a rule for agents and people

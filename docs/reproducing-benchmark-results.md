@@ -221,7 +221,7 @@ DATABASE_URL="postgresql://postgres@localhost:5433/promop_bench" SECRET_KEY=dev-
 > cache-dependent in any case. Use `--count 1000` to match the published cohort size, which
 > is what governs the ratio. **The reproducible result on Route B is the relative speedup
 > between the `PatientRecord` and raw-OMOP paths**, not the absolute millisecond figures.
-> Route A reproduces both.
+> Route A reproduces the cohort itself; its timings are subject to the same caveats.
 
 ---
 
@@ -280,33 +280,37 @@ is timed as a block, so cache state, background load and thermal drift fall on b
 | `patient_age` | `person` | completed years from `year_of_birth`, `month_of_birth`, `day_of_birth` |
 | `gender` | `person` | `gender_concept.concept_name` |
 | `disease` | `condition_occurrence` | concept name, or `condition_source_value` at concept 0, contains cancer/neoplasm/carcinoma/… |
-| `stage` | `measurement` / `observation` | R-ISS (`hko:r-iss-stage`) where the patient has one, else LOINC 21908-9 |
+| `stage` | `measurement` / `observation` | R-ISS (`hko:r-iss-stage`) before LOINC 21908-9, concept code before source value, first usable answer |
 | `ecog_performance_status` | `observation` | concept name icontains `ecog` |
 | `karnofsky_performance_score` | `observation` | concept name icontains `karnofsky` |
-| `hemoglobin_g_dl` | `measurement` | LOINC 718-7 |
+| `hemoglobin_g_dl` | `measurement` | LOINC 718-7 or 59260-0 |
 | `platelet_count_thousand_per_ul` | `measurement` | LOINC 777-3 |
 | `anc_thousand_per_ul` | `measurement` | LOINC 751-8 |
 | `wbc_count_thousand_per_ul` | `measurement` | LOINC 6690-2 |
-| `serum_creatinine_mg_dl` | `measurement` | LOINC 2160-0 or 38483-4 |
+| `serum_creatinine_mg_dl` | `measurement` | LOINC 2160-0, 38483-4 or 14682-9 |
 | `creatinine_clearance_ml_min` | `measurement` | LOINC 2164-2 |
-| `serum_calcium_mg_dl` | `measurement` | LOINC 17861-6 or 49765-1 |
+| `serum_calcium_mg_dl` | `measurement` | LOINC 17861-6, 49765-1 or 2000-8 |
 | `bilirubin_total_mg_dl` | `measurement` | LOINC 1975-2 |
 | `ast_u_l` | `measurement` | LOINC 1920-8 |
 | `alt_u_l` | `measurement` | LOINC 1742-6 |
 | `albumin_g_dl` | `measurement` | LOINC 1751-7 |
-| `her2_status` | `measurement` | LOINC 48676-1 |
-| `estrogen_receptor_status` | `measurement` | LOINC 16112-5 |
-| `progesterone_receptor_status` | `measurement` | LOINC 16113-3 |
+| `her2_status` | `measurement` | concept code LOINC 48676-1 |
+| `estrogen_receptor_status` | `measurement` | concept code LOINC 16112-5 |
+| `progesterone_receptor_status` | `measurement` | concept code LOINC 16113-3 |
 
-The raw OMOP path issues one correlated subquery per field against the
-appropriate table, and four for `stage`: R-ISS and then LOINC 21908-9, each in `measurement`
-and then `observation`. It looks for an R-ISS stage for every patient, also in a cohort that
-has none. Each subquery takes the newest row with the code as stored; it does not skip a
-blank row or one entered in error, as the derivation does. The PatientRecord path reads all 20 fields in a single
+The raw OMOP path is one statement: `patient_age` and `gender` read the
+`person` row itself, `stage` takes four correlated subqueries (R-ISS and then
+LOINC 21908-9, each in `measurement` then `observation`, also in a cohort that has
+no R-ISS), and every other field takes one. Lab codes come from the curated field
+mappings, so a run may read approved aliases beyond the codes listed, and the labs
+kept as a reported pair are converted from their stored unit. The query is not a
+second implementation of the derivation; the run reports where the two differ.
+The PatientRecord path reads all 20 fields in a single
 `.values()` call on the indexed `patient_record` table.
 
 **Example output.** Verbatim from a run against the 1,000-patient published cohort (Route A)
-with `--repeat 5`, settings loaded with `DEBUG` off:
+with `--repeat 5`, settings loaded with `DEBUG` off. The raw query has since
+gained the lab routing and unit conversion described above, so rerun it for current timings:
 
 ```
 Benchmarking 1000 patient(s), 5 repeat pass(es) per path, order interleaved (seed 2083441513)...
@@ -721,6 +725,7 @@ All "most recent" lookups order by `*_date DESC` and take the first row.
 | `diagnosis_date` | `condition_occurrence` | `condition_start_date` of the matched cancer condition; fallback: earliest `condition_start_date` for any condition |
 | `condition_clinical_status` | `condition_occurrence` | Most-recent `condition_status_concept.concept_name` or `condition_status_source_value` mapped to: active / remission / relapse / resolved |
 | `disease_slug` | — | URL-safe slug derived from `disease` field |
+| `plasma_cell_leukemia` | `condition_occurrence` | A recorded PCL diagnosis (`plasma cell leukaemia`/`leukemia`, remission and secondary included) → `True`; another recorded cancer with none → `False`; no recorded cancer → unknown (#2739) |
 
 ### Treatment lines — `_get_treatment_data`
 
@@ -791,7 +796,7 @@ same measurement row.)
 | `nodes_stage` | `measurement` / `observation` | 21906-3 (N-stage) |
 | `distant_metastasis_stage` | `measurement` / `observation` | 21901-4 (M-stage) |
 | `metastatic_status` | `observation` | concept name icontains `metastatic` |
-| `bone_only_metastasis_status` | `observation` | concept name icontains `bone only` |
+| `bone_only_metastasis_status` | `observation` / `measurement` | local concept `hko:bone-only-metastasis`, read by `_get_assertion_data` (#3068) |
 | `staging_modalities` | `observation` | concept name icontains `staging` |
 
 ### Laboratory results — `_get_laboratory_data`
@@ -804,7 +809,7 @@ by `measurement_concept.concept_code` (LOINC), then by
 
 | PatientRecord field | Primary LOINC | Alternate LOINC | Source-value alias |
 |---------------------|--------------|----------------|-------------------|
-| `hemoglobin_g_dl` | 718-7 | — | Hemoglobin [Mass/volume] in Blood |
+| `hemoglobin_g_dl` | 718-7 | 59260-0 | Hemoglobin [Mass/volume] in Blood |
 | `hematocrit_percent` | 20570-8 | 4544-3 | Hematocrit [Volume Fraction] of Blood |
 | `wbc_count_thousand_per_ul` | 6690-2 | — | Leukocytes [#/volume] in Blood · White blood cell count |
 | `rbc_million_per_ul` | 789-8 | — | Erythrocytes [#/volume] in Blood · Red blood cell count |
@@ -817,8 +822,8 @@ by `measurement_concept.concept_code` (LOINC), then by
 
 | PatientRecord field | Primary LOINC | Alternate LOINC | Source-value alias |
 |---------------------|--------------|----------------|-------------------|
-| `serum_calcium_mg_dl` | 17861-6 | 49765-1 | Calcium [Mass/volume] in Serum or Plasma · Serum Calcium · Calcium |
-| `serum_creatinine_mg_dl` | 2160-0 | 38483-4 | Creatinine [Mass/volume] in Serum or Plasma · Serum Creatinine · Creatinine |
+| `serum_calcium_mg_dl` | 17861-6 | 49765-1, 2000-8 | Calcium [Mass/volume] in Serum or Plasma · Serum Calcium · Calcium |
+| `serum_creatinine_mg_dl` | 2160-0 | 38483-4, 14682-9 | Creatinine [Mass/volume] in Serum or Plasma · Serum Creatinine · Creatinine |
 | `creatinine_clearance_ml_min` | 2164-2 | — | Creatinine Clearance |
 | `egfr_ml_min_173m2` | 62238-1 | 33914-3 | GFR/BSA pred CKD-EPI ArA |
 | `bun_mg_dl` | 3094-0 | 6299-2 | Urea nitrogen [Mass/volume] in Serum or Plasma · Blood Urea Nitrogen |
@@ -940,9 +945,9 @@ Metrics require ≥ 7 valid days (`WEARABLE_MIN_VALID_DAYS`) to be emitted.
 
 | PatientRecord field | OMOP table | LOINC |
 |---------------------|------------|-------|
-| `plasma_cell_leukemia` | `measurement` / `observation` | SNOMED 95210003 |
-| `bone_lesions` | `measurement` / `observation` | phrame-observation `hko:bone-lesions` |
-| `meets_crab` | `measurement` / `observation` | phrame-observation `hko:meets-crab-criteria`; without one, IMWG 2014 CRAB from the newest results (hemoglobin, calcium, creatinine, clearance or eGFR) and recorded bone lesions: True if any criterion is met, False only if all are assessed and unmet, else null |
+| `bone_lesions` | `measurement` / `observation` | phrame-observation `hko:number-of-bone-lesions` (a count bucket) |
+| `bone_lesion_presence` | `measurement` / `observation` | phrame-observation `hko:bone-lesions`, legacy `24646-7`, or a count |
+| `meets_crab` | `measurement` / `observation` | phrame-observation `hko:meets-crab-criteria`; without one, IMWG 2014 CRAB derived from the record's hemoglobin, calcium, creatinine, clearance or eGFR, and bone lesions |
 | `meets_slim` | — | derived from `clonal_plasma_cells`, `kappa_flc`, `lambda_flc`, `kappa_lambda_ratio`; null unless a criterion is met or both are assessed |
 
 ### CLL-specific — `_get_cll_data`
@@ -976,7 +981,7 @@ Metrics require ≥ 7 valid days (`WEARABLE_MIN_VALID_DAYS`) to be emitted.
 | PatientRecord field | OMOP table | Concept filter |
 |---------------------|------------|---------------|
 | `peripheral_neuropathy_grade` | `observation` | concept name icontains `peripheral neuropathy` |
-| `toxicity_grade` | `observation` | concept name icontains `toxicity` |
+| `toxicity_grade` | `observation` | SNOMED 446401000124104 by vocabulary and code (the CTCAE grade finding), or a concept name containing `toxicity grade`, or both `adverse event` and `grade` (#3142) |
 | `renal_adequacy_status` | `observation` | concept name icontains `renal adequacy` |
 
 ### Infection — `_get_infection_data`

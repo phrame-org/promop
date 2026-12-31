@@ -53,7 +53,7 @@ function arrange(items: Item[], saved: unknown): Item[] {
  * arrangement is kept in this browser, per section. Where the tab has a Key
  * Health Metrics strip, the same handle is dragged onto it (or Enter pressed).
  */
-export default function SortableMetricGrid({ section, children }: { section: string; children: ReactNode }) {
+export default function SortableMetricGrid({ section, children, readOnly = false }: { section: string; children: ReactNode; readOnly?: boolean }) {
   const items = Children.toArray(children).filter(isValidElement)
     .flatMap((child) => toItem(child as ReactElement) ?? []);
   const [saved, setSaved] = useState<string[] | undefined>(() => readSaved()[section]);
@@ -121,6 +121,7 @@ export default function SortableMetricGrid({ section, children }: { section: str
             over === item.name && dragging !== item.name ? 'outline outline-2 outline-offset-4 outline-teal-600' : '',
           ].join(' ').trim()}
         >
+          {!readOnly && (
           <button
             type="button"
             aria-label={`Move ${item.label}`}
@@ -148,6 +149,7 @@ export default function SortableMetricGrid({ section, children }: { section: str
           >
             <GripVertical aria-hidden="true" size={14} />
           </button>
+          )}
           {item.node}
         </div>
       ))}

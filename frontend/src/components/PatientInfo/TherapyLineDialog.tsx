@@ -1,12 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Search, X, Plus, Trash2 } from 'lucide-react';
 import {
   searchDrugConcepts, authorTherapyLine, updateTherapyLine,
   listTherapyOutcomes, type TherapyOutcomeChoice, THERAPY_INTENT_CHOICES, DISCONTINUATION_REASON_CHOICES,
   searchTherapyRegimens, listTherapyRegimens, getTherapyRegimenDetail,
   type DrugConcept, type EditableTherapyLine, type TherapyLineDrug,
+  type TherapyConnection,
 } from '@/api/therapyLines';
 import type { TherapyRegimen } from '@/types/therapy';
+import type { MrdStatus } from '@/types/patient';
+import { usePatientFormStore } from '@/federation/PatientFormContext';
+import { intentLabel, MRD_STATUS_CHOICES } from '@/api/therapyLabels';
 
 interface Props {
   personId: number;
@@ -16,12 +21,24 @@ interface Props {
   line?: EditableTherapyLine;
   /** Disease code for filtering regimens to this patient's disease. */
   diseaseCode?: string;
+  /** The record names a diagnosis the catalog does not support yet (#3098). */
+  diseaseUnsupported?: boolean;
   onClose: () => void;
   /** Receives the re-derived record so the tab updates without a refetch. */
   onAuthored: (patientInfo: Record<string, unknown>) => void;
+  /** Which connection the catalogs and the write talk through. Omitted, the
+   *  module-level clinical transport the standalone app owns. */
+  connection?: TherapyConnection;
 }
 
 type SelectedDrug = DrugConcept & TherapyLineDrug & { class_names?: string[] };
+
+function localDateString(date = new Date()): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
 
 /** Map line number to the therapy round code used by the disease-therapy-round table. */
 function lineToRound(lineNumber: number): string {
@@ -48,17 +65,22 @@ export default function TherapyLineDialog({
   defaultLineNumber,
   line,
   diseaseCode,
+  diseaseUnsupported,
   onClose,
   onAuthored,
+  connection,
 }: Props) {
+  const store = usePatientFormStore();
   const episodeId = typeof line?.episode_id === 'number' ? line.episode_id : null;
   const editing = episodeId !== null;
   const [lineNumber, setLineNumber] = useState(String(line?.line ?? defaultLineNumber));
   const [startDate, setStartDate] = useState(line?.start_date ?? '');
   const [endDate, setEndDate] = useState(line?.end_date ?? '');
   const [outcome, setOutcome] = useState(line?.outcome ?? '');
+  const initialMrdStatus = line?.mrd_status ?? '';
+  const [mrdStatus, setMrdStatus] = useState<MrdStatus>(initialMrdStatus);
   const [outcomes, setOutcomes] = useState<TherapyOutcomeChoice[]>([]);
-  const [loadingOutcomes, setLoadingOutcomes] = useState(true);
+  const [loadingOutcomes, setLoadingOutcomes] = useState(!diseaseUnsupported);
   const [outcomeError, setOutcomeError] = useState('');
   const [intent, setIntent] = useState(line?.intent ?? '');
   const [discReason, setDiscReason] = useState(line?.discontinuation_reason ?? '');
@@ -81,13 +103,29 @@ export default function TherapyLineDialog({
 
   useEffect(() => {
     let active = true;
-    listTherapyOutcomes(diseaseCode).then((items) => {
-      if (active) setOutcomes(items);
-    }).catch(() => {
-      if (active) setOutcomeError('Could not load outcomes. Close and reopen to retry.');
-    }).finally(() => { if (active) setLoadingOutcomes(false); });
+    (async () => {
+      setOutcomes([]);
+      setOutcome(line?.outcome ?? '');
+      setOutcomeError('');
+      if (diseaseUnsupported) {
+        // A named unsupported diagnosis gets no catalog, not the unscoped
+        // defaults an absent disease receives (#3098). Clear any choices
+        // loaded before the diagnosis changed while the dialog was open.
+        setLoadingOutcomes(false);
+        return;
+      }
+      setLoadingOutcomes(true);
+      try {
+        const items = await listTherapyOutcomes(diseaseCode, connection);
+        if (active) setOutcomes(items);
+      } catch {
+        if (active) setOutcomeError('Could not load outcomes. Close and reopen to retry.');
+      } finally {
+        if (active) setLoadingOutcomes(false);
+      }
+    })();
     return () => { active = false; };
-  }, [diseaseCode]);
+  }, [diseaseCode, diseaseUnsupported, connection, line?.outcome]);
 
   // Regimen picker state
   const [selectedRegimen, setSelectedRegimen] = useState<TherapyRegimen | null>(null);
@@ -133,7 +171,11 @@ export default function TherapyLineDialog({
     }
   }, [line]);
 
+  const regimenRequest = useRef(0);
+  const previousDiseaseCode = useRef(diseaseCode);
+  const previousDiseaseUnsupported = useRef(!!diseaseUnsupported);
   const loadAvailableRegimens = useCallback(async (disease: string, r: string) => {
+    const request = ++regimenRequest.current;
     // Only clear a previously-selected regimen when the round changes after
     // the initial restore has already run. Avoids a flash-of-null on first load.
     if (initialRegimenRestored.current) {
@@ -141,29 +183,46 @@ export default function TherapyLineDialog({
     }
     setLoadingAvailable(true);
     try {
-      const regimens = await listTherapyRegimens(disease, r);
+      const regimens = await listTherapyRegimens(disease, r, connection);
+      if (request !== regimenRequest.current) return;
       setAvailableRegimens(regimens);
       restoreLineRegimen(regimens);
     } catch {
+      if (request !== regimenRequest.current) return;
       setAvailableRegimens([]);
       // Still restore on error so the clinician sees the current regimen value.
       restoreLineRegimen([]);
     } finally {
-      setLoadingAvailable(false);
+      if (request === regimenRequest.current) setLoadingAvailable(false);
     }
-  }, [restoreLineRegimen]);
+  }, [restoreLineRegimen, connection]);
 
   useEffect(() => {
     (async () => {
+      const changed = previousDiseaseCode.current !== diseaseCode
+        || previousDiseaseUnsupported.current !== !!diseaseUnsupported;
+      previousDiseaseCode.current = diseaseCode;
+      previousDiseaseUnsupported.current = !!diseaseUnsupported;
+      if (changed) {
+        setSelectedRegimen(null);
+        setAvailableRegimens([]);
+      }
+      if (diseaseUnsupported) {
+        regimenRequest.current += 1;
+        setLoadingAvailable(false);
+        restoreLineRegimen([]);
+        return;
+      }
       if (!diseaseCode) {
         // No disease code — still restore the regimen if editing.
-        await Promise.resolve();
+        regimenRequest.current += 1;
+        setLoadingAvailable(false);
         restoreLineRegimen([]);
         return;
       }
       await loadAvailableRegimens(diseaseCode, round);
     })();
-  }, [diseaseCode, round, loadAvailableRegimens, restoreLineRegimen]);
+  }, [diseaseCode, diseaseUnsupported, round, loadAvailableRegimens, restoreLineRegimen]);
 
   const doRegimenSearch = useCallback(async (q: string) => {
     if (q.trim().length < 2) {
@@ -173,13 +232,13 @@ export default function TherapyLineDialog({
     setRegimenSearching(true);
     try {
       // In search mode, search all regimens (no disease/round filter).
-      setRegimenResults(await searchTherapyRegimens(q));
+      setRegimenResults(await searchTherapyRegimens(q, undefined, undefined, connection));
     } catch {
       setRegimenResults([]);
     } finally {
       setRegimenSearching(false);
     }
-  }, []);
+  }, [connection]);
 
   const selectRegimen = useCallback(async (regimen: TherapyRegimen) => {
     setRegimenQuery('');
@@ -187,7 +246,7 @@ export default function TherapyLineDialog({
     setSelectedRegimen(regimen);
     setLoadingRegimen(true);
     try {
-      const detail = await getTherapyRegimenDetail(regimen.code);
+      const detail = await getTherapyRegimenDetail(regimen.code, connection);
       // Map components to DrugConcept entries for the drug list
       const componentDrugs: SelectedDrug[] = (detail.components ?? [])
         .filter((c) => c.concept_id)
@@ -206,7 +265,7 @@ export default function TherapyLineDialog({
     } finally {
       setLoadingRegimen(false);
     }
-  }, []);
+  }, [connection]);
 
   // Clearing the regimen dissociates the label but keeps any drugs the user
   // may have added or modified — a clinician selecting a regimen to pre-fill
@@ -225,13 +284,13 @@ export default function TherapyLineDialog({
     }
     setSearching(true);
     try {
-      setResults(await searchDrugConcepts(q));
+      setResults(await searchDrugConcepts(q, connection));
     } catch {
       setResults([]);
     } finally {
       setSearching(false);
     }
-  }, []);
+  }, [connection]);
 
   useEffect(() => {
     if (debounceRef.current) clearTimeout(debounceRef.current);
@@ -271,7 +330,7 @@ export default function TherapyLineDialog({
       setError('A drug administration needs its actual start date. Restore it or remove the incorrect entry.');
       return;
     }
-    const today = new Date().toISOString().slice(0, 10);
+    const today = localDateString();
     if (drugs.some((drug) => drug.start_date && drug.start_date > today)) {
       setError('A future drug administration is planned, not received treatment.');
       return;
@@ -285,6 +344,9 @@ export default function TherapyLineDialog({
         start_date: startDate || null,
         end_date: endDate || null,
         outcome: outcome || null,
+        ...(!editing || mrdStatus !== initialMrdStatus
+          ? { mrd_status: mrdStatus || null }
+          : {}),
         intent: intent || null,
         discontinuation_reason: discReason || null,
         progression_date: progressionDate || null,
@@ -299,14 +361,17 @@ export default function TherapyLineDialog({
               ? d.source_value : (d.source_value || d.concept_name).slice(0, 50),
             ...(d.start_date !== undefined ? { start_date: d.start_date } : {}),
             ...(d.end_date !== undefined ? { end_date: d.end_date } : {}),
-            ...(d.maintenance ? { maintenance: true } : {}),
+            ...(d.maintenance !== undefined ? { maintenance: d.maintenance } : {}),
           }))
           : [],
         ...(knownComposition ? {} : { composition_unknown: true }),
       };
+      // Keep the hold through `onAuthored`: the host reload and notification
+      // start there, and the dialog may be unmounted by the time they land.
+      store?.beginBypassWrite();
       const result = episodeId !== null
-        ? await updateTherapyLine(episodeId, payload)
-        : await authorTherapyLine(payload);
+        ? await updateTherapyLine(episodeId, payload, connection)
+        : await authorTherapyLine(payload, connection);
       onAuthored(result.patient_info);
       onClose();
     } catch (err: unknown) {
@@ -328,12 +393,17 @@ export default function TherapyLineDialog({
         }
       }
       setError(detail);
+      store?.failBypassWrite(detail);
     } finally {
+      store?.endBypassWrite();
       setSaving(false);
     }
   };
 
-  return (
+  // Portal to the body: a host may mount this inside a dialog positioned with a
+  // CSS `transform`, which becomes the containing block for `position: fixed` and
+  // would clip the editor to the host modal's box.
+  return createPortal((
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
       role="dialog"
@@ -370,7 +440,10 @@ export default function TherapyLineDialog({
           <label className="text-sm">
             <span className="mb-1 block font-medium">Outcome</span>
             <select
-              disabled={loadingOutcomes || !!outcomeError}
+              disabled={
+                loadingOutcomes || !!outcomeError
+                || (!!diseaseUnsupported && !(editing && outcome))
+              }
               value={outcome} onChange={(e) => setOutcome(e.target.value)}
               className="w-full rounded-md border border-input px-2 py-1.5 text-sm"
             >
@@ -378,6 +451,26 @@ export default function TherapyLineDialog({
               {outcome && !outcomes.some((o) => o.value === outcome) && <option value={outcome}>{outcome}</option>}
               {outcomes.map((o) => (
                 <option key={o.value} value={o.value}>{o.label}</option>
+              ))}
+            </select>
+            {diseaseUnsupported && (
+              <span className="mt-1 block text-xs text-muted-foreground">
+                No disease-specific outcomes are available for this diagnosis yet.
+              </span>
+            )}
+          </label>
+          <label className="text-sm">
+            <span className="mb-1 block font-medium">MRD status</span>
+            <select
+              value={mrdStatus}
+              onChange={(e) => setMrdStatus(e.target.value as MrdStatus)}
+              className="w-full rounded-md border border-input px-2 py-1.5 text-sm"
+            >
+              {mrdStatus && !MRD_STATUS_CHOICES.some(
+                (choice) => choice.value === mrdStatus,
+              ) && <option value={mrdStatus}>{mrdStatus}</option>}
+              {MRD_STATUS_CHOICES.map((choice) => (
+                <option key={choice.value} value={choice.value}>{choice.label}</option>
               ))}
             </select>
           </label>
@@ -404,6 +497,14 @@ export default function TherapyLineDialog({
               className="w-full rounded-md border border-input px-2 py-1.5 text-sm"
             >
               <option value="">—</option>
+              {/* A stored token the reviewed list does not know must stay
+                  visible and keep its value; otherwise the select shows no
+                  answer and an untouched save would drop it (#2634 review). */}
+              {intentLabel(intent) && !THERAPY_INTENT_CHOICES.some(
+                (o) => o.value.toLowerCase() === intent.toLowerCase(),
+              ) && (
+                <option value={intent}>{intentLabel(intent)}</option>
+              )}
               {THERAPY_INTENT_CHOICES.map((o) => (
                 <option key={o.value} value={o.value}>{o.label}</option>
               ))}
@@ -426,7 +527,7 @@ export default function TherapyLineDialog({
             <input
               type="date" value={progressionDate}
               onChange={(e) => setProgressionDate(e.target.value)}
-              max={new Date().toISOString().split('T')[0]}
+              max={localDateString()}
               className="w-full rounded-md border border-input px-2 py-1.5 text-sm"
             />
           </label>
@@ -440,7 +541,7 @@ export default function TherapyLineDialog({
                 {selectedRegimen.title}
                 {selectedRegimen.concept_id && (
                   <span className="ml-2 text-xs text-muted-foreground">
-                    HemOnc {selectedRegimen.concept_id}
+                    OMOP {selectedRegimen.concept_id}
                   </span>
                 )}
               </span>
@@ -533,7 +634,9 @@ export default function TherapyLineDialog({
                   <p className="text-xs text-muted-foreground mb-1.5">
                     {diseaseCode
                       ? 'No regimens found for this disease and line.'
-                      : 'No disease identified — search by name instead.'}
+                      : diseaseUnsupported
+                        ? 'No disease-specific regimens are available for this diagnosis yet. Search all regimens instead.'
+                        : 'No disease identified — search by name instead.'}
                   </p>
                   <button
                     type="button"
@@ -689,5 +792,5 @@ export default function TherapyLineDialog({
         </div>
       </div>
     </div>
-  );
+  ), document.body);
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { useWritableFields, invalidateWritableFieldsCache } from '@/hooks/useWritableFields';
 import {
@@ -11,6 +11,9 @@ import Section from '../Section';
 import TherapyLineDialog from '../TherapyLineDialog';
 import SupportiveTherapyDialog from '../SupportiveTherapyDialog';
 import type { SupportiveTherapyCourse } from '@/api/supportiveTherapies';
+import { usePatientFormStore } from '@/federation/PatientFormContext';
+import { diseaseToDiseaseCode, isNamedDisease, isOtherDisease, lastRecordedTherapyLine, plannedTherapyRound } from '@/api/therapyContext';
+import { intentLabel, mrdStatusLabel, valueLabel } from '@/api/therapyLabels';
 
 interface Props {
   formData: Record<string, unknown>;
@@ -35,34 +38,8 @@ type TherapyDialogState =
  * both map to diseaseType='lymphoma' but have different Disease codes.
  * Falls back to the broader diseaseType when the raw string is absent.
  */
-function diseaseToDiseaseCode(
-  disease: unknown,
-  diseaseType: Props['diseaseType'],
-): string | undefined {
-  // Try the raw disease string first for finer discrimination (MCL vs FL).
-  if (typeof disease === 'string') {
-    const d = disease.toLowerCase();
-    if (['c3242', 'c3209', 'c9335', 'c2987', 'mcl', 'dlbcl'].includes(d)) return disease.toUpperCase();
-    if (d.includes('mantle')) return 'MCL';
-    if (d.includes('follicular')) return 'C3209';
-    if (d.includes('myeloma') || d === 'mm') return 'C3242';
-    if (d.includes('cll') || d.includes('chronic lymphocytic') || d.includes('chronic lymphoid')) return 'C2987';
-    if (d.includes('breast')) return 'C9335';
-    if (d.includes('diffuse large b-cell') || d.includes('dlbcl')) return 'DLBCL';
-  }
-  // Fall back to the type-safe diseaseType prop.
-  // 'lymphoma' is intentionally omitted — it groups MCL and FL, and picking
-  // one code would show the wrong regimens for the other. Without a raw
-  // disease string the picker falls back to "search all regimens".
-  const TYPE_TO_CODE: Record<string, string> = {
-    myeloma: 'C3242',
-    cll: 'C2987',
-    breast: 'C9335',
-  };
-  return TYPE_TO_CODE[diseaseType];
-}
-
 export default function TreatmentTab({ formData, onChange, diseaseType, onRecordRefreshed, readOnly = false }: Props) {
+  const formStore = usePatientFormStore();
   // person_id rides in the record the tab already receives, so neither the
   // descriptor nor authoring needs an extra prop threaded through both hosts.
   const personId = Number(formData?.person_id ?? formData?.person ?? 0) || null;
@@ -76,6 +53,7 @@ export default function TreatmentTab({ formData, onChange, diseaseType, onRecord
   // Until confirmed, the recorded line count is a lower bound; the confirmation
   // is the patient's statement that the list is complete (#1924).
   const historyComplete = formData?.therapy_history_complete === true;
+  const historyId = useId();
   const [confirmingHistory, setConfirmingHistory] = useState(false);
   const [historyError, setHistoryError] = useState('');
 
@@ -83,13 +61,16 @@ export default function TreatmentTab({ formData, onChange, diseaseType, onRecord
     if (personId === null) return;
     setHistoryError('');
     setConfirmingHistory(true);
+    formStore?.beginBypassWrite();
     try {
       const result = await setTherapyHistoryCompleteness(personId, complete);
       invalidateWritableFieldsCache();
       onRecordRefreshed?.(result.patient_info);
     } catch {
       setHistoryError('Could not save the confirmation. Reopen this tab to retry.');
+      formStore?.failBypassWrite('Could not save the treatment-history confirmation.');
     } finally {
+      formStore?.endBypassWrite();
       setConfirmingHistory(false);
     }
   };
@@ -102,13 +83,16 @@ export default function TreatmentTab({ formData, onChange, diseaseType, onRecord
     if (!window.confirm(`Remove ${label} from the treatment history? This records that the line did not happen.`)) return;
     setRetractError('');
     setRetracting(line.episode_id);
+    formStore?.beginBypassWrite();
     try {
       const result = await retractTherapyLine(line.episode_id);
       invalidateWritableFieldsCache();
       onRecordRefreshed?.(result.patient_info);
     } catch {
       setRetractError('Could not remove the line. Reopen this tab to retry.');
+      formStore?.failBypassWrite('Could not remove the therapy line.');
     } finally {
+      formStore?.endBypassWrite();
       setRetracting(null);
     }
   };
@@ -127,22 +111,32 @@ export default function TreatmentTab({ formData, onChange, diseaseType, onRecord
     />
   );
 
-  const linesCount = (() => {
-    const v = String(formData?.therapy_lines_count ?? '');
-    if (v === '3+') return 3;
-    return parseInt(v) || 0;
-  })();
-
   const therapyLines = Array.isArray(formData?.lines_of_therapy)
     ? (formData.lines_of_therapy as EditableTherapyLine[])
     : [];
 
   // Planned therapy regimen picker: load regimens for the patient's disease + next line.
-  const diseaseCode = diseaseToDiseaseCode(formData?.disease, diseaseType);
-  const nextLine = Math.max(linesCount, ...therapyLines.map((line) => line.line)) + 1;
-  const nextRound = nextLine === 1 ? 'first_line_therapy'
-    : nextLine === 2 ? 'second_line_therapy'
-    : 'later_line_therapy';
+  const diseaseCode = diseaseToDiseaseCode(
+    formData?.disease, diseaseType,
+    formData?.disease_catalog_code as string | null | undefined,
+    formData?.disease_catalog_for as string | null | undefined);
+  // A named diagnosis with no catalog is not "no disease": it is unsupported.
+  // Blank and the `Other` sentinel name no diagnosis; `Other` has no
+  // disease-specific regimens but keeps the default outcomes.
+  const isOther = isOtherDisease(formData?.disease);
+  const namedDisease = isNamedDisease(formData?.disease);
+  const diseaseUnsupported = namedDisease && !diseaseCode;
+  const noDiseaseSpecificCatalog = diseaseUnsupported || isOther;
+  // The authoring dialog counts the lines the record actually carries, not the
+  // derived `therapy_lines_count`: an imported patient can have a non-zero
+  // count with no line rows to edit, and Math.max(count, ...[]) then opened
+  // "Record a line" at 2 when nothing had been recorded (#1969 follow-up).
+  const authoringLine = lastRecordedTherapyLine(therapyLines) + 1;
+  // The planned-regimen catalog still uses the derived count: a count of 1
+  // means one line has already been given, so the next planned round is
+  // second-line even when the imported line rows are not readable here. The
+  // federated store asks the same question through the same helper.
+  const nextRound = plannedTherapyRound(formData?.therapy_lines_count, therapyLines);
   const [plannedRegimens, setPlannedRegimens] = useState<TherapyRegimen[]>([]);
   const [loadingPlanned, setLoadingPlanned] = useState(false);
 
@@ -194,22 +188,25 @@ export default function TreatmentTab({ formData, onChange, diseaseType, onRecord
                       {line.composition_known === false
                         ? (line.regimen && line.regimen !== 'Unknown' ? line.regimen : 'Drugs unknown')
                         : (line.regimen || 'Unnamed regimen')}
-                      {line.intent && (
-                        <span className="ml-2 font-normal text-portal-text-secondary">
-                          {line.intent}
+                      {valueLabel(line.outcome) && (
+                        <span className="ml-2 inline-block rounded bg-muted px-1.5 py-0.5 text-xs font-normal">
+                          {valueLabel(line.outcome)}
                         </span>
                       )}
-                      {line.outcome && (
+                      {mrdStatusLabel(line.mrd_status) && (
                         <span className="ml-2 inline-block rounded bg-muted px-1.5 py-0.5 text-xs font-normal">
-                          {line.outcome}
+                          MRD: {mrdStatusLabel(line.mrd_status)}
                         </span>
                       )}
                     </p>
                     <p className="truncate text-xs text-portal-text-secondary">
+                      {intentLabel(line.intent) && (
+                        <span className="mr-2">Intent: {intentLabel(line.intent)}</span>
+                      )}
                       {line.start_date || 'No start date'}
                       {line.end_date ? ` to ${line.end_date}` : ' to present'}
-                      {line.discontinuation_reason && (
-                        <span className="ml-2">Reason: {line.discontinuation_reason}</span>
+                      {valueLabel(line.discontinuation_reason) && (
+                        <span className="ml-2">Reason: {valueLabel(line.discontinuation_reason)}</span>
                       )}
                       {line.progression_date && (
                         <span className="ml-2">Progressed: {line.progression_date}</span>
@@ -253,9 +250,10 @@ export default function TreatmentTab({ formData, onChange, diseaseType, onRecord
       {dialogState && personId !== null && (
         <TherapyLineDialog
           personId={personId}
-          defaultLineNumber={nextLine}
+          defaultLineNumber={authoringLine}
           line={dialogState.mode === 'edit' ? dialogState.line : undefined}
-          diseaseCode={diseaseToDiseaseCode(formData?.disease, diseaseType)}
+          diseaseCode={diseaseCode}
+          diseaseUnsupported={diseaseUnsupported}
           onClose={() => setDialogState(null)}
           onAuthored={(info) => {
             invalidateWritableFieldsCache(personId);
@@ -271,12 +269,15 @@ export default function TreatmentTab({ formData, onChange, diseaseType, onRecord
             checked={historyComplete}
             disabled={readOnly || confirmingHistory || personId === null}
             onChange={(e) => void setHistoryComplete(e.target.checked)}
-            aria-label="Treatment history is complete"
+            // Named by the visible sentence, not a differently worded
+            // aria-label (WCAG 2.5.3); the hint is a description.
+            aria-labelledby={`${historyId}-label`}
+            aria-describedby={`${historyId}-hint`}
             className="mt-0.5"
           />
           <span>
-            <span className="font-medium">This is my complete treatment history</span>
-            <span className="mt-0.5 block text-xs text-muted-foreground">
+            <span id={`${historyId}-label`} className="font-medium">This is my complete treatment history</span>
+            <span id={`${historyId}-hint`} className="mt-0.5 block text-xs text-muted-foreground">
               Until you confirm this, the number of prior lines is treated as a minimum
               rather than an exact count.
             </span>
@@ -302,21 +303,23 @@ export default function TreatmentTab({ formData, onChange, diseaseType, onRecord
         {supportiveCourses.length > 0 ? <ul className="divide-y divide-border rounded-md border border-border">
           {supportiveCourses.map((course) => <li key={course.id} className="flex items-center gap-3 px-3 py-2 text-sm">
             <div className="flex-1">
-              <p className="font-medium">{course.regimen_title}{course.intent && <span className="ml-2 font-normal">{course.intent}</span>}</p>
-              <p className="text-xs text-muted-foreground">{course.start_date || 'No start date'} to {course.end_date || 'present'}{course.discontinuation_reason && ` · Reason: ${course.discontinuation_reason}`}</p>
+              <p className="font-medium">{course.regimen_title}</p>
+              <p className="text-xs text-muted-foreground">{course.start_date || 'No start date'} to {course.end_date || 'present'}{intentLabel(course.intent) && ` · Intent: ${intentLabel(course.intent)}`}{valueLabel(course.discontinuation_reason) && ` · Reason: ${valueLabel(course.discontinuation_reason)}`}</p>
             </div>
             {!readOnly && <button type="button" aria-label={`Edit ${course.regimen_title}`} onClick={() => setSupportiveDialog({ course })} className="rounded-md border px-2.5 py-1.5">Edit</button>}
           </li>)}
         </ul> : <p className="text-sm text-muted-foreground">{String(formData.supportive_therapies || 'No supportive therapies recorded.')}</p>}
       </Section>
       {supportiveDialog && personId !== null && !readOnly && <SupportiveTherapyDialog
-        personId={personId} diseaseCode={diseaseCode} course={supportiveDialog.course}
+        personId={personId} diseaseCode={diseaseCode} diseaseUnsupported={noDiseaseSpecificCatalog} course={supportiveDialog.course}
         onClose={() => setSupportiveDialog(null)} onSaved={(info) => onRecordRefreshed?.(info)}
       />}
 
       <Section title="Planned Therapies">
         <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
           <div className="sm:col-span-2">
+            {formStore ? <ClinicalField label="Planned Therapies" name="planned_therapies" type="multiselect"
+              value={formData.planned_therapies} onChange={onChange} /> : <>
             <label htmlFor="planned_therapies" className="mb-1 block text-sm font-medium">Planned Therapies</label>
             <select id="planned_therapies" value={plannedValue}
               disabled={loadingPlanned || !diseaseCode || !!plannedError || !descriptors.planned_therapies?.writable}
@@ -327,8 +330,11 @@ export default function TreatmentTab({ formData, onChange, diseaseType, onRecord
               {plannedRegimens.map((r) => <option key={r.code} value={r.title}>{r.title}</option>)}
             </select>
             {plannedError && <p role="alert" className="text-sm text-red-700">{plannedError}</p>}
-            {!diseaseCode && <p className="text-xs text-muted-foreground">Select a disease to see available therapies.</p>}
+            {!diseaseCode && (noDiseaseSpecificCatalog
+              ? <p className="text-xs text-muted-foreground">No disease-specific planned therapies are available for this diagnosis yet.</p>
+              : <p className="text-xs text-muted-foreground">Select a disease to see available therapies.</p>)}
             {diseaseCode && !loadingPlanned && !plannedError && plannedRegimens.length === 0 && <p className="text-xs text-muted-foreground">No regimens are available for the next line.</p>}
+            </>}
 
           </div>
         </div>

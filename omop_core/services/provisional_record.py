@@ -75,9 +75,16 @@ logger = logging.getLogger(__name__)
 
 def _failure(person_id, exc):
     """A swallowed failure by type, place and SQLSTATE: never its message or
-    traceback, which for a constraint violation quote the patient's row (#2954)."""
-    from omop_core.services.rederivation_preview import describe_failure, failure_detail
-    return failure_detail(describe_failure(person_id, exc))
+    traceback, which for a constraint violation quote the patient's row (#2954).
+
+    A diagnostic must never break the pass it reports on, so a failure here
+    falls back to the exception's type.
+    """
+    try:
+        from omop_core.services.rederivation_preview import describe_failure, failure_detail
+        return failure_detail(describe_failure(person_id, exc))
+    except Exception:  # noqa: BLE001 -- a diagnostic must never break the pass it reports on
+        return f'error={type(exc).__name__}'
 
 
 # Finding which source codes decide a field re-reads the provisional rows once
@@ -97,16 +104,28 @@ def _confidence_names() -> frozenset[str]:
 
 def _view(snapshot, measurements, observations, lab_routing_cache=None):
     """A snapshot of only the given provisional rows, readable by the real extractors."""
+    from omop_core.services.omop_projection import CLEAR_VALUE
     from omop_core.services.patient_record_service import _code_source_indexes
     meas_by_code, meas_by_source, obs_by_code, obs_by_source = _code_source_indexes(
         measurements, observations)
+    # A real clear still outranks an older proposal, even under another source
+    # key: the assertion reader compares rows across keys, so the clear must be
+    # present in the view. Approved answers are not; only their tombstones are.
+    assertion_rows = list(measurements) + list(observations) + [
+        row for row in (snapshot.assertion_rows or ())
+        if row.value_source_value == CLEAR_VALUE
+    ]
     return dataclasses.replace(
         snapshot,
         measurements=measurements, observations=observations,
         conditions=snapshot.provisional_conditions,
         drug_exposures=snapshot.provisional_drug_exposures,
         procedures=snapshot.provisional_procedures,
-        death=None, death_date_assertion=None, cancer_detail_rows=[],
+        death=None, death_date_assertion=None,
+        # The provisional rows (including a proposed clear) and the real
+        # clear tombstones are the only assertion rows this view may read.
+        assertion_rows=assertion_rows,
+        cancer_detail_rows=[],
         cytogenetic_observations=[], breast_measurements=[], clinical_input_observations=[],
         meas_by_code=meas_by_code, meas_by_source=meas_by_source,
         obs_by_code=obs_by_code, obs_by_source=obs_by_source,
@@ -115,6 +134,8 @@ def _view(snapshot, measurements, observations, lab_routing_cache=None):
         # shared by the re-reads below, which only ever drop rows from it.
         lab_routing_cache={} if lab_routing_cache is None else lab_routing_cache,
         genomics_cache={},
+        slim_components_cache={},
+        toxicity_grade_cache={},
     )
 
 
@@ -399,6 +420,13 @@ def _after_clears(snapshot, provisional_rows, target):
     model = Measurement if target == 'measurement' else Observation
     date_field, id_field = f'{target}_date', f'{target}_id'
     raw = [row for row in snapshot.cancer_detail_rows if isinstance(row, model)]
+    from omop_core.services.patient_record_service import (
+        _toxicity_clear_hides_row, _toxicity_grade_clear,
+    )
+    clear = _toxicity_grade_clear(snapshot)
+    if clear is not None:
+        provisional_rows = [row for row in provisional_rows
+                            if not _toxicity_clear_hides_row(clear, row)]
     merged = sorted(raw + list(provisional_rows),
                     key=lambda row: (getattr(row, date_field), getattr(row, id_field)), reverse=True)
     visible = {id(row) for row in without_cleared_history(merged, target)}
@@ -834,6 +862,10 @@ REJECTION_FOLLOWERS = {
     'diagnosis_date': ('diagnosis_date_precision',),
     'sct_date': ('sct_date_precision',),
     'dlbcl_transformation_date': ('dlbcl_transformation_date_precision',),
+    # The ECOG day belongs to the score's fact (#2996) and is read-only since
+    # #3013: rejecting the score must take the day with it, or the day stays
+    # proposed with no way to clear it and no longer blocks the attestation.
+    'ecog_performance_status': ('ecog_assessment_date',),
 }
 
 _PRECISION = '_precision'
@@ -1107,13 +1139,20 @@ def _is_rejection(field, value) -> bool:
 
 def read_only_fields(names=None) -> set[str]:
     """The columns a curator made read-only (an approved ``FieldConceptMapping.read_only``):
-    the editor drops a write to one, and a reader offers no rejection of it. Of *names*
-    when given, else all of them."""
+    the editor drops a write to one, and a reader offers no rejection of it. A lab
+    result's lock covers its reported value, unit and canonical value alike. Of *names*
+    when given, else all of them. A second API name for a column (``refractory_status``)
+    is locked with it, whichever of the two the curator named."""
     from omop_core.models import FieldConceptMapping
-    rows = FieldConceptMapping.objects.filter(read_only=True, status='approved')
-    if names is not None:
-        rows = rows.filter(field_name__in=list(names))
-    return set(rows.values_list('field_name', flat=True))
+    from omop_core.services.source_pair_dates import with_paired_fields
+    from omop_core.services.write_descriptor import _SERIALIZER_ALIASES
+    locked = with_paired_fields(
+        FieldConceptMapping.objects.filter(read_only=True, status='approved')
+        .values_list('field_name', flat=True))
+    for alias, column in _SERIALIZER_ALIASES.items():
+        if locked & {alias, column}:
+            locked |= {alias, column}
+    return locked if names is None else locked & set(names)
 
 
 def rejectable(fields, read_only=None) -> list[str]:
@@ -1363,7 +1402,8 @@ def _settle_computed(record, provisional, confidence, edited) -> list[str]:
 NEVER_OVERLAID = frozenset({
     'date_of_birth', 'date_of_birth_precision', 'age', 'patient_age', 'death_date',
     'country', 'region', 'city', 'postal_code', 'longitude', 'latitude', 'patient_name', 'name',
-    'email', 'phone_number', 'race', 'ethnicity', 'insurance_type', 'facility_name', 'validated_by',
+    'email', 'phone_number', 'race', 'race_other_detail', 'ethnicity',
+    'insurance_type', 'facility_name', 'validated_by',
     'suppress_demographics_for_others', 'consent_capability',
 })
 

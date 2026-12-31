@@ -351,22 +351,45 @@ _MANUAL_ENTRIES: dict[str, FieldProvenance] = {
 
     # --- MM-specific fields ---
     "plasma_cell_leukemia": FieldProvenance(
-        omop_table="Measurement,Observation",
-        lookup_strategy="snomed",
+        omop_table="ConditionOccurrence",
+        lookup_strategy="condition",
         concept_codes=["95210003"],
-        source_values=["95210003"],
-        extractor="_get_mm_specific_data",
-        selection_rule="latest",
-        description="Plasma cell leukemia by SNOMED 95210003",
+        concept_name_patterns=["plasma cell leuk"],
+        extractor="_get_disease_data",
+        selection_rule="boolean",
+        description=(
+            "A recorded plasma cell leukemia diagnosis (#2739). A PCL "
+            "diagnosis, in remission or secondary, is True; another recorded "
+            "cancer with no PCL diagnosis is False; no recorded cancer is "
+            "unknown. LOINC 47082-2 is a marrow plasma-cell count and is not "
+            "read."
+        ),
     ),
     "bone_lesions": FieldProvenance(
         omop_table="Measurement,Observation",
         lookup_strategy="source_value",
-        concept_codes=["hko:bone-lesions"],
-        source_values=["hko:bone-lesions"],
+        concept_codes=["hko:number-of-bone-lesions"],
+        source_values=["hko:number-of-bone-lesions"],
         extractor="_get_mm_specific_data",
         selection_rule="latest",
-        description="Bone lesions by HealthKey hko:bone-lesions",
+        description=(
+            "Bone-lesion count bucket (1/2/more than 2) from the local count "
+            "concept. A presence-only fact answers bone_lesion_presence instead "
+            "(#3076)."
+        ),
+    ),
+    "bone_lesion_presence": FieldProvenance(
+        omop_table="Measurement,Observation",
+        lookup_strategy="source_value",
+        concept_codes=["hko:number-of-bone-lesions", "hko:bone-lesions", "24646-7"],
+        source_values=["hko:number-of-bone-lesions", "hko:bone-lesions", "24646-7"],
+        extractor="_get_mm_specific_data",
+        selection_rule="latest",
+        description=(
+            "Whether a bone lesion is present: a count fact when one answers "
+            "(see bone_lesions), otherwise a presence-only hko:bone-lesions fact "
+            "(24646-7 before migration 0385) (#3076)."
+        ),
     ),
 
     # --- Lymphoma-specific fields ---
@@ -435,6 +458,21 @@ _MANUAL_ENTRIES: dict[str, FieldProvenance] = {
         selection_rule="all",
         description="All ProcedureOccurrence rows for the patient",
     ),
+    "bone_imaging_result": FieldProvenance(
+        omop_table="ProcedureOccurrence",
+        lookup_strategy="snomed",
+        concept_codes=["1343575007"],
+        extractor="_get_performed_procedure_data",
+        selection_rule="boolean",
+        description=(
+            "True when a performed ProcedureOccurrence (not entered in error, "
+            "not dated in the future -- except the answer's own row, source value "
+            "patient-record:bone_imaging_result, which states the imaging happened "
+            "rather than scheduling it, #3184) is a descendant of SNOMED "
+            "1343575007 (Imaging of skeletal system). No such procedure leaves it "
+            "unknown; only the patient's answer can make it No (#3066)."
+        ),
+    ),
 
     # --- SCT ---
     "stem_cell_transplant_history": FieldProvenance(
@@ -496,7 +534,10 @@ _MANUAL_ENTRIES: dict[str, FieldProvenance] = {
         lookup_strategy="composite",
         extractor="_compute_derived_fields",
         selection_rule="composite",
-        description="HR+ if ER+ or PR+; HR- if both negative",
+        description=(
+            "Derived from ER/PR: HR+ if either is positive; HR+ with high/low "
+            "expression carries the expression tier; HR- if both negative"
+        ),
         constituent_fields=["estrogen_receptor_status", "progesterone_receptor_status"],
     ),
     "metastatic_status": FieldProvenance(
@@ -533,40 +574,25 @@ _MANUAL_ENTRIES: dict[str, FieldProvenance] = {
         description="IMWG measurable disease based on M-spike, FLC ratio",
         constituent_fields=[
             "monoclonal_protein_serum", "monoclonal_protein_urine",
-            "kappa_flc", "lambda_flc",
-        ],
-    ),
-    "measurable_disease_iwcll": FieldProvenance(
-        omop_table="Observation",
-        lookup_strategy="composite",
-        extractor="_compute_derived_fields",
-        selection_rule="composite",
-        description="iwCLL measurable disease based on ALC, node size, spleen, liver",
-        constituent_fields=[
-            "alc_thousand_per_ul", "largest_lymph_node_size",
-            "splenomegaly", "hepatomegaly",
+            "kappa_flc", "lambda_flc", "kappa_lambda_ratio",
         ],
     ),
     "meets_crab": FieldProvenance(
         omop_table="Measurement,Observation,ConditionOccurrence",
         lookup_strategy="composite",
-        extractor="_get_mm_specific_data",
+        extractor="derive_meets_crab",
         selection_rule="composite",
         description=(
-            "A stated CRAB assertion, else IMWG 2014 CRAB from the newest dated "
-            "result of each criterion. True if any is met: calcium > 11 mg/dL "
-            "(2.75 mmol/L) or > 1 mg/dL (0.25 mmol/L) above ULN; creatinine "
-            "clearance or eGFR < 40 mL/min, or serum creatinine > 2 mg/dL "
-            "(177 umol/L); hemoglobin < 10 g/dL or > 2 g/dL below LLN; or recorded "
-            "bone lesions. False only if calcium, renal function and hemoglobin "
-            "each have a readable result that does not meet it and bone lesions "
-            "are recorded absent; otherwise null. Attribution to the plasma cell "
-            "disorder and the lesion count are not assessed."
+            "Composite CRAB criteria from the record's canonical inputs (IMWG 2014): "
+            "hemoglobin < 10 g/dL or > 2 g/dL below its own LLN, calcium > 11 mg/dL "
+            "or > 1 mg/dL above its own ULN, a renal OR — clearance < 40 mL/min, "
+            "else eGFR < 40 when no clearance is recorded, or creatinine > 2 mg/dL — "
+            "and bone lesions; an explicit hko:meets-crab-criteria fact wins on refresh (#2520, #3101)"
         ),
         constituent_fields=[
-            "serum_calcium_mg_dl", "serum_creatinine_mg_dl",
-            "creatinine_clearance_ml_min", "egfr_ml_min_173m2",
-            "hemoglobin_g_dl", "bone_lesions",
+            "serum_calcium_mg_dl", "creatinine_clearance_ml_min",
+            "egfr_ml_min_173m2", "serum_creatinine_mg_dl", "hemoglobin_g_dl",
+            "bone_lesions", "bone_lesion_presence",
         ],
     ),
     "meets_slim": FieldProvenance(

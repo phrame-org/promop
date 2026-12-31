@@ -83,7 +83,8 @@ def custom_field(name='frailty_index', **kwargs):
 # ── The seed and the model ────────────────────────────────────────────────
 
 def test_the_seed_writes_each_diseases_tab_fields_and_a_replay_adds_nothing():
-    assert sizes() == {'BC': 27, 'CLL': 21, 'MM': 19, 'FL': 13, 'MCL': 8}
+    # 0347's rows plus the fields cb-v2's tabs add (0383).
+    assert sizes() == {'BC': 31, 'CLL': 21, 'MM': 26, 'FL': 13, 'MCL': 8}
     assert disease_profiles.extension_fields('MCL') == set(disease_profiles.SEED_DISEASE_FIELDS['MCL'])
     assert set(FieldDiseaseMembership.objects.values_list('provenance', flat=True)) == {
         disease_profiles.SEED_PROVENANCE}
@@ -114,6 +115,21 @@ def test_every_seeded_field_is_written_by_a_migration():
     for code, fields in disease_profiles.SEED_DISEASE_FIELDS.items():
         assert set(fields) <= written[code], (code, set(fields) - written[code])
     assert set().union(*disease_profiles.SEED_DISEASE_FIELDS.values()) <= disease_profiles.field_names()
+
+
+def test_every_seed_migration_labels_its_rows_as_the_seed():
+    # Curation export keeps only disease_profiles.SEED_PROVENANCE as a seed;
+    # any other label leaves the instance as a curator's scope.
+    import omop_core.migrations as package
+
+    labels = {
+        info.name: module.SEED_PROVENANCE
+        for info in pkgutil.iter_modules(package.__path__)
+        for module in [importlib.import_module(f'omop_core.migrations.{info.name}')]
+        if hasattr(module, 'FIELD_DISEASE_SEED')
+    }
+    assert len(labels) >= 2, labels
+    assert set(labels.values()) == {disease_profiles.SEED_PROVENANCE}, labels
 
 
 def test_the_seed_migration_writes_the_rows_once_and_skips_a_missing_category():
@@ -217,11 +233,21 @@ def test_a_membership_edit_changes_no_stored_value():
 
 # ── A record's profile ────────────────────────────────────────────────────
 
-def test_a_disease_name_a_curator_maps_to_a_category_gets_that_profile():
+def test_a_subtype_does_not_get_its_parents_profile():
+    """MM is split into finer diagnoses; the legacy mapping is not evidence (#3098)."""
     record = PatientRecordFactory(disease='Smoldering myeloma')
     assert disease_relevance.patient_diseases(record.person) == []
     DiseaseCategoryMapping.objects.create(disease_name='Smoldering myeloma', category='MM')
-    assert disease_relevance.patient_diseases(record.person) == ['MM']
+    assert disease_relevance.patient_diseases(record.person) == []
+
+
+def test_a_reviewed_disease_name_gets_its_profile_without_the_mapping_row():
+    """A reviewed per-name target resolves; a curator row does not override it."""
+    record = PatientRecordFactory(disease='Carcinoma of breast')
+    assert disease_relevance.patient_diseases(record.person) == ['BC']
+    DiseaseCategoryMapping.objects.create(
+        disease_name='Carcinoma of breast', category='FL')
+    assert disease_relevance.patient_diseases(record.person) == ['BC']
 
 
 def test_relevance_reads_the_rows_so_moving_a_field_moves_its_tier():
@@ -254,6 +280,19 @@ def test_a_code_resolves_in_any_case_and_a_name_mapped_to_other_is_the_base_reco
     assert staff.get(WRITABLE, {'disease': 'no such disease'}).status_code == 400
 
 
+def test_a_subtype_name_is_refused_as_a_relevance_signal(staff):
+    """MM/FL/CLL are split; a legacy category row is not evidence for the parent."""
+    concept = ConceptFactory()
+    DiseaseCategoryMapping.objects.create(
+        disease_name='Smoldering myeloma', category='MM')
+    response = staff.post('/api/v1/relevance/signals/', [{
+        'disease': 'Smoldering myeloma', 'concept_id': concept.concept_id,
+        'document_count': 1, 'period': '2026-12',
+    }], format='json')
+    assert response.status_code == 400
+    assert 'Smoldering myeloma' in str(response.data)
+
+
 def test_receiving_signals_reads_the_categories_once_not_once_per_signal(staff):
     concepts = [ConceptFactory().concept_id for _ in range(6)]
 
@@ -268,14 +307,13 @@ def test_receiving_signals_reads_the_categories_once_not_once_per_signal(staff):
     assert post(concepts[:1]) == post(concepts[1:]) == 1
     assert RelevanceSignal.objects.count() == 6
 
-    # A disease name is looked up once however many signals carry it.
-    DiseaseCategoryMapping.objects.create(disease_name='Smoldering myeloma', category='MM')
+    # A reviewed per-name target resolves without touching the mapping table.
     with CaptureQueriesContext(connection) as queries:
         response = staff.post('/api/v1/relevance/signals/', [
-            {'disease': 'Smoldering myeloma', 'concept_id': concept_id, 'document_count': 1, 'period': '2026-12'}
+            {'disease': 'Carcinoma of breast', 'concept_id': concept_id, 'document_count': 1, 'period': '2026-12'}
             for concept_id in concepts], format='json')
     assert response.status_code in (200, 201), response.data
-    assert sum('FROM "disease_category_mapping"' in q['sql'] for q in queries) == 1
+    assert sum('FROM "disease_category_mapping"' in q['sql'] for q in queries) == 0
 
 
 # ── Scope by field name ───────────────────────────────────────────────────
@@ -502,6 +540,16 @@ def test_writable_fields_for_a_disease_are_the_base_record_plus_its_extension(st
     assert staff.get(WRITABLE, {'disease': ''}).data == everything
 
 
+def test_the_shared_form_keeps_to_the_profile_it_was_asked_for(staff):
+    # The shared form adds its inputs (FORM_INPUTS) after the profile filter;
+    # tnbc_status is one of them and is breast-only.
+    assert staff.get(WRITABLE).data['tnbc_status']['diseases'] == ['BC']
+    mm = staff.get(WRITABLE, {'disease': 'MM'}, HTTP_X_PATIENT_FORM='1').data
+    assert 'myeloma_type' in mm and 'hemoglobin_g_dl' in mm
+    assert 'tnbc_status' not in mm and 'estrogen_receptor_status' not in mm
+    assert 'tnbc_status' in staff.get(WRITABLE, {'disease': 'BC'}, HTTP_X_PATIENT_FORM='1').data
+
+
 def test_both_descriptors_give_every_field_the_same_scope(staff):
     disease_profiles.set_field_diseases('hemoglobin_g_dl', ['MM'])
     writable = staff.get(WRITABLE).data
@@ -579,10 +627,13 @@ def test_location_and_alias_fields_are_in_no_disease_list_and_no_csv(staff):
     everything = {d['field_name']: d['category'] for d in staff.get(MAPPINGS).data}
     unmappable = {name for name, category in everything.items()
                   if category in disease_field_sets.NOT_MAPPABLE}
-    # Both kinds exist, and CLL's extension names an alias, so the cut is exercised.
+    # Both kinds exist. On cb-v2 the absolute lymphocyte count is an editable
+    # source field, not an alias, so no seeded extension names an alias: scope
+    # one to CLL here so the cut is exercised.
     assert {everything[name] for name in unmappable} == {'location', 'alias'}
-    assert everything['absolute_lymphocyte_count'] == 'alias'
-    assert 'absolute_lymphocyte_count' in disease_profiles.extension_fields('CLL')
+    alias = sorted(name for name, category in everything.items() if category == 'alias')[0]
+    disease_profiles.set_field_diseases(alias, ['CLL'])
+    assert alias in disease_profiles.extension_fields('CLL')
 
     for params in ({'disease': 'CLL', 'set': 'extension'}, {'disease': 'CLL'}, {'disease': 'Other'}):
         listed = {d['field_name'] for d in staff.get(MAPPINGS, params).data}
@@ -650,18 +701,18 @@ def test_scope_round_trips_through_the_curation_payload_without_naming_a_person(
     row = next(r for r in payload['memberships'] if r['field_name'] == 'hemoglobin_g_dl')
     assert row == {'field_name': 'hemoglobin_g_dl', 'disease': 'MM', 'required': False,
                    'section': '', 'sort_order': 0, 'provenance': 'curator'}
-    assert len(payload['memberships']) == 89
+    assert len(payload['memberships']) == 100
 
     FieldDiseaseMembership.objects.all().delete()
     stats = apply_payload(payload)
-    assert stats.created == {'memberships': 89}
+    assert stats.created == {'memberships': 100}
     assert diseases_of('hemoglobin_g_dl') == ['MM'] and diseases_of('stage') == ['FL', 'MCL', 'MM']
     copied = FieldDiseaseMembership.objects.get(field_name='hemoglobin_g_dl')
     assert copied.created_by is None and copied.provenance == 'curator'
     assert FieldDiseaseMembership.objects.get(field_name='stage', disease='MM').provenance == (
         disease_profiles.SEED_PROVENANCE)
     again = apply_payload(payload)
-    assert again.updated == {'memberships': 89} and not again.deleted
+    assert again.updated == {'memberships': 100} and not again.deleted
 
 
 def test_a_narrowed_or_cleared_scope_reaches_the_target():
@@ -712,7 +763,7 @@ def test_a_handwritten_payload_adds_rows_and_removes_none():
     stats = apply_payload(payload, tables=('memberships',))
     assert stats.created == {'memberships': 1} and not stats.deleted
     assert stats.skipped == {'memberships': 1} and 'no such field' in stats.warnings[0]
-    assert diseases_of('no_such_field_here') == [] and FieldDiseaseMembership.objects.count() == 89
+    assert diseases_of('no_such_field_here') == [] and FieldDiseaseMembership.objects.count() == 100
     assert FieldDiseaseMembership.objects.get(field_name='hemoglobin_g_dl').required is True
 
 
@@ -739,7 +790,7 @@ def test_a_payload_written_before_memberships_changes_no_scope_even_with_prune()
     disease_profiles.set_field_diseases('hemoglobin_g_dl', ['MM'])
     # field_curation_v1.json predates the table: it cannot say what a scope is.
     stats = apply_payload({'mappings': []}, tables=('mappings', 'memberships'), prune=True)
-    assert diseases_of('hemoglobin_g_dl') == ['MM'] and FieldDiseaseMembership.objects.count() == 89
+    assert diseases_of('hemoglobin_g_dl') == ['MM'] and FieldDiseaseMembership.objects.count() == 100
     assert 'memberships' not in stats.deleted
 
 

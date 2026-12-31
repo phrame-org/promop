@@ -1,4 +1,4 @@
-"""Instance-selected LOINC units and write-time normalization.
+"""Instance-selected LOINC units; read-time normalization never changes source facts.
 
 Conversions are deliberately limited to explicit, property-compatible UCUM scales.
 No inference of molecular weight, assay calibration, missing units or free text.
@@ -136,7 +136,9 @@ _UNIT_WORDS = {
     'microliters': 'uL', 'microliter': 'uL', 'microlitres': 'uL', 'microlitre': 'uL',
     'liters': 'L', 'liter': 'L', 'litres': 'L', 'litre': 'L',
     'millimoles': 'mmol', 'millimole': 'mmol', 'micromoles': 'umol', 'micromole': 'umol',
-    'micromols': 'umol', 'micromol': 'umol',
+    'micromols': 'umol', 'micromol': 'umol', 'mcmol': 'umol',
+    'umoles': 'umol', 'umole': 'umol', 'umols': 'umol',
+    'mmoles': 'mmol', 'mmole': 'mmol', 'mmols': 'mmol',
     'nanomoles': 'nmol', 'nanomole': 'nmol', 'per': '/',
 }
 _UNIT_WORD = re.compile(r'[a-z]+')
@@ -200,6 +202,28 @@ def is_known_unit(unit):
     return unit_code(unit) in _KNOWN_UNITS
 
 
+def _bracketed(name):
+    """The first non-empty ``[...]`` group in a concept name, by scanning.
+
+    ``re.search(r'\\[([^]]+)\\]', name)`` backtracks over every opening
+    bracket when a name has many of them and no closing one, which is what
+    CodeQL ``py/polynomial-redos`` reports at this call. Concept names come
+    from the loaded vocabulary, so treat them as arbitrary text. Indices
+    cannot backtrack, and this returns the same group for every name.
+    """
+    start = name.find('[')
+    while start != -1:
+        end = name.find(']', start + 1)
+        if end == -1:
+            # No closing bracket after this one, so a later opening bracket
+            # cannot have one either.
+            return ''
+        if end > start + 1:
+            return name[start + 1:end]
+        start = name.find('[', start + 1)
+    return ''
+
+
 def property_for(concept, metadata=None, axes=None):
     if concept.vocabulary_id != 'LOINC' or concept.domain_id != 'Measurement':
         return ''
@@ -212,8 +236,8 @@ def property_for(concept, metadata=None, axes=None):
         return axes.property_code
     if metadata and metadata.property:
         return metadata.property
-    match = re.search(r'\[([^\[\]]+)\]', concept.concept_name or '')
-    return PROPERTY_NAMES.get(match.group(1).lower(), '') if match else ''
+    bracketed = _bracketed(concept.concept_name or '')
+    return PROPERTY_NAMES.get(bracketed.lower(), '') if bracketed else ''
 
 
 def convert(value, source, target, property_code):
@@ -440,7 +464,14 @@ def _reading_args(measurement):
 
 
 def stored_unit(**reading):
-    """The unit value_as_number and its range are stored in, or None when unknown or absent."""
+    """The unit value_as_number and its range are stored in, or None when unknown or absent.
+
+    ``unit_concept_code`` must already be resolved to "no unit" for a row whose
+    ``unit_concept_id`` is NULL or 0: concept 0 is OMOP's "No matching concept",
+    not a unit. ``measurement_stored_unit`` does that through ``_reading_args``;
+    a raw-SQL reader that hydrates the code itself must map 0 to None, or it
+    prints the placeholder as the result's unit (#2481).
+    """
     verdict, _ = _reading(**reading)
     if verdict == _CONVERTED:
         return reading['unit_concept_code']
@@ -452,13 +483,25 @@ def stored_unit(**reading):
 
 
 def measurement_stored_unit(measurement):
-    """stored_unit() for a Measurement instance."""
+    """stored_unit() for a Measurement or Observation instance (their columns match)."""
     return stored_unit(**_reading_args(measurement))
 
 
 def is_unproven(measurement):
     """True when no unit can be shown for value_as_number: show neither it nor its range."""
     return _reading(**_reading_args(measurement))[0] == _UNKNOWN
+
+
+def number_is_as_sent(measurement):
+    """Whether ``value_source_value`` shows value_as_number was not converted.
+
+    For a row whose text and unit concept name units ``UNIT_GROUPS`` does not
+    relate (mass and moles, two flow rates), which ``_reading`` leaves as sent.
+    """
+    sent = _sent_number(measurement.value_source_value)
+    if sent is None or measurement.value_as_number is None:
+        return False
+    return Decimal(str(measurement.value_as_number)) in {sent, _as_stored(sent)}
 
 
 def value_in_source_unit(measurement):
@@ -469,6 +512,58 @@ def value_in_source_unit(measurement):
     if verdict == _UNKNOWN:
         return None
     return measurement.value_as_number
+
+
+def measurement_range_in_source_unit(measurement):
+    """The row's reference bounds in unit_source_value's unit, or ``(None, None)``.
+
+    A row converted on write holds its value and its range in the concept's
+    unit; a reader that sees the value restored to the source unit (#2249)
+    must get the bounds restored with it, or a g/L LLN is converted twice
+    (#3101 review). A row whose unit cannot be shown has no usable bound.
+    """
+    args = _reading_args(measurement)
+    verdict, _sent = _reading(**args)
+    if verdict == _UNKNOWN:
+        return None, None
+    if verdict == _SOURCE:
+        return measurement.range_low, measurement.range_high
+    source = unit_code((args['unit_source_value'] or '').strip())
+    stored = unit_code(args['unit_concept_code'])
+    prop = _find_property(source, stored)
+    if not source or not stored or not prop:
+        return None, None
+
+    def restore(bound):
+        if bound is None:
+            return None
+        try:
+            return convert(bound, stored, source, prop)
+        except (ValueError, InvalidOperation):
+            return None
+
+    return restore(measurement.range_low), restore(measurement.range_high)
+
+
+def units_are_related(source, target):
+    """Whether ``UNIT_GROUPS`` holds both units in one property."""
+    return bool(source and target
+                and _find_property(unit_code(source), unit_code(target)))
+
+
+def convert_bound(bound, source, target):
+    """A reference bound in *target* at the column's scale, for related units.
+
+    None when there is no bound or its conversion does not fit the column: a
+    placeholder upper limit must not stop the result itself from being saved.
+    """
+    if bound is None:
+        return None
+    if unit_code(source) != unit_code(target):
+        bound = convert(bound, source, target,
+                        _find_property(unit_code(source), unit_code(target)))
+    bound = _as_stored(bound)
+    return bound if bound is not None and abs(bound) < _STORED_LIMIT else None
 
 
 # ---------------------------------------------------------------------------
@@ -556,24 +651,19 @@ def normalize_measurement_units(qs, mapping):
     value or range the column cannot hold exactly are skipped.
 
     Returns the number of rows whose ``value_as_number`` was rewritten.
+
+    .. note:: The cb-v2 back-merge deliberately excludes write-time numeric
+       normalization (``docs/canonical_units_architecture.md``): source
+       Measurements stay in the unit they arrived in, and the read-time
+       ``normalized`` object performs conversion. This helper is kept
+       unwired for the eventual policy decision and is not called by the
+       source write paths on this branch.
     """
     target_unit, prop = _curated_target_unit(mapping)
     if not target_unit or not prop:
         return 0
 
     target_ucum = _ucum_concept(target_unit)
-
-    # Group rows by their raw unit_source_value so we compute the conversion
-    # factor once per spelling, not once per row.
-    raw_units = list(
-        qs.filter(value_as_number__isnull=False)
-        .exclude(unit_source_value__isnull=True)
-        .exclude(unit_source_value='')
-        .values_list('unit_source_value', flat=True)
-        .distinct()
-    )
-    if not raw_units:
-        return 0
 
     # Skip rows already normalized to the target unit (idempotency guard).
     # Without this, a re-approve would convert already-converted values again
@@ -583,38 +673,44 @@ def normalize_measurement_units(qs, mapping):
         qs = qs.exclude(unit_concept_id=target_ucum.concept_id)
 
     total_normalized = 0
-    for raw in raw_units:
-        src = unit_code(raw)
-        if src == target_unit:
-            # Already in the target unit — just update unit_concept_id if needed.
-            if target_ucum:
-                qs.filter(unit_source_value=raw).update(
-                    unit_concept_id=target_ucum.concept_id)
-            continue
-        if not _find_property(src, target_unit):
-            continue
-
-        # Fetch rows in batches, convert individually, bulk_update. Paged by
-        # pk, not offset: a converted row leaves qs (its unit_concept is now
-        # the target), so an offset would skip as many rows as it converted.
-        batch_qs = qs.filter(
-            unit_source_value=raw, value_as_number__isnull=False,
-        ).order_by('pk')
-        BATCH = 1000
-        last_pk = None
-        while True:
-            page = batch_qs if last_pk is None else batch_qs.filter(pk__gt=last_pk)
-            rows = list(page[:BATCH])
-            if not rows:
-                break
-            last_pk = rows[-1].pk
-            changed = [row for row in rows
-                       if _convert_row(row, src, target_unit, prop, target_ucum)]
-            if changed:
-                fields = [*_VALUE_FIELDS, 'unit_concept_id', 'value_source_value']
-                from omop_core.models import Measurement
-                Measurement.objects.bulk_update(changed, fields)
-                total_normalized += len(changed)
+    # Read the unit the value is actually stored in, not unit_source_value:
+    # after one write-time conversion the stored value is in unit_concept while
+    # unit_source_value still records the hospital's original spelling. A later
+    # re-point to another curated unit must convert from the stored unit.
+    batch_qs = qs.filter(value_as_number__isnull=False).order_by('pk')
+    BATCH = 1000
+    last_pk = None
+    while True:
+        page = batch_qs if last_pk is None else batch_qs.filter(pk__gt=last_pk)
+        rows = list(page[:BATCH])
+        if not rows:
+            break
+        last_pk = rows[-1].pk
+        changed = []
+        aligned = []
+        for row in rows:
+            src = measurement_stored_unit(row)
+            if not src:
+                continue
+            src = unit_code(src)
+            if not src:
+                continue
+            if src == target_unit:
+                # Already in the target unit — align unit_concept_id but do
+                # not count it as a rewritten value.
+                if target_ucum and row.unit_concept_id != target_ucum.concept_id:
+                    row.unit_concept_id = target_ucum.concept_id
+                    aligned.append(row)
+                continue
+            if not _find_property(src, target_unit):
+                continue
+            if _convert_row(row, src, target_unit, prop, target_ucum):
+                changed.append(row)
+        if changed or aligned:
+            fields = [*_VALUE_FIELDS, 'unit_concept_id', 'value_source_value']
+            from omop_core.models import Measurement
+            Measurement.objects.bulk_update(changed + aligned, fields)
+            total_normalized += len(changed)
 
     if total_normalized:
         logger.info(

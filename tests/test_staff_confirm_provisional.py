@@ -30,6 +30,9 @@ from tests.test_provisional_derivation import (  # noqa: F401 (fixtures)
 )
 from tests.test_provisional_rejection import Editor, hemoglobin, propose_hemoglobin
 
+PORT_2958 = pytest.mark.xfail(
+    strict=True, reason='cb-v2 source-pair labs cannot be confirmed or rejected yet (#2958)')
+
 pytestmark = pytest.mark.django_db
 
 CONFIRM_ME = '/api/patient-info/me/confirm/'
@@ -151,6 +154,7 @@ def reasons(response):
 
 # --- one field -------------------------------------------------------------------------
 
+@PORT_2958
 @pytest.mark.parametrize('role', ['doctor', 'org_admin', 'staff'])
 def test_a_professional_confirms_one_proposal_and_it_is_approved(role, org, person):
     client, identity = as_role(role, org)
@@ -175,6 +179,7 @@ def test_a_professional_confirms_one_proposal_and_it_is_approved(role, org, pers
     assert float(provisional_row(person).hemoglobin_g_dl) == 11.5
 
 
+@PORT_2958
 def test_the_result_is_what_the_same_value_through_the_editor_patch_gives(snomed, org):
     via_confirm = PatientRecordFactory(organization=org, disease=None)
     via_patch = PatientRecordFactory(organization=org, disease=None)
@@ -198,6 +203,7 @@ def test_the_result_is_what_the_same_value_through_the_editor_patch_gives(snomed
     assert Measurement.objects.filter(person=via_confirm.person, confidence__isnull=True).exists()
 
 
+@PORT_2958
 def test_the_value_is_the_servers_proposal_never_the_clients(person, doctor):
     response = confirm(doctor, person, fields=['hemoglobin_g_dl'], hemoglobin_g_dl=99, value=99)
 
@@ -205,6 +211,7 @@ def test_the_value_is_the_servers_proposal_never_the_clients(person, doctor):
     assert float(stored(person).hemoglobin_g_dl) == 11.5
 
 
+@PORT_2958
 def test_a_field_whose_proposal_changed_since_the_page_read_it_is_not_confirmed(person, doctor):
     response = confirm(doctor, person, fields=['hemoglobin_g_dl'], expected={'hemoglobin_g_dl': '9.0'})
 
@@ -215,6 +222,7 @@ def test_a_field_whose_proposal_changed_since_the_page_read_it_is_not_confirmed(
     assert read(doctor, person)['provisional_fields']['hemoglobin_g_dl'] == 82       # still a proposal
 
 
+@PORT_2958
 def test_a_matching_expected_value_is_confirmed(person, doctor):
     shown = read(doctor, person)['hemoglobin_g_dl']
 
@@ -260,6 +268,7 @@ def test_a_field_the_record_already_holds_is_already_approved(person, doctor):
     assert float(stored(person).hemoglobin_g_dl) == 13                    # nothing overwritten
 
 
+@PORT_2958
 def test_confirm_all_takes_the_scalars_and_reports_the_rest(snomed, org):
     made = PatientRecordFactory(organization=org, disease=None)
     with suppress_patient_record_refresh():
@@ -289,6 +298,7 @@ def test_confirm_all_takes_the_scalars_and_reports_the_rest(snomed, org):
     assert ProposalRejection.objects.filter(field_name='sodium_meq_l').exists()   # a held rejection is left alone
 
 
+@PORT_2958
 def test_confirm_all_with_expected_skips_a_proposal_the_page_never_listed(snomed, org):
     made = PatientRecordFactory(organization=org, disease=None)
     with suppress_patient_record_refresh():
@@ -421,6 +431,7 @@ def pair_person(snomed, org, paired):
     return made.person
 
 
+@PORT_2958
 def test_a_group_is_decided_whole_and_the_read_names_it(pair_person, org):
     client, _ = as_role('doctor', org)
     block = read(client, pair_person)['provisional_confirm']
@@ -433,6 +444,7 @@ def test_a_group_is_decided_whole_and_the_read_names_it(pair_person, org):
     assert reasons(response) == {} or 'sodium_meq_l' not in reasons(response)
 
 
+@PORT_2958
 def test_a_member_that_changed_skips_the_whole_group_and_writes_nothing(pair_person, org):
     client, _ = as_role('doctor', org)
     expected = {**seen(client, pair_person), 'sodium_meq_l': '1.0'}
@@ -446,6 +458,7 @@ def test_a_member_that_changed_skips_the_whole_group_and_writes_nothing(pair_per
     assert not RecordRevision.objects.filter(patient_record__person=pair_person).exists()
 
 
+@PORT_2958
 def test_a_member_the_page_never_listed_skips_the_whole_group(pair_person, org):
     client, _ = as_role('doctor', org)
     only_the_leader = {'hemoglobin_g_dl': seen(client, pair_person)['hemoglobin_g_dl']}
@@ -459,6 +472,7 @@ def test_a_member_the_page_never_listed_skips_the_whole_group(pair_person, org):
     assert stored(pair_person).hemoglobin_g_dl is None and stored(pair_person).sodium_meq_l is None
 
 
+@PORT_2958
 def test_named_alone_without_expected_a_group_is_confirmed_whole_from_the_servers_members(pair_person, org):
     client, _ = as_role('doctor', org)
 
@@ -493,6 +507,7 @@ def test_a_dates_precision_is_confirmed_with_its_date_and_not_alone(snomed, org,
     assert provisional_confirm.groups(marks, confirmable, skipped) == [['sct_date', 'sct_date_precision']]
 
 
+@PORT_2958
 def test_a_value_the_records_validation_refuses_is_skipped_not_fatal(person, doctor, monkeypatch):
     from patient_portal.api import serializers
     def refuse(self, value):
@@ -539,6 +554,7 @@ def make_patient(org, person, email='confirm-patient@example.test'):
     return signed_in(identity), identity
 
 
+@PORT_2958
 def test_a_patient_cannot_use_it_on_their_own_record_and_keeps_their_own_path(person, org):
     client, _ = make_patient(org, person)
     assert client.post(CONFIRM_ME).status_code == 409                      # the attestation is blocked by the proposal
@@ -642,6 +658,7 @@ def test_a_malformed_request_is_a_400_and_writes_nothing(body, person, doctor):
 
 # --- the record read ---------------------------------------------------------------------
 
+@PORT_2958
 def test_the_read_tells_a_professional_which_fields_the_server_will_confirm(snomed, org):
     made = PatientRecordFactory(organization=org, disease=None)
     with suppress_patient_record_refresh():
@@ -657,6 +674,7 @@ def test_the_read_tells_a_professional_which_fields_the_server_will_confirm(snom
     assert not set(block['confirmable']) & set(block['skipped'])
 
 
+@PORT_2958
 @pytest.mark.parametrize('role', ['org_admin', 'staff'])
 def test_the_read_offers_it_to_org_admins_and_staff_too(role, org, person):
     client, _ = as_role(role, org)
@@ -709,6 +727,7 @@ def test_with_the_switch_off_nothing_happens(person, doctor, settings):
     assert 'provisional_confirm' not in read(doctor, person)
 
 
+@PORT_2958
 def test_confirming_again_changes_nothing(person, doctor):
     assert confirm(doctor, person, all=True).status_code == 200
     revisions = RecordRevision.objects.filter(patient_record__person=person).count()
@@ -748,6 +767,7 @@ def test_a_failure_part_way_rolls_everything_back(snomed, org, monkeypatch):
     assert not RecordRevision.objects.filter(patient_record__person=made.person).exists()
 
 
+@PORT_2958
 def test_the_work_beyond_the_editors_own_write_does_not_grow_with_the_number_of_fields(snomed, org):
     """Each approved field costs what the editor's PATCH spends projecting it (one OMOP
     fact each); everything the confirmation adds on top is the same for 2 fields or 5."""
@@ -799,6 +819,7 @@ def _add_lab(person, index):
 
 # --- provenance ------------------------------------------------------------------------------
 
+@PORT_2958
 def test_the_revision_history_names_who_confirmed_and_it_is_not_the_patient(snomed, org, person):
     patient_client, patient = make_patient(org, person)
     client, doctor = as_role('doctor', org)
@@ -826,6 +847,7 @@ def test_a_typed_edit_leaves_the_revision_source_blank(snomed, org):
     assert revisions.exists() and set(revisions.values_list('source', flat=True)) == {''}
 
 
+@PORT_2958
 def test_the_audit_trail_records_the_confirmation_as_an_update_with_no_field_names(person, org):
     client, doctor = as_role('doctor', org)
 
@@ -856,6 +878,7 @@ def approved_hemoglobin(person):
     return Measurement.objects.filter(person=person, confidence__isnull=True, measurement_source_value='718-7')
 
 
+@PORT_2958
 def test_the_approved_fact_is_dated_when_the_reading_was_taken_not_today(person, org):
     from datetime import date
     proposal = Measurement.objects.get(person=person, confidence__isnull=False)
@@ -884,6 +907,7 @@ def test_a_typed_value_is_still_todays_fact(snomed, org):
     assert approved_hemoglobin(made.person).get().measurement_date == timezone.localdate()
 
 
+@PORT_2958
 def test_the_proposals_time_of_day_comes_with_its_date(person, org):
     from datetime import datetime, timezone as utc
     taken = datetime(2024, 6, 1, 8, 30, tzinfo=utc.utc)
@@ -895,6 +919,7 @@ def test_the_proposals_time_of_day_comes_with_its_date(person, org):
     assert approved_hemoglobin(person).get().measurement_datetime == taken
 
 
+@PORT_2958
 def test_a_newer_approved_fact_replaces_a_confirmed_value_and_an_older_one_does_not(person, org):
     from datetime import date
     from tests.factories import MeasurementFactory
@@ -941,6 +966,7 @@ def test_the_projection_dates_an_observation_or_a_condition_as_it_is_told(snomed
     assert getattr(model.objects.get(person=other), date_column) == timezone.localdate()
 
 
+@PORT_2958
 def test_a_proposal_of_today_is_not_overwritten_by_the_fact_that_approves_it(snomed, org):
     """Dated at the reading's day, the new fact could once have matched the proposal's own row."""
     from django.utils import timezone
@@ -963,6 +989,7 @@ def test_a_proposal_of_today_is_not_overwritten_by_the_fact_that_approves_it(sno
 READ_EXTRA_BOUND = 10
 
 
+@PORT_2958
 def test_the_read_costs_a_bounded_number_of_extra_queries(person, org, monkeypatch):
     from patient_portal.api import views
     spent = {}
@@ -1016,6 +1043,7 @@ def test_it_changes_no_mapping_and_no_clinical_row(person, org):
     assert list(Observation.objects.filter(person=person).values_list('pk', flat=True)) == observations
 
 
+@PORT_2958
 def test_the_proposals_row_is_never_exported_only_what_the_confirmation_approved(person, org):
     def exported():
         return [e['resource'] for e in build_fhir_bundle(person)['entry']

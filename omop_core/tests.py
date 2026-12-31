@@ -23,7 +23,7 @@ from django.test import TestCase, override_settings
 from omop_core.models import (
     Concept, ConceptClass, ConceptMappingLock, Domain, Vocabulary,
     Organization, Person, PatientRecord, ConditionOccurrence, DrugExposure, Measurement, Observation,
-    PersonLanguageSkill, SourceCodeConceptMapping,
+    PersonLanguageSkill, SourceCodeConceptMapping, FieldConceptMapping,
 )
 from omop_core.services.patient_record_service import refresh_patient_record
 
@@ -567,23 +567,23 @@ class LegacyLaboratoryProjectionTest(_OmopBase):
         )
 
     def test_exact_legacy_name_keeps_recorded_unit(self):
-        self._measurement(92331, 'Hemoglobin measurement', 11.2, code='legacy-hgb', unit='mmol/L')
+        self._measurement(92331, 'Hemoglobin measurement', 11.2, code='legacy-hgb', unit='umol/L')
 
         pi = refresh_patient_record(self.person)
 
         self.assertAlmostEqual(float(pi.hemoglobin_level), 11.2, places=1)
-        self.assertEqual(pi.hemoglobin_level_units, 'mmol/L')
+        self.assertEqual(pi.hemoglobin_level_units, 'umol/L')
         self.assertIsNone(pi.hemoglobin_g_dl)
 
-    def test_latest_legacy_hemoglobin_in_another_unit_wins(self):
+    def test_latest_legacy_hemoglobin_in_mmol_is_converted(self):
         self._measurement(92330, 'Hemoglobin measurement', 10.0, code='older-hgb', unit='mmol/L')
-        self._measurement(92331, 'Hemoglobin measurement', 11.2, code='newer-hgb', unit='mmol/L')
+        self._measurement(92331, 'Hemoglobin measurement', 8.0, code='newer-hgb', unit='mmol/L')
 
         pi = refresh_patient_record(self.person)
 
-        self.assertAlmostEqual(float(pi.hemoglobin_level), 11.2, places=1)
-        self.assertEqual(pi.hemoglobin_level_units, 'mmol/L')
-        self.assertIsNone(pi.hemoglobin_g_dl)
+        self.assertAlmostEqual(float(pi.hemoglobin_level), 12.8912, places=4)
+        self.assertEqual(pi.hemoglobin_level_units, 'G/DL')
+        self.assertAlmostEqual(float(pi.hemoglobin_g_dl), 12.9, places=1)
 
     def test_direct_bilirubin_does_not_populate_total_bilirubin(self):
         self._measurement(92332, 'Direct bilirubin', 0.3, code='1968-7', unit='mg/dL')
@@ -615,6 +615,15 @@ class LegacyLaboratoryProjectionTest(_OmopBase):
         pi = refresh_patient_record(self.person)
 
         self.assertAlmostEqual(float(pi.albumin_level), 3.8, places=1)
+
+    def test_same_day_loinc_correction_beats_legacy_hemoglobin(self):
+        """A canonical correction must win over the legacy row it corrects."""
+        self._measurement(92337, 'Hemoglobin measurement', 9.1, code='legacy-hgb', unit='g/dL')
+        self._measurement(92338, 'Hemoglobin [Mass/volume] in Blood', 12.4, code='718-7', unit='g/dL')
+
+        pi = refresh_patient_record(self.person)
+
+        self.assertAlmostEqual(float(pi.hemoglobin_g_dl), 12.4, places=1)
 
 
 class WhiteBloodCellUnitPolicyTest(_OmopBase):
@@ -740,9 +749,9 @@ class RefreshPatientRecordReceptorStatusTest(_OmopBase):
 
     def test_her2_nonstandard_value_preserved(self):
         """A non-standard receptor value is preserved (title-cased), not dropped."""
-        self._make_her2(92407, value_as_string='Indeterminate')
+        self._make_her2(92407, value_as_string='Not performed')
         pi = refresh_patient_record(self.person)
-        self.assertEqual(pi.her2_status, 'Indeterminate')
+        self.assertEqual(pi.her2_status, 'Not Performed')
 
 
 class ERStatusLoincMappingTest(_OmopBase):
@@ -1255,7 +1264,7 @@ class ConditionSignalTest(_OmopBase):
 
 from django.utils import timezone
 from datetime import timedelta
-from omop_core.models import Organization, PatientGroup, GroupAccess
+from omop_core.models import Organization, PatientGroup, GroupAccess, OrgTrust
 from omop_core.services.access import get_visible_orgs
 from patient_portal.models import Identity
 
@@ -1352,6 +1361,32 @@ class GetVisibleOrgsTest(TestCase):
         )
         orgs = list(get_visible_orgs(future))
         self.assertIn(self.org_b, orgs)
+
+    def test_org_trust_from_active_granting_org_is_visible(self):
+        OrgTrust.objects.create(trusted_org=self.org_a, granting_org=self.org_b)
+        orgs = list(get_visible_orgs(self.doctor))
+        self.assertIn(self.org_b, orgs)
+
+    def test_org_trust_from_inactive_granting_org_is_not_visible(self):
+        OrgTrust.objects.create(trusted_org=self.org_a, granting_org=self.org_b)
+        Organization.objects.filter(pk=self.org_b.pk).update(is_active=False)
+        orgs = list(get_visible_orgs(self.doctor))
+        self.assertNotIn(self.org_b, orgs)
+
+    def test_domain_trust_from_active_granting_org_is_visible(self):
+        trusted = Identity.objects.create_user(email='trusted@clinic.test', password='x')
+        trusted.mark_email_verified()
+        OrgTrust.objects.create(trusted_domain='clinic.test', granting_org=self.org_b)
+        orgs = list(get_visible_orgs(trusted))
+        self.assertIn(self.org_b, orgs)
+
+    def test_domain_trust_from_inactive_granting_org_is_not_visible(self):
+        trusted = Identity.objects.create_user(email='trusted@clinic.test', password='x')
+        trusted.mark_email_verified()
+        OrgTrust.objects.create(trusted_domain='clinic.test', granting_org=self.org_b)
+        Organization.objects.filter(pk=self.org_b.pk).update(is_active=False)
+        orgs = list(get_visible_orgs(trusted))
+        self.assertNotIn(self.org_b, orgs)
 
     def test_xor_constraint_prevents_both_org_and_group_set(self):
         from django.db import IntegrityError, transaction
@@ -2873,6 +2908,31 @@ class WearableConceptMappingTest(TestCase):
             self.assertEqual(seeded['source'], 'HealthKey')
             self.assertIsNone(seeded['standard_concept'])
 
+    def test_hk_genomics_bcma_matches_seed_definition(self):
+        """Migration 0327 duplicates its row into the fixture; no drift (#5674)."""
+        from importlib import import_module
+
+        mig = import_module(
+            'omop_core.migrations.0327_hk_genomics_bcma_marker')
+        seed_by_key = {
+            (r['vocabulary_id'], r['concept_code']): r for r in self._seed_rows()
+        }
+
+        for concept_id, concept_code, concept_name in mig._CONCEPTS:
+            key = ('phrame-genomics', concept_code)
+            self.assertIn(
+                key, seed_by_key,
+                f'migration 0327 seeds {key}, which the fixture does not')
+            seeded = seed_by_key[key]
+            self.assertEqual(seeded['concept_id'], concept_id,
+                             f'{concept_code} concept_id differs')
+            self.assertEqual(seeded['concept_name'], concept_name,
+                             f'{concept_code} concept_name differs')
+            self.assertEqual(seeded['domain_id'], 'Measurement')
+            self.assertEqual(seeded['concept_class_id'], 'Lab Test')
+            self.assertEqual(seeded['source'], 'HealthKey')
+            self.assertIsNone(seeded['standard_concept'])
+
     def test_every_skill_level_has_a_capability_concept(self):
         """The mint must cover the vocabulary, not a subset of it.
 
@@ -3015,7 +3075,8 @@ class WearableConceptMappingTest(TestCase):
         _assert_local_mint_convention()  # raises CommandError on violation
 
         for row in self._seed_rows():
-            if row['vocabulary_id'].startswith('phrame-'):
+            is_local_vocab = row['vocabulary_id'].startswith('phrame-')
+            if is_local_vocab:
                 self.assertEqual(
                     row.get('source'), 'HealthKey',
                     f"{row['concept_code']} is phrame-* but not tagged as a HealthKey mint")
@@ -3521,6 +3582,213 @@ class PerformanceStatusFromEitherTableTest(_OmopBase):
         pi = refresh_patient_record(self.person)
 
         self.assertEqual(pi.ecog_performance_status, 1)
+
+    def _mapped_ecog_fact(self, concept_id, mapping_date, mapping_value):
+        """An approved `ecog_performance_status` mapping on its own local fact."""
+        mapped = _concept(concept_id, 'Local performance score', self.dom_meas,
+                          self.vocab, self.cc, code='LOCAL-ECOG')
+        Measurement.objects.create(
+            measurement_id=concept_id + 1,
+            person=self.person,
+            measurement_concept=mapped,
+            measurement_date=mapping_date,
+            measurement_type_concept=self.type_concept,
+            value_as_number=mapping_value,
+            measurement_source_value='LOCAL-ECOG',
+        )
+        FieldConceptMapping.objects.create(
+            field_name='ecog_performance_status',
+            omop_table='measurement',
+            concept=mapped,
+            vocabulary_id=mapped.vocabulary_id,
+            concept_code=mapped.concept_code,
+            status='approved',
+        )
+
+    def _mapped_ecog_date(self, concept_id, mapped_date):
+        """An approved `ecog_assessment_date` mapping on its own local fact."""
+        mapped = _concept(concept_id, 'Local assessment day', self.dom_obs,
+                          self.vocab, self.cc, code='LOCAL-ECOG-DATE')
+        Observation.objects.create(
+            observation_id=concept_id + 1,
+            person=self.person,
+            observation_concept=mapped,
+            observation_date=date(2020, 1, 1),
+            observation_type_concept=self.type_concept,
+            observation_source_value='LOCAL-ECOG-DATE',
+            value_as_string=mapped_date,
+        )
+        FieldConceptMapping.objects.create(
+            field_name='ecog_assessment_date',
+            omop_table='observation',
+            concept=mapped,
+            vocabulary_id=mapped.vocabulary_id,
+            concept_code=mapped.concept_code,
+            value_kind='date',
+            status='approved',
+        )
+
+    def test_an_older_mapping_cannot_split_the_pair(self):
+        """#2996: the score and its assessment date are one fact. A newer fact
+        of the other shape wins the pair; the older mapped score must not stay
+        beside the newer fact's date."""
+        self._mapped_ecog_fact(90651, date(2026, 1, 1), 3)
+        Observation.objects.create(
+            observation_id=90653,
+            person=self.person,
+            observation_concept=self._ecog_concept(),
+            observation_date=date(2026, 8, 1),
+            observation_type_concept=self.type_concept,
+            value_as_number=1,
+        )
+
+        pi = refresh_patient_record(self.person)
+
+        self.assertEqual(pi.ecog_performance_status, 1)
+        self.assertEqual(pi.ecog_assessment_date, date(2026, 8, 1))
+
+    def test_a_newer_mapping_dates_the_pair_by_its_own_fact(self):
+        """The mapped fact is the winner, so its own day is the assessment date."""
+        self._mapped_ecog_fact(90655, date(2026, 8, 1), 2)
+        Observation.objects.create(
+            observation_id=90657,
+            person=self.person,
+            observation_concept=self._ecog_concept(),
+            observation_date=date(2026, 1, 1),
+            observation_type_concept=self.type_concept,
+            value_as_number=3,
+        )
+
+        pi = refresh_patient_record(self.person)
+
+        self.assertEqual(pi.ecog_performance_status, 2)
+        self.assertEqual(pi.ecog_assessment_date, date(2026, 8, 1))
+
+    def test_a_mapped_date_never_dates_another_facts_score(self):
+        """A date mapping keeps a record that has no score, but it cannot date
+        the extractor's score (#2996)."""
+        self._mapped_ecog_date(90659, '2026-03-04')
+        Observation.objects.create(
+            observation_id=90661,
+            person=self.person,
+            observation_concept=self._ecog_concept(),
+            observation_date=date(2026, 8, 1),
+            observation_type_concept=self.type_concept,
+            value_as_number=1,
+        )
+
+        pi = refresh_patient_record(self.person)
+
+        self.assertEqual(pi.ecog_performance_status, 1)
+        self.assertEqual(pi.ecog_assessment_date, date(2026, 8, 1))
+
+    def test_a_mapped_date_stands_alone_when_no_score_exists(self):
+        """A record with no ECOG result still reads its mapped assessment day:
+        nothing is paired, so nothing can split (#2996)."""
+        self._mapped_ecog_date(90663, '2026-03-04')
+
+        pi = refresh_patient_record(self.person)
+
+        self.assertIsNone(pi.ecog_performance_status)
+        self.assertEqual(pi.ecog_assessment_date, date(2026, 3, 4))
+
+    def test_a_pending_score_does_not_keep_another_facts_date(self):
+        """A saved score that OMOP does not carry yet has no fact, so the day
+        of another fact must not stand beside it (#2996)."""
+        PatientRecord.objects.create(
+            person=self.person,
+            ecog_performance_status=2,
+            user_edited_fields=['ecog_performance_status'],
+        )
+        Observation.objects.create(
+            observation_id=90665,
+            person=self.person,
+            observation_concept=self._ecog_concept(),
+            observation_date=date(2026, 8, 1),
+            observation_type_concept=self.type_concept,
+            value_as_number=3,
+        )
+
+        pi = refresh_patient_record(self.person)
+
+        self.assertEqual(pi.ecog_performance_status, 2)
+        self.assertIsNone(pi.ecog_assessment_date)
+
+    def test_a_pending_patient_date_stays_with_their_pending_score(self):
+        """The day the patient typed is their own pair while it is still pending.
+        Only a day derivation supplied belongs to another fact (#2996)."""
+        Observation.objects.create(
+            observation_id=90671,
+            person=self.person,
+            observation_concept=self._ecog_concept(),
+            observation_date=date(2026, 8, 1),
+            observation_type_concept=self.type_concept,
+            value_as_number=3,
+        )
+        # The observation's own save derives the record; this is what the
+        # patient's edit leaves on it before the next refresh.
+        PatientRecord.objects.filter(person=self.person).update(
+            ecog_performance_status=2,
+            ecog_assessment_date=date(2026, 8, 1),
+            user_edited_fields=['ecog_performance_status', 'ecog_assessment_date'],
+        )
+
+        pi = refresh_patient_record(self.person)
+
+        self.assertEqual(pi.ecog_performance_status, 2)
+        self.assertEqual(pi.ecog_assessment_date, date(2026, 8, 1))
+
+    def test_a_mapped_date_never_dates_a_winning_mapped_score(self):
+        """Both fields mapped: the winner's day is the score row's, not the one
+        the date mapping read (#2996)."""
+        self._mapped_ecog_fact(90673, date(2026, 9, 1), 2)
+        self._mapped_ecog_date(90675, '2026-03-04')
+
+        pi = refresh_patient_record(self.person)
+
+        self.assertEqual(pi.ecog_performance_status, 2)
+        self.assertEqual(pi.ecog_assessment_date, date(2026, 9, 1))
+
+    def test_a_mapped_date_never_dates_a_suppressed_mapped_score(self):
+        """The extractor's newer pair stands as a whole when the score mapping is
+        older, whatever day the date mapping read (#2996)."""
+        self._mapped_ecog_fact(90677, date(2026, 1, 1), 3)
+        self._mapped_ecog_date(90679, '2026-03-04')
+        Observation.objects.create(
+            observation_id=90681,
+            person=self.person,
+            observation_concept=self._ecog_concept(),
+            observation_date=date(2026, 8, 1),
+            observation_type_concept=self.type_concept,
+            value_as_number=1,
+        )
+
+        pi = refresh_patient_record(self.person)
+
+        self.assertEqual(pi.ecog_performance_status, 1)
+        self.assertEqual(pi.ecog_assessment_date, date(2026, 8, 1))
+
+    def test_a_proposed_score_is_not_suppressed_without_an_extractor_read(self):
+        """The provisional pass reads the same function with no reference fact:
+        a mapped score it proposes must not be dropped by a newer fact the
+        provisional pass never reads (#2996)."""
+        from omop_core.services.omop_projection import curated_values_from_snapshot
+        from omop_core.services.patient_record_service import _build_snapshot
+
+        self._mapped_ecog_fact(90667, date(2026, 1, 1), 3)
+        Observation.objects.create(
+            observation_id=90669,
+            person=self.person,
+            observation_concept=self._ecog_concept(),
+            observation_date=date(2026, 8, 1),
+            observation_type_concept=self.type_concept,
+            value_as_number=1,
+        )
+
+        values = curated_values_from_snapshot(_build_snapshot(self.person))
+
+        self.assertEqual(values.get('ecog_performance_status'), 3)
+        self.assertNotIn('ecog_assessment_date', values)
 
     def test_matched_by_loinc_when_the_concept_name_does_not_say_karnofsky(self):
         """Vocabulary-poor environments keep the LOINC in the source value only."""
@@ -5099,8 +5367,11 @@ class RefreshQueryCountTest(TestCase):
     """
 
     #: 21 for the derivation itself plus the #1924 therapy-history
-    #: attestation existence check.
-    QUERY_BUDGET = 22
+    #: attestation existence check, the #5666 explicit-negative
+    #: attestation existence check (cached for the refresh), the #2885
+    #: SLiM-mapping lookup when no routed marrow or chain value answers, and
+    #: the approved answer-set mapping lookup for imported facts (#3069).
+    QUERY_BUDGET = 25
 
     @classmethod
     def setUpTestData(cls):
@@ -5146,7 +5417,13 @@ class RefreshQueryCountTest(TestCase):
     def test_query_count_under_budget(self):
         """refresh_patient_record must not exceed QUERY_BUDGET SQL queries."""
         from django.test.utils import CaptureQueriesContext
-        with CaptureQueriesContext(connection) as ctx:
+        from omop_core.services import patient_record_service as prs
+        # As with the vocabulary loaded: each SNOMED root is looked up once per
+        # process. A root that is not loaded is looked up on every refresh, so
+        # that a later load is seen, and is not part of this budget.
+        roots = {(code, 'Condition'): set() for code in prs._ACTIVE_CONDITION_ROOT_CODES.values()}
+        roots |= {(code, 'Procedure'): set() for code in prs.PERFORMED_PROCEDURE_ROOT_CODES.values()}
+        with patch.dict(prs._DESCENDANT_CACHE, roots), CaptureQueriesContext(connection) as ctx:
             refresh_patient_record(self.person)
         # Budget: ~6 snapshot queries + PatientRecord SELECT FOR UPDATE + save
         # + a few ancillary lookups (Episode, concept cache, genomics OMOP

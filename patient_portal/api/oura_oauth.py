@@ -277,6 +277,8 @@ def run_sync(person, uploaded_by, *, full=False, budget=None):
     (``patient_portal.tasks.sync_oura_account``) runs on a worker, where
     *budget* is longer than a web request's. The caller has already decided
     that this person may be synced."""
+    from patient_portal.locks import lock_patient_rows
+
     from .views import PatientRecordViewSet
 
     if not record_permitted(person):
@@ -311,10 +313,10 @@ def run_sync(person, uploaded_by, *, full=False, budget=None):
     label = f'Oura Ring sync {today:%Y-%m}'
     result = {'samples_created': 0, 'duplicates_skipped': 0, 'replaced': 0}
     with transaction.atomic():
-        # One wearable write per patient at a time (NO KEY UPDATE, so a
-        # clinical insert for this person is not held up), and the record
-        # asked again: seconds have passed at Oura.
-        Person.objects.select_for_update(no_key=True).filter(pk=person.pk).first()
+        # One wearable write per patient at a time, the record first and then
+        # the person, the order every writer that takes both takes (#3027), and
+        # the record asked again: seconds have passed at Oura.
+        lock_patient_rows(person)
         if not record_permitted(person):
             return 403, {'error': RECORD_OFF}
         # The connection this read was made for, still: the patient may have

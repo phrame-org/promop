@@ -1,5 +1,5 @@
 {
-  "exported_at": "2026-09-14T10:36:54.169520+00:00",
+  "exported_at": "2026-12-14T20:58:22.214178+00:00",
   "transaction_read_only": "on",
   "tables": {
     "trials_binetstage": [
@@ -4278,6 +4278,84 @@
         "disease_id": 8,
         "round_id": 6,
         "therapy_id": 289
+      },
+      {
+        "id": 690,
+        "disease_id": 5,
+        "round_id": 5,
+        "therapy_id": 3
+      },
+      {
+        "id": 691,
+        "disease_id": 5,
+        "round_id": 5,
+        "therapy_id": 57
+      },
+      {
+        "id": 692,
+        "disease_id": 5,
+        "round_id": 6,
+        "therapy_id": 60
+      },
+      {
+        "id": 693,
+        "disease_id": 5,
+        "round_id": 6,
+        "therapy_id": 3
+      },
+      {
+        "id": 694,
+        "disease_id": 5,
+        "round_id": 5,
+        "therapy_id": 245
+      },
+      {
+        "id": 695,
+        "disease_id": 5,
+        "round_id": 5,
+        "therapy_id": 62
+      },
+      {
+        "id": 696,
+        "disease_id": 5,
+        "round_id": 5,
+        "therapy_id": 129
+      },
+      {
+        "id": 697,
+        "disease_id": 5,
+        "round_id": 6,
+        "therapy_id": 129
+      },
+      {
+        "id": 698,
+        "disease_id": 5,
+        "round_id": 6,
+        "therapy_id": 32
+      },
+      {
+        "id": 699,
+        "disease_id": null,
+        "round_id": null,
+        "therapy_id": 32
+      },
+      {
+        "id": 700,
+        "disease_id": 5,
+        "round_id": 7,
+        "therapy_id": 290
+      },
+      {
+        "id": 701,
+        "disease_id": 5,
+        "round_id": 4,
+        "therapy_id": 291
+      },
+      {
+        "id": 702,
+        "disease_id": 5,
+        "round_id": 4,
+        "therapy_id": 292
       }
     ],
     "trials_distantmetastasisstage": [
@@ -7784,6 +7862,30 @@
         "disease_id": 9,
         "planned_therapy_id": 27,
         "round_id": null
+      },
+      {
+        "id": 177,
+        "disease_id": 5,
+        "planned_therapy_id": 1,
+        "round_id": null
+      },
+      {
+        "id": 178,
+        "disease_id": 8,
+        "planned_therapy_id": 1,
+        "round_id": null
+      },
+      {
+        "id": 179,
+        "disease_id": 6,
+        "planned_therapy_id": 1,
+        "round_id": null
+      },
+      {
+        "id": 180,
+        "disease_id": 9,
+        "planned_therapy_id": 1,
+        "round_id": null
       }
     ],
     "trials_preexistingconditioncategory": [
@@ -7936,6 +8038,11 @@
         "id": 67,
         "code": "malabsorptionSyndrome",
         "title": "Malabsorption Syndrome"
+      },
+      {
+        "id": 68,
+        "code": "stevensJohnsonSyndrome",
+        "title": "Stevens-Johnson Syndrome"
       }
     ],
     "trials_preferredcountry": [
@@ -8318,6 +8425,26 @@
         "id": 34,
         "code": "cd3_plus_ve",
         "title": "CD3 +ve"
+      },
+      {
+        "id": 35,
+        "code": "cd22_plus_ve",
+        "title": "CD22 +ve"
+      },
+      {
+        "id": 36,
+        "code": "cd22_minus_ve",
+        "title": "CD22 -ve"
+      },
+      {
+        "id": 37,
+        "code": "cd79b_plus_ve",
+        "title": "CD79b +ve"
+      },
+      {
+        "id": 38,
+        "code": "cd79b_minus_ve",
+        "title": "CD79b -ve"
       }
     ],
     "trials_richtertransformation": [
@@ -9626,6 +9753,21 @@
         "id": 289,
         "code": "orelabrutinib",
         "title": "Orelabrutinib Monotherapy"
+      },
+      {
+        "id": 290,
+        "code": "cyclophosphamide_palliative",
+        "title": "Cyclophosphamide palliative/salvage"
+      },
+      {
+        "id": 291,
+        "code": "dara_vtd",
+        "title": "Dara-VTd"
+      },
+      {
+        "id": 292,
+        "code": "dara-krd",
+        "title": "Dara-KRd"
       }
     ],
     "trials_therapycomponent": [
@@ -13702,7 +13844,7 @@
       },
       {
         "id": 83,
-        "component_id": 5,
+        "component_id": null,
         "therapy_id": 53
       },
       {
@@ -14142,7 +14284,7 @@
       },
       {
         "id": 208,
-        "component_id": 4,
+        "component_id": 3,
         "therapy_id": 131
       },
       {
@@ -14712,7 +14854,7 @@
       },
       {
         "id": 375,
-        "component_id": 1,
+        "component_id": null,
         "therapy_id": 242
       },
       {
@@ -15454,6 +15596,51 @@
         "id": 533,
         "component_id": 133,
         "therapy_id": 28
+      },
+      {
+        "id": 534,
+        "component_id": 4,
+        "therapy_id": 291
+      },
+      {
+        "id": 535,
+        "component_id": 1,
+        "therapy_id": 291
+      },
+      {
+        "id": 536,
+        "component_id": 132,
+        "therapy_id": 291
+      },
+      {
+        "id": 537,
+        "component_id": 3,
+        "therapy_id": 291
+      },
+      {
+        "id": 538,
+        "component_id": 233,
+        "therapy_id": 291
+      },
+      {
+        "id": 539,
+        "component_id": 4,
+        "therapy_id": 292
+      },
+      {
+        "id": 540,
+        "component_id": 38,
+        "therapy_id": 292
+      },
+      {
+        "id": 541,
+        "component_id": 2,
+        "therapy_id": 292
+      },
+      {
+        "id": 542,
+        "component_id": 3,
+        "therapy_id": 292
       }
     ],
     "trials_therapyround": [

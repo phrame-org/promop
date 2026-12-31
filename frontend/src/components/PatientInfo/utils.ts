@@ -5,17 +5,25 @@ export function prettyLabel(key: string) {
     .replace(/^./, (s) => s.toUpperCase());
 }
 
-export type Option = { value: unknown; label: string };
+export type Option = { value: unknown; label: string; code?: string | null };
 
 export function optionKey(v: unknown) {
   return String(v);
 }
 
-/** A choice: the text it stores, or the text it stores with another one shown. */
-export type OptionInput = string | { value: string; label?: string };
-
 export function stringsToOptions(strings: OptionInput[]): Option[] {
   return strings.map((s) => (typeof s === 'string'
     ? { value: s, label: s }
     : { value: s.value, label: s.label ?? s.value }));
+}
+
+/** An option may arrive as a bare display string or with a stored value that
+ *  differs from its label (a host catalog stores codes, patients read titles). */
+export type OptionInput = string | { value: string; label?: string; code?: string | null };
+
+export function optionsToObjects(options: OptionInput[]): Option[] {
+  return options.map((option) => typeof option === 'string'
+    ? { value: option, label: option }
+    : { value: option.value, label: option.label ?? option.value,
+        ...(option.code ? { code: option.code } : {}) });
 }

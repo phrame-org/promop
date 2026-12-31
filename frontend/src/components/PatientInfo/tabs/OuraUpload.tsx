@@ -73,6 +73,7 @@ export default function OuraUpload({ disabled, uploading, result, error, onFiles
               type="file"
               accept={OURA_EXTENSIONS.join(',')}
               multiple
+              disabled={!idle}
               className="hidden"
               aria-label="Oura export files"
               onChange={choose}

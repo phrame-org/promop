@@ -1,8 +1,10 @@
 """Authoring identity belongs to a line, not a patient's name/date coincidence."""
 from datetime import date
+from datetime import datetime, timezone as datetime_timezone
 
 import pytest
 from rest_framework.test import APIClient
+from django.utils import timezone
 
 from omop_core.models import Concept, DrugExposure, Observation
 from omop_core.services.episode_service import author_therapy_line
@@ -123,6 +125,39 @@ def test_outcome_only_patch_preserves_drugs_dates_and_regimen(setup):
     assert response.data['drug_exposure_ids'] == result.drug_exposure_ids
 
 
+def test_therapy_line_api_accepts_browser_local_today_across_utc_midnight(
+    setup, monkeypatch,
+):
+    person, a, _ = setup
+    identity = Identity.objects.create_user(email='therapy-local-day@example.test')
+    PatientUser.objects.create(identity=identity, person=person)
+    client = APIClient()
+    client.force_authenticate(identity)
+    monkeypatch.setattr(
+        timezone, 'now',
+        lambda: datetime(2026, 1, 1, 12, 0, tzinfo=datetime_timezone.utc),
+    )
+
+    response = client.post(
+        '/api/v1/therapy-lines/',
+        {
+            'person': person.person_id,
+            'line_number': 1,
+            'start_date': '2026-01-02',
+            'progression_date': '2026-01-02',
+            'drugs': [{
+                'concept_id': a.pk,
+                'source_value': 'reported-drug',
+                'start_date': '2026-01-02',
+            }],
+        },
+        format='json',
+        HTTP_X_CLIENT_TIMEZONE='Pacific/Kiritimati',
+    )
+
+    assert response.status_code == 201, response.data
+
+
 def test_regimen_correction_updates_both_concept_slots(setup):
     _, a, b = setup
     result = write(setup, regimen_concept_id=a.pk)
@@ -230,13 +265,13 @@ def test_wrong_table_or_patient_events_never_become_composition(setup, wrong_per
 
 
 def test_same_drug_and_date_in_two_cancers_have_distinct_owned_facts():
-    from tests.test_lines_per_cancer import _concepts, _patient, _drug, PROSTATE
+    from tests.test_lines_per_cancer import _concepts, _patient, _drug, SECONDARY
 
     drugs = _concepts()
     person = _patient()
     kwargs = dict(line_number=1, drugs=[_drug(drugs, 'dexamethasone')], start_date=START)
     primary = author_therapy_line(person, **kwargs)
-    secondary = author_therapy_line(person, disease=PROSTATE, **kwargs)
+    secondary = author_therapy_line(person, disease=SECONDARY, **kwargs)
     assert primary.episode.pk != secondary.episode.pk
     assert set(primary.drug_exposure_ids).isdisjoint(secondary.drug_exposure_ids)
 

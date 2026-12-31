@@ -1,6 +1,7 @@
 import functools
 from collections import defaultdict
 from typing import Any, Callable, ContextManager
+from urllib.parse import urlsplit
 
 from drf_spectacular.utils import (
     OpenApiParameter, OpenApiResponse, extend_schema, extend_schema_view, inline_serializer,
@@ -19,7 +20,7 @@ from patient_portal.models import Identity
 from django.contrib.auth import logout, login, authenticate
 from django.db import DataError, IntegrityError, models, transaction
 from django.db.models import Case, CharField, Count, F, IntegerField, Prefetch, Q, Value, When
-from django.db.models.functions import Cast, Concat, Length
+from django.db.models.functions import Cast, Concat, Length, Lower, Trim
 from django.views.decorators.csrf import csrf_exempt
 from django.utils.decorators import method_decorator
 from django.utils import timezone
@@ -79,7 +80,15 @@ from omop_core.services.mappings import (
     CONCEPT_GENERIC_LAB, CONCEPT_PATIENT_REPORTED_TYPE, HK_OBSERVATION_SYSTEM, LOINC_SYSTEM,
     SNOMED_SYSTEM, get_gender_concept,
 )
-from omop_core.services.demographics import resolve_concept as resolve_demographic_concept
+from omop_core.services.demographics import (
+    is_other_race,
+    normalize_race_detail,
+    normalize_race_source,
+    person_race_category,
+    resolve_concept as resolve_demographic_concept,
+    resolve_race_pair,
+)
+from omop_core.services.write_refusal import WriteRefused
 from omop_core.services.pk import next_pk, next_pk_batch
 from omop_core.mapping.table_relocation import relocatable, relocate_clinical_rows
 from omop_core.services.concept_lock import ConceptLocked, check_concept_lock, check_concept_locks
@@ -132,6 +141,7 @@ from omop_core.mapping.therapy import (
     validate_hemonc_regimen,
 )
 from omop_core.services.concept_cache import concept_by_id as _cc_by_id, concept_by_loinc as _cc_by_loinc, concept_by_name_ilike as _cc_by_name, concept_by_vocab as _cc_by_vocab
+from omop_core.services.local_code_system import LOCAL_CODE_SYSTEM
 from omop_core.services.access import (
     MAPPING_WRITE_ROLES, PROFESSIONAL_ROLES, get_visible_orgs, build_trusting_map, get_admin_orgs,
     has_org_admin_access, has_explicit_org_admin_access, has_mapping_read_access,
@@ -148,7 +158,6 @@ import os
 import re
 from decimal import Decimal, InvalidOperation
 from io import StringIO
-from urllib.parse import urlparse
 from patient_portal.api.public_errors import public_errors
 from patient_portal.api.bulk_upload import (
     BULK_UPLOAD_AUTHENTICATION, BulkUploadPermission, ordered_bundle_entries,
@@ -160,10 +169,13 @@ from .permissions import (
     PatientDeletePermission, PatientSelfScopePermission, ScopedTokenPermission,
     VocabReadPermission, LabSyncPermission, EtlProvisionPermission, EtlImporterPermission,
     get_request_org, is_service_token, is_machine_request, has_system_read_grant,
+    credential_allows_write,
     is_interactive_session, InteractiveSessionPermission,
 )
 from .providers.base import TokenClaims
-from .therapy_line_import import TherapyLineImportSerializer, import_therapy_lines
+from .therapy_line_import import (
+    TherapyLineImportPersonSerializer, TherapyLineImportSerializer, import_therapy_lines,
+)
 from .provenance_org import (
     PROVENANCE_ORG_HEADER, ProvenanceContext, header_organization, raise_on_foreign_attribution,
     resolve_explicit_organization,
@@ -181,7 +193,7 @@ from .serializers import (
     PatientConsentSerializer,
     PatientMessageSerializer,
     ImmunizationSerializer, AllergySerializer,
-    TherapyLineWriteSerializer,
+    TherapyLineWriteSerializer, SourceRecordKeyConflict,
 )
 from django.http import JsonResponse
 from django.views.decorators.http import require_http_methods
@@ -194,25 +206,112 @@ def _genomics_type_concept(user, person):
     return 32865 if get_actor_role(user, person.person_id) in ('self', 'representative') else 32817
 
 
-def _patient_authorship(actor, person):
-    """project_single_value keywords for the author of a PatientRecord save.
-
-    The patient or a verified representative writes patient self-report; the
-    patient's own facts also carry PATIENT_SELF provenance. Anyone else, or a
-    service credential with no Identity, writes with the recipe's type.
-    """
+def _patient_author_role(actor, person):
+    """The caller's role for this person, or None for an anonymous caller."""
     from omop_core.authorization import get_actor_role
-    from omop_core.services.omop_projection import patient_self_report_type
 
     if not getattr(actor, 'is_authenticated', False):
-        return {}
-    role = get_actor_role(actor, person.person_id)
-    if role not in ('self', 'representative') or not (self_report := patient_self_report_type()):
-        return {}
+        return None
+    return get_actor_role(actor, person.person_id)
+
+
+def _propagate_pair_fact_dates(fact_dates, fact_ids):
+    """Copy a source pair's date and result id onto its canonical read-model (#2397).
+
+    A pair editor dates the source field; the projection that writes the fact
+    is on the canonical field. Both must carry the same clinical day. The pair
+    inventory is ``SOURCE_PAIR_CANONICALS``, the one the shared form and
+    derivation read; direct bilirubin maps to itself there, which is a no-op.
+    """
+    from omop_core.services.source_pair_dates import SOURCE_PAIR_CANONICALS
+
+    for source, canonical in SOURCE_PAIR_CANONICALS.items():
+        if source in fact_dates and canonical not in fact_dates:
+            fact_dates[canonical] = fact_dates[source]
+        if source in fact_ids and canonical not in fact_ids:
+            fact_ids[canonical] = fact_ids[source]
+
+
+def _propagate_pair_as_of(as_of):
+    """Copy a source pair's reading day onto its canonical read-model (#3030).
+
+    A questionnaire (or a confirmation) names the pair's source field, while the
+    projection that writes the fact is on the canonical field. Without this the
+    canonical fact is dated today and so is the pair's remembered day, and a
+    backfilled answer then beats a newer import that arrived after it.
+    """
+    from omop_core.services.source_pair_dates import SOURCE_PAIR_CANONICALS
+
+    if not as_of:
+        return as_of
+    as_of = dict(as_of)
+    for source, canonical in SOURCE_PAIR_CANONICALS.items():
+        if source in as_of and canonical not in as_of:
+            as_of[canonical] = as_of[source]
+    return as_of
+
+
+def _authored_pair_dates(serializer, fact_dates, as_of=None):
+    """The clinical day to remember for each source pair this PATCH authored (#2426).
+
+    A dated edit names its day, a reading taken earlier (``as_of``, a
+    questionnaire's submission) names its own, and an undated one projects onto
+    today as it always did. Only pairs the serializer actually authored are
+    here, so an autosave echo cannot re-date a pending pair.
+    """
+    from django.utils import timezone
+    from omop_core.services.source_pair_dates import (
+        SOURCE_PAIR_CANONICALS, pair_sources_in,
+    )
+
+    sources = pair_sources_in(getattr(serializer, '_source_pairs', ()))
+    today = timezone.localdate()
+    dates = {}
+    entered_default = set()
+    for source in sources:
+        canonical = SOURCE_PAIR_CANONICALS[source]
+        # apply_patient_record_patch propagated as_of to the canonical, so the
+        # source's own entry is always the one that carries the reading's day.
+        when = (as_of or {}).get(source)
+        explicit = (
+            fact_dates.get(source)
+            or fact_dates.get(canonical)
+            or (when[0] if when else None)
+        )
+        if explicit is None and source in ('serum_calcium_level', 'albumin_level'):
+            entered_default.add(source)
+        dates[source] = explicit or today
+    return dates, entered_default
+
+
+def _patient_author(actor, person):
+    """(is the caller the patient or their representative, project_single_value keywords).
+
+    One role lookup answers both. The patient or a verified representative
+    writes patient self-report; the patient's own facts also carry
+    PATIENT_SELF provenance. Anyone else, or a service credential with no
+    Identity, writes with the recipe's type. A patient author with empty
+    keywords means the self-report type concept is not loaded.
+    """
+    from omop_core.services.omop_projection import patient_self_report_type
+
+    role = _patient_author_role(actor, person)
+    patient_author = role in ('self', 'representative')
+    if not patient_author or not (self_report := patient_self_report_type()):
+        return patient_author, {}
     authorship = {'type_concept_id': self_report}
     if role == 'self':
         authorship['patient_user_id'] = f'{actor.issuer}|{actor.sub}'
-    return authorship
+    return patient_author, authorship
+
+
+def _patient_authorship(actor, person):
+    """project_single_value keywords for the author of a PatientRecord save.
+
+    The medication-context writer wants only the keywords; the record
+    editors use _patient_author for the role as well.
+    """
+    return _patient_author(actor, person)[1]
 
 
 def _write_genetic_mutations(person, mutations, type_concept_id):
@@ -251,7 +350,8 @@ def _drop_proposed_list_items(patient_info, patch_data):
 
 
 def apply_patient_record_patch(person, patient_info, data, *, actor, allow_reject=False, as_of=None,
-                               revision_source='', enforce_read_only=False, outcome=None):
+                               revision_source='', fact_ids_out=None, descriptors=None,
+                               enforce_read_only=False, outcome=None):
     """Apply a partial update to a person's PatientRecord, as ``actor`` writes it.
 
     The save path of ``PATCH /api/v1/patient-records/<id>/`` and ``/me/``,
@@ -269,10 +369,17 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
     any other caller) the key is ignored and a blank is stored exactly as it always was.
 
     ``as_of`` maps a field to ``(date, datetime or None)``, when the reading behind its
-    value was taken. Only a professional's confirmation of a proposal passes it (#2870):
-    the projected fact is then dated that day instead of today (``project_single_value``).
+    value was taken: the projected fact is then dated that day instead of today
+    (``project_single_value``). A professional's confirmation of a proposal passes it
+    (#2870), and so does each questionnaire answer, by its submission (#3012), which is
+    also why a field named there is projected even when its value is unchanged.
     ``revision_source`` is stored on each revision row it writes (a confirmation passes
     ``confirmed_from_proposal``, so the history tells it from a typed edit).
+    ``fact_ids_out``, when given, receives the id of each fact the save projected
+    (the client corrects a result's date with it later).
+    ``descriptors``, when given, is a descriptor the caller already built (the survey
+    mapping reads it to decide which fields project), so the save does not build it
+    again for the same response.
 
     A body with ``"reject_only": true`` only rejects: it may carry nothing but the fields
     it names in ``rejected_proposals``, each blank, and it writes nothing else. A named
@@ -291,6 +398,7 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
         if not allow_reject:
             raise PermissionDenied('Only a signed-in person can reject a proposal.')
         _check_reject_only(data, named)
+    as_of = _propagate_pair_as_of(as_of)
     # patient_name targets Person, not PatientRecord, so it is handled by hand
     # here exactly as /patient-info/me/ handles it — through the same pair of
     # helpers, so the two routes cannot drift apart again. This is the route
@@ -347,6 +455,19 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
         for f in list(patch_data) if f in _PROFILE_DEMOGRAPHIC_FIELDS
     }
     mutations = patch_data.pop('genetic_mutations', None) if 'genetic_mutations' in patch_data else None
+    # Episode-derived line fields are projections of a therapy line, not
+    # columns: authoring them through the serializer would be undone by the
+    # next derivation (#2106). Collect them and write the line instead.
+    from omop_core.services.therapy_line_form import (
+        THERAPY_LINE_FORM_FIELDS, changed_line_values,
+    )
+    # The editor PATCHes the complete GET representation, so every line
+    # field arrives on every save (as the derived display name, or null).
+    # Only a value that differs from the record is an instruction.
+    therapy_line_edits = changed_line_values({
+        key: patch_data.pop(key) for key in list(patch_data)
+        if key in THERAPY_LINE_FORM_FIELDS
+    }, patient_info)
     # The editor PATCHes the complete GET representation.  A projected
     # mutation list carried back unchanged is therefore an autosave echo,
     # not an instruction to replace its OMOP rows (and it may be empty
@@ -358,10 +479,41 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
     if mutations is not None and priority_edits:
         raise ValidationError({'genetic_mutations': 'Edit either the full list or named priority fields in one request.'})
 
+    # A dated edit is {field: {"value": ..., "date": "YYYY-MM-DD"}}: one
+    # result, not a structured value. Unwrap it before the serializer sees
+    # a field value and carry its clinical date into the projection. The
+    # shared form uses the same contract; the standalone editor used to
+    # lose the date picked on a lab row (#2439).
+    fact_dates = {}
+    requested_fact_ids = {}
+    if any(isinstance(value, dict) and set(value) in (
+            {'value', 'date'}, {'value', 'date', 'fact_id'})
+           for value in patch_data.values()):
+        from omop_core.services.field_write_service import split_dated_edits
+        from omop_core.services.write_descriptor import build_writable_field_descriptor
+        for field, value in list(patch_data.items()):
+            if not (isinstance(value, dict)
+                    and set(value) == {'value', 'date', 'fact_id'}):
+                continue
+            try:
+                requested_fact_ids[field] = int(value['fact_id'])
+            except (TypeError, ValueError) as exc:
+                raise ValidationError(
+                    {field: 'fact_id must identify the result being dated.'}) from exc
+            patch_data[field] = {key: item for key, item in value.items()
+                                 if key != 'fact_id'}
+        patch_data, fact_dates, refusal = split_dated_edits(
+            patch_data, build_writable_field_descriptor())
+        if refusal is not None:
+            raise ValidationError({'detail': refusal})
+        _propagate_pair_fact_dates(fact_dates, requested_fact_ids)
+
+    projected_fact_ids = {}
     with transaction.atomic():
         # Match derivation's lock order and serialize the read/modify/write
         # of user_edited_fields as well as same-day OMOP projection.
         patient_info = PatientRecord.objects.select_for_update().get(pk=patient_info.pk)
+        person.refresh_from_db()
         # A blank value for a field the record shows only a proposal on is the user
         # rejecting that proposal (#2671). The record holds nothing to clear, so it
         # is not written as an edit: it is remembered below, and the field leaves
@@ -370,6 +522,33 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
         rejected = proposal_clears(patient_info, patch_data, declared_rejections)
         if rejected:
             patch_data = {key: value for key, value in patch_data.items() if key not in rejected}
+        # Race's category and its free-text detail are one logical answer stored
+        # in two columns. Validate and settle the pair against the locked row
+        # before the serializer saves anything (#3327).
+        race_present = 'race' in demographics
+        detail_present = 'race_other_detail' in patch_data
+        detail_raw = patch_data.pop('race_other_detail', None) if detail_present else None
+        if race_present or detail_present:
+            try:
+                pair = resolve_race_pair(
+                    current_race=patient_info.race,
+                    current_detail=patient_info.race_other_detail,
+                    race_present=race_present,
+                    incoming_race=demographics.get('race'),
+                    detail_present=detail_present,
+                    incoming_detail=detail_raw,
+                )
+            except WriteRefused as exc:
+                message = str(exc)
+                field_name = (
+                    'race_other_detail'
+                    if message.startswith('race_other_detail:') else 'race'
+                )
+                raise ValidationError({field_name: [message]}) from exc
+            if race_present:
+                demographics['race'] = pair['race']
+            if detail_present or pair['detail_changed']:
+                patch_data['race_other_detail'] = pair['detail']
         # The same for a created field, named ``custom_fields.<name>`` (#2857): the
         # blank is a rejection, not an edit, so its key leaves the values to write.
         rejected_created = created_proposal_clears(patient_info, custom_payload, declared_rejections)
@@ -394,8 +573,22 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
             if outcome is not None:
                 outcome['not_rejected'] = left
             return patient_info, {}
-        serializer = PatientRecordSerializer(patient_info, data=patch_data, partial=True)
+        serializer = PatientRecordSerializer(
+            patient_info, data=patch_data, partial=True,
+            # A dated correction names its day even when the number and unit
+            # are unchanged, so its pair is still the reader's fact.
+            # A reading dated `as_of` (a questionnaire answer, a confirmation) is
+            # an authored edit of that day even when its value repeats: without
+            # this the serializer calls a repeated pair an echo, and the retry
+            # path then re-projects it on the first answer's day (#3030).
+            context={'dated_fields': set(fact_dates) | set(as_of or {})},
+        )
         serializer.is_valid(raise_exception=True)
+        if therapy_line_edits and hasattr(
+                patient_info, '_preserved_legacy_refractory_status'):
+            # A changed line recalculates the refractory status; only an
+            # unrelated edit preserves an echoed legacy display.
+            del patient_info._preserved_legacy_refractory_status
         # Read against the locked row: only a key whose value moved is an edit.
         custom_edits, custom_definitions = {}, {}
         if custom_payload is not None:
@@ -419,15 +612,152 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
             for field in serializer.validated_data
             if hasattr(patient_info, field)
         }
+        previous_receptors = {
+            field: getattr(patient_info, field, None)
+            for field in ('estrogen_receptor_status', 'progesterone_receptor_status')
+        }
+        derived_from_pair = set(getattr(serializer, '_derived_from_pair', ()))
+        date_only_fields = {
+            # A date with an unchanged value is a correction, not a new
+            # result: `move_owned_fact_date` moves the fact this projector
+            # owns, with the named one when the client sends a fact_id and
+            # the newest matching one otherwise. When no owned fact
+            # matches, the projection below records a new result instead
+            # of refusing (an equal value on another day is legitimate,
+            # #2454 review).
+            field for field in fact_dates
+            if field in serializer.validated_data
+            and serializer.validated_data[field] == previous_values.get(field)
+        }
         direct_fields = {
             field for field in serializer.validated_data
             if field in PATIENT_RECORD_OMOP_MAPPED_FIELDS
             and (serializer.validated_data[field] != previous_values.get(field)
+                 or field in fact_dates  # a date-only correction still names its day
+                 # An edit dated `as_of` is a fact of that day even when the
+                 # value repeats: a questionnaire's second "ECOG 1" on another
+                 # day is a new assessment, not a note on the first (#2998).
+                 or field in (as_of or {})
                  or (field in {'relapse_count', 'treatment_refractory_status'}
                      and field not in (patient_info.therapy_overrides or {})
                      and serializer.validated_data[field] is not None))
         }
-        _apply_patient_name(person, patient_name)
+        # Direct bilirubin's pair is one fact (#2318): a changed unit with
+        # the same number still needs the projection to carry the new unit.
+        from omop_core.services import direct_bilirubin_units as _direct_units
+        from omop_core.services.source_pair_dates import (
+            SOURCE_PAIR_CANONICALS, SOURCE_PAIR_FIELDS,
+            field_matches, pair_canonicals_in, pair_fields_match,
+            pair_sources_in, stored_dates,
+        )
+        authored_fields = set(getattr(serializer, '_source_pairs', ()))
+        authored_pairs = pair_sources_in(authored_fields)
+        # The submitted unit is normalised to its storage code, so a stored
+        # spelling difference is an echo, not an edit: do not mark that
+        # unit pending on its own (#2508). A pending pair's markers already
+        # exist; the retry below re-projects its canonical.
+        direct_fields -= {
+            field for fields in SOURCE_PAIR_FIELDS.values()
+            for field in fields - authored_fields
+            if field in direct_fields and field.endswith('_units')
+        }
+        if (_direct_units.PAIR_FIELD in serializer.validated_data
+                and not pair_fields_match(
+                    {_direct_units.PAIR_FIELD, _direct_units.UNIT_FIELD},
+                    serializer.validated_data, patient_info)):
+            direct_fields.add(_direct_units.PAIR_FIELD)
+        # A resend of a pending pair whose projection failed is a retry, not
+        # an authored edit, so the serializer drops it as an echo. Project
+        # it again on the day it was first entered, without dating it again
+        # (#2426); the shared form's retry has the same contract.
+        pending_pair_dates = stored_dates(patient_info)
+        retried_pairs = {
+            source for source in pair_sources_in(serializer.validated_data)
+            if source in pending_pair_dates
+            and source in (patient_info.user_edited_fields or [])
+            and source not in authored_pairs
+        }
+        for source in retried_pairs:
+            canonical = SOURCE_PAIR_CANONICALS[source]
+            if canonical in serializer.validated_data:
+                direct_fields.add(canonical)
+                fact_dates.setdefault(canonical, pending_pair_dates[source])
+        # Mirror the shared form's pending condition-code retry: a resend of an
+        # unchanged pending code by the same editor is a retry, not an echo.
+        from omop_core.models import RecordRevision
+        from omop_core.services.condition_codes import CONDITION_CODE_FIELDS
+        revision_changed_by = (
+            str(actor.pk)
+            if getattr(actor, 'is_authenticated', False)
+            and getattr(actor, 'pk', None) is not None
+            else 'system'
+        )
+        condition_retry_previous = {}
+        pending_condition_fields = set(patient_info.user_edited_fields or ())
+        for field in CONDITION_CODE_FIELDS:
+            if field not in serializer.validated_data:
+                continue
+            if field not in pending_condition_fields:
+                continue
+            submitted = serializer.validated_data.get(field)
+            if submitted != previous_values.get(field):
+                continue
+            latest_revision = (
+                RecordRevision.objects.filter(
+                    patient_record_id=patient_info.pk, field=field)
+                .order_by('-changed_at', '-pk')
+                .first()
+            )
+            if (
+                latest_revision is None
+                or str(latest_revision.changed_by) != revision_changed_by
+                or str(latest_revision.new_value or '').strip()
+                != str(submitted or '').strip()
+            ):
+                continue
+            direct_fields.add(field)
+            condition_retry_previous[field] = latest_revision.old_value
+        # A dated result envelope makes an unchanged value an edit on cb-v2
+        # (`or field in fact_dates` above), while the editor autosaves the
+        # whole GET representation. An unchanged ECOG score carrying the day
+        # the record already shows is that echo: projecting it would write a
+        # new fact and redate the assessment (#2995 back-merge). A different
+        # day is a date-only correction and stays; `as_of` is an authored
+        # reading (a questionnaire answer or a confirmation) and stays too.
+        score_pending = 'ecog_performance_status' in set(
+            patient_info.user_edited_fields or ())
+        ecog_echo = (
+            'ecog_performance_status' in serializer.validated_data
+            and serializer.validated_data['ecog_performance_status']
+            == previous_values.get('ecog_performance_status')
+            and 'ecog_performance_status' not in (as_of or {})
+            and 'ecog_performance_status' not in requested_fact_ids
+            and not score_pending
+            and patient_info.ecog_assessment_date
+            == fact_dates.get('ecog_performance_status')
+        )
+        if ecog_echo:
+            direct_fields.discard('ecog_performance_status')
+            date_only_fields.discard('ecog_performance_status')
+            fact_dates.pop('ecog_performance_status', None)
+        # ECOG Assessment Date is the date of the score's fact (#2988), which
+        # project_single_value dates as_of, a dated edit, or today. Resolve the
+        # day once and pass it to the projection too, so a save crossing local
+        # midnight cannot date the record and the fact on different days.
+        ecog_as_of = (as_of or {}).get('ecog_performance_status')
+        ecog_fact_date = (
+            fact_dates.get('ecog_performance_status')
+            or (ecog_as_of[0] if ecog_as_of else timezone.localdate())
+        )
+        if ('ecog_performance_status' in direct_fields
+                and 'ecog_performance_status' not in (as_of or {})):
+            fact_dates.setdefault('ecog_performance_status', ecog_fact_date)
+        if _apply_patient_name(person, patient_name):
+            # patient_name targets Person; advance the record's recency without
+            # saving the record and recalculating its clinical fields.
+            now = timezone.now()
+            PatientRecord.objects.filter(pk=patient_info.pk).update(updated_at=now)
+            patient_info.updated_at = now
         if priority_edits:
             from omop_core.services.genomics import replace_priority_fields
             type_id = _genomics_type_concept(actor, person)
@@ -465,7 +795,7 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
                     direct_fields.add(demo_field)
                     demo_update_fields.append(demo_field)
             if demo_update_fields:
-                patient_info.save(update_fields=demo_update_fields)
+                patient_info.save(update_fields=[*demo_update_fields, 'updated_at'])
 
         # Profile fields are backed by Person/Location, not OMOP clinical
         # tables — exclude them from user_edited_fields.
@@ -473,8 +803,18 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
         # so Person.gender_source_value gets the display text.
         profile_patch_data = dict(serializer.validated_data)
         profile_patch_data.update(demographics)
+        if ('race' in demographics
+                and person_race_category(person) != demographics['race']):
+            # An explicitly supplied category also repairs a diverged Person
+            # even when PatientRecord already held that same value.
+            direct_fields.add('race')
+            if (patient_info.race_other_detail is not None
+                    or person.race_other_detail != patient_info.race_other_detail):
+                direct_fields.add('race_other_detail')
+                profile_patch_data['race_other_detail'] = (
+                    patient_info.race_other_detail)
         profile_projected = _project_profile_fields(
-            person, direct_fields, profile_patch_data,
+            person, direct_fields, profile_patch_data, patient_info,
         )
         if 'date_of_birth' in profile_projected:
             # PatientRecord.save calculates age from its related Person when
@@ -483,16 +823,40 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
             patient_info.person = person
         clinical_fields = direct_fields - profile_projected
 
-        # ECOG Assessment Date is the date of the score's fact (#2988), which
-        # project_single_value dates as_of or today.
-        ecog_as_of = (as_of or {}).get('ecog_performance_status')
-        ecog_fact_date = ecog_as_of[0] if ecog_as_of else timezone.localdate()
-
         if clinical_fields:
-            edited = set(patient_info.user_edited_fields or []) | clinical_fields
+            # A source pair is the reader's fact; the canonical it derives
+            # is a read-model, so it must not enter the pending set as if
+            # it were a second edit (and must not retire the pair below).
+            edited = (
+                set(patient_info.user_edited_fields or [])
+                | (clinical_fields - derived_from_pair)
+                | set(getattr(serializer, '_source_pairs', ()))
+            )
             patient_info.user_edited_fields = sorted(edited)
-            patient_info.save(update_fields=['user_edited_fields'])
-        _write_record_revisions(patient_info, previous_values, actor, revision_source)
+            from omop_core.services.legacy_answer_preservation import release as release_legacy
+            legacy_released = release_legacy(patient_info, clinical_fields)
+            from omop_core.services.source_pair_dates import remember_dates
+            authored_dates, entry_default_dates = _authored_pair_dates(
+                serializer, fact_dates, as_of)
+            remember_dates(
+                patient_info, authored_dates, entry_default_dates)
+            patient_info.save(update_fields=[
+                'user_edited_fields', 'pending_source_pair_dates']
+                + (['legacy_preserved_fields'] if legacy_released else []))
+        # A typed ECOG date sent with the score is replaced by the fact's own
+        # day in this same save (#2988). Defer its revision row so the history
+        # records the value that was stored, not an intermediate one.
+        ecog_revision_deferred = (
+            'ecog_performance_status' in direct_fields
+            and 'ecog_assessment_date' in previous_values
+        )
+        revision_previous = previous_values
+        if ecog_revision_deferred:
+            revision_previous = {
+                field: value for field, value in previous_values.items()
+                if field != 'ecog_assessment_date'
+            }
+        _write_record_revisions(patient_info, revision_previous, actor, revision_source)
 
         # Handle language skills (PersonLanguageSkill rows).
         touched_languages = False
@@ -508,16 +872,19 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
             # then forward through each field's own mapping. A formula may
             # read these, so they are stored before the recompute below.
             previous_custom = custom_field_values.store(patient_info, custom_edits)
-            patient_info.save(update_fields=['custom_fields', 'user_edited_fields'])
+            patient_info.save(update_fields=['custom_fields', 'user_edited_fields', 'updated_at'])
             _write_custom_field_revisions(patient_info, previous_custom, custom_edits, actor)
             custom_field_values.acknowledge(patient_info, custom_field_values.project(
                 person, custom_edits, custom_definitions,
                 **_patient_authorship(actor, person)))
-            patient_info.save(update_fields=['user_edited_fields'])
+            patient_info.save(update_fields=['user_edited_fields', 'updated_at'])
             previous_values['custom_fields'] = previous_custom
 
         if clinical_fields:
-            from omop_core.services.patient_record_service import recompute_patient_record_fields
+            from omop_core.services.patient_record_service import (
+                imwg_flc_component_for_edit, recompute_patient_record_fields,
+                slim_components_for_edit,
+            )
 
             projection_data = dict(serializer.validated_data)
             if 'medication_contexts' in clinical_fields:
@@ -525,26 +892,145 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
                 projection_data['medication_contexts'] = context_delta(
                     previous_values.get('medication_contexts') or {},
                     projection_data['medication_contexts'])
-            projected = PatientRecordViewSet._project_mapped_fields(
-                person, clinical_fields, projection_data, actor=actor, as_of=as_of,
+            condition_previous = dict(previous_values)
+            condition_previous.update(condition_retry_previous)
+            changed_fields_for_projection = {
+                name for name in clinical_fields
+                if not field_matches(
+                    name, getattr(patient_info, name),
+                    previous_values.get(name))
+            }
+            changed_pair_canonicals = pair_canonicals_in(
+                changed_fields_for_projection)
+            date_only_fields -= changed_pair_canonicals
+            from omop_core.services.patient_record_service import (
+                crab_projection_value,
             )
+            projection_data = {
+                name: (
+                    crab_projection_value(
+                        patient_info, name, value, from_pair=True)
+                    if name in changed_pair_canonicals else
+                    value if name in changed_fields_for_projection else
+                    crab_projection_value(patient_info, name, value)
+                )
+                for name, value in projection_data.items()
+            }
+            projected, projected_fact_ids = PatientRecordViewSet._project_mapped_fields(
+                person, clinical_fields, projection_data, actor=actor, as_of=as_of,
+                fact_dates=fact_dates, date_only_fields=date_only_fields,
+                known_fact_ids=requested_fact_ids, descriptors=descriptors,
+                previous_values=condition_previous,
+            )
+            from omop_core.services.condition_codes import (
+                CONDITION_WRITER_FIELDS, PENDING_CONDITION_ONSETS_FIELD,
+            )
+            if clinical_fields & CONDITION_WRITER_FIELDS:
+                # Condition projection keeps retry onset bookkeeping on its own
+                # row; reload it before recompute saves this locked instance.
+                patient_info.refresh_from_db(
+                    fields=[PENDING_CONDITION_ONSETS_FIELD])
+            if _direct_units.PAIR_FIELD in projected:
+                # A successful projection confirms the pair as a whole; an
+                # orphan unit marker would re-attach the old unit to a
+                # later import.
+                projected.add(_direct_units.UNIT_FIELD)
             patient_info.user_edited_fields = sorted(
                 set(patient_info.user_edited_fields or []) - projected
             )
             if 'ecog_performance_status' in projected:
-                # The score's fact is written: give the record its date, not read back.
+                # The score's fact is written: give the record its date, not
+                # read back. A typed date gives way to the fact's own day.
                 from omop_core.services.patient_record_service import pair_ecog_assessment_date
-                previous_assessment_date = patient_info.ecog_assessment_date
+                previous_assessment_date = previous_values.get(
+                    'ecog_assessment_date', patient_info.ecog_assessment_date)
                 if pair_ecog_assessment_date(patient_info, ecog_fact_date):
-                    patient_info.save(update_fields=['ecog_assessment_date', 'user_edited_fields'])
-                    _write_record_revisions(patient_info,
-                                            {'ecog_assessment_date': previous_assessment_date},
-                                            actor, revision_source)
-            recompute_patient_record_fields(patient_info, changed_fields=clinical_fields)
+                    patient_info.save(update_fields=[
+                        'ecog_assessment_date', 'user_edited_fields'])
+                    _write_record_revisions(
+                        patient_info,
+                        {'ecog_assessment_date': previous_assessment_date},
+                        actor, revision_source)
+            elif ecog_revision_deferred:
+                # The score did not project, so the typed date was stored as
+                # sent: record that one change. Save the acknowledgements
+                # first: the revision writer refreshes the record, and an
+                # unsaved marker set would otherwise be restored.
+                patient_info.save(update_fields=['user_edited_fields'])
+                _write_record_revisions(
+                    patient_info,
+                    {'ecog_assessment_date': previous_values['ecog_assessment_date']},
+                    actor, revision_source)
+            # The trigger is what this save wrote; the overlay is what is
+            # still pending after projection. A SLiM-input save reads the
+            # scan narrowly here, under the record lock and after
+            # projection, so its verdict matches the next refresh (#2885).
+            slim_components = slim_components_for_edit(
+                person, trigger_fields=clinical_fields)
+            changed_imwg_inputs = {
+                name for name in clinical_fields
+                if (previous_values.get(name) != getattr(patient_info, name)
+                    or name in fact_dates or name in (as_of or {}))
+            }
+            imwg_flc_component = imwg_flc_component_for_edit(
+                person, trigger_fields=changed_imwg_inputs)
+            retried_canonicals = {
+                SOURCE_PAIR_CANONICALS[source] for source in retried_pairs
+            }
+            recompute_patient_record_fields(
+                patient_info,
+                changed_fields=clinical_fields,
+                calcium_authored_fields=(
+                    set(clinical_fields) - retried_canonicals
+                ),
+                previous_values=previous_receptors,
+                pair_derived=derived_from_pair,
+                crab_trigger_fields={
+                    # The editor PATCHes the representation it read, so an
+                    # unchanged eGFR, unit spelling or date-only correction is
+                    # present in the body; only a value that actually moved
+                    # may re-derive a stated CRAB verdict.
+                    *changed_fields_for_projection,
+                    *changed_pair_canonicals,
+                },
+                slim_components=slim_components,
+                imwg_flc_component=imwg_flc_component,
+                imwg_trigger_fields=changed_imwg_inputs,
+            )
             patient_info.refresh_from_db()
-        elif profile_projected or touched_languages or custom_edits:
+        elif profile_projected or custom_edits:
             from omop_core.services.patient_record_service import recompute_patient_record_fields
             recompute_patient_record_fields(patient_info, changed_fields=profile_projected)
+            patient_info.refresh_from_db()
+
+        # Rows are written above; the flattened columns the matcher reads
+        # are derived from them and were the one thing a language edit
+        # left stale until the next full derivation.
+        if touched_languages:
+            from omop_core.services.patient_record_service import sync_language_columns
+            patient_info = sync_language_columns(person, patient_info)
+
+        # Full-form autosave echoes are not confirmations (#1988). Only an
+        # actual change of the answer may create/renew its provenance.
+        # Category edits can withdraw it, but cannot authenticate an old True.
+        if ('no_pre_existing_conditions' in direct_fields
+                or ('preexisting_conditions' in direct_fields
+                    and patient_info.no_pre_existing_conditions is not True)):
+            from omop_core.services.pre_existing_conditions import (
+                sync_no_preexisting_conditions,
+            )
+            sync_no_preexisting_conditions(
+                patient_info, source=_attestation_source(actor, person))
+
+        # Authoring a line is part of this save, not a follow-up: a refusal
+        # must roll back the rest of the PATCH with it, as any other invalid
+        # field would, and a write must not outlive a 400.
+        if therapy_line_edits:
+            from omop_core.services.therapy_line_form import author_lines_from_form
+            applied, rejected_lines = author_lines_from_form(
+                person, therapy_line_edits, disease=patient_info.disease)
+            if rejected_lines:
+                raise ValidationError(rejected_lines)
             patient_info.refresh_from_db()
 
         # A direct edit is approved: the provisional picture takes it too,
@@ -561,6 +1047,9 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
                 {'custom_fields', *map(custom_field_values.pending_key, custom_edits)}
                 if custom_edits else set()))
 
+    if fact_ids_out is not None:
+        fact_ids_out.update(projected_fact_ids)
+    patient_info.__dict__.pop('_preserved_legacy_refractory_status', None)
     return patient_info, previous_values
 
 
@@ -1044,8 +1533,9 @@ def _apply_patient_name(person, name):
 # them to PatientRecord.
 
 _PROFILE_SIMPLE_PERSON_FIELDS = frozenset({
-    'email', 'phone_number', 'facility_name', 'validated', 'validated_by',
-    'validation_date', 'suppress_demographics_for_others',
+    'email', 'phone_number', 'facility_name', 'race_other_detail',
+    'validated', 'validated_by', 'validation_date',
+    'suppress_demographics_for_others',
 })
 
 _PROFILE_DEMOGRAPHIC_FIELDS = {
@@ -1113,7 +1603,10 @@ def _validate_location_fields(location_patch, person, patient_info=None):
     # and also against Location values for the projection.
     existing_lat = getattr(patient_info, 'latitude', None) if patient_info else None
     existing_lng = getattr(patient_info, 'longitude', None) if patient_info else None
-    if existing_lat is None and existing_lng is None and person.location_id:
+    if patient_info is None and person.location_id:
+        # Only a caller without a PatientRecord may borrow the Location pair;
+        # the DB constraint is on PatientRecord, so a partial patch against an
+        # empty record must be rejected rather than validated against Location.
         loc = Location.objects.filter(location_id=person.location_id).first()
         if loc:
             existing_lat = loc.latitude
@@ -1130,7 +1623,7 @@ def _validate_location_fields(location_patch, person, patient_info=None):
         })
 
 
-def _project_profile_fields(person, direct_fields, patch_data):
+def _project_profile_fields(person, direct_fields, patch_data, patient_info=None):
     """Project profile fields from PatientRecord onto Person/Location.
 
     Called after the serializer has saved profile values to PatientRecord.
@@ -1146,6 +1639,29 @@ def _project_profile_fields(person, direct_fields, patch_data):
 
     person_changed = []
 
+    if 'race_other_detail' in profile_fields:
+        detail_value = patch_data.get('race_other_detail')
+        if detail_value is not None:
+            detail_value = normalize_race_detail(detail_value)
+        if detail_value is not None:
+            supplied_race = patch_data.get('race')
+            if 'race' in profile_fields:
+                effective_race = supplied_race
+            elif (supplied_race is not None
+                  and not is_other_race(person_race_category(person))):
+                # The record and Person disagree and the request explicitly
+                # supplied the category: project both values together.
+                profile_fields.add('race')
+                effective_race = supplied_race
+            else:
+                effective_race = person_race_category(person)
+            if not is_other_race(effective_race):
+                raise ValidationError({
+                    'race_other_detail': [
+                        'only allowed when race is Other Race.',
+                    ],
+                })
+
     # ---- Simple Person columns ----
     for field in profile_fields & _PROFILE_SIMPLE_PERSON_FIELDS:
         value = patch_data[field]
@@ -1160,47 +1676,9 @@ def _project_profile_fields(person, direct_fields, patch_data):
     # therefore replace every OMOP representation together; otherwise a stale
     # birth_datetime could disagree with year/month/day after an edit.
     if profile_fields & {'date_of_birth', 'date_of_birth_precision'}:
-        dob = patch_data.get('date_of_birth')
-        if dob is None and 'date_of_birth' not in patch_data:
-            # Precision-only PATCH: reconstruct DOB from Person's existing fields.
-            if person.year_of_birth:
-                from datetime import date as _date
-                try:
-                    dob = _date(
-                        person.year_of_birth,
-                        person.month_of_birth or 1,
-                        person.day_of_birth or 1,
-                    )
-                except ValueError:
-                    dob = _date(person.year_of_birth, 1, 1)
-        if isinstance(dob, str):
-            dob = parse_date(dob)
-        precision = patch_data.get('date_of_birth_precision')
-        if dob:
-            if precision == 'year':
-                month_val = None
-                day_val = None
-            elif precision == 'month':
-                month_val = dob.month
-                day_val = None
-            else:
-                month_val = dob.month
-                day_val = dob.day
-            values = {
-                'year_of_birth': dob.year,
-                'month_of_birth': month_val,
-                'day_of_birth': day_val,
-                'birth_datetime': (
-                    timezone.make_aware(datetime.combine(dob, datetime.min.time()))
-                ),
-            }
-        else:
-            values = {
-                'year_of_birth': None,
-                'month_of_birth': None,
-                'day_of_birth': None,
-                'birth_datetime': None,
-            }
+        from omop_core.services.birth_dates import normalize_birth_date, person_birth_values
+        dob, precision = normalize_birth_date(person, patch_data)
+        values = person_birth_values(dob, precision)
         for attr, value in values.items():
             if getattr(person, attr) != value:
                 setattr(person, attr, value)
@@ -1240,24 +1718,19 @@ def _project_profile_fields(person, direct_fields, patch_data):
             location_updates[column] = incoming
 
         if location_updates:
-            location = None
-            if person.location_id:
-                location = Location.objects.filter(
-                    location_id=person.location_id
-                ).first()
-            if location is None:
-                location = Location(location_id=next_pk(Location, 'location_id'))
-            location_changed = [
-                c for c, v in location_updates.items() if getattr(location, c) != v
-            ]
-            for column, value in location_updates.items():
-                setattr(location, column, value)
-            if location._state.adding:
-                location.save()
-                person.location_id = location.location_id
-                person_changed.append('location_id')
-            elif location_changed:
-                location.save(update_fields=location_changed)
+            if {'latitude', 'longitude'} & location_fields:
+                # Project the effective pair, not just the submitted
+                # coordinate: a half-set Location breaks the next derivation.
+                if patient_info is None:
+                    patient_info = PatientRecord.objects.filter(person=person).first()
+                location_updates['latitude'] = getattr(patient_info, 'latitude', None)
+                location_updates['longitude'] = getattr(patient_info, 'longitude', None)
+            # Reuse the shared-form clone-on-write implementation: a Location
+            # deduplicated across Persons must never be mutated in place.
+            from omop_core.services.field_write_service import apply_location
+            location_dirty = set()
+            apply_location(person, location_updates, location_dirty)
+            person_changed.extend(sorted(location_dirty))
 
     if person_changed:
         person.save(update_fields=person_changed)
@@ -1312,6 +1785,25 @@ def _changed_fields(patient_record, previous_values, prev_val):
     }
 
 
+def _attestation_source(user, person):
+    """Provenance for an authored answer: who stated it, never a clinical decision."""
+    from patient_portal.services import patient_person_for
+    if getattr(user, 'is_staff', False):
+        return 'clinician'
+    if patient_person_for(user) == person:
+        return 'patient'
+    from omop_core.authorization import get_actor_role
+    if get_actor_role(user, person.pk) == 'representative':
+        # Keep the explicit source within the existing 20-character column.
+        return 'proxy'
+    return 'clinician'
+
+
+def _request_revision_writer(patient_record, previous_values, request):
+    """``revision_writer`` for the explicit-answer endpoints, which pass the request."""
+    return _write_record_revisions(patient_record, previous_values, request.user)
+
+
 def _patient_contributed(patient_info):
     """``patient_contributed_fields`` for a record read (#3009): field names only, no values."""
     from omop_core.services.patient_contributed import patient_contributed_fields
@@ -1321,48 +1813,17 @@ def _patient_contributed(patient_info):
 def _write_record_revisions(patient_record, previous_values, user, source=''):
     """Persist field-level revision-history rows for a PatientRecord update.
 
-    PHR-S FM TI.1.2#04. ``previous_values`` maps field name -> value BEFORE the
-    update (as captured by the PATCH path). We compare against the freshly saved
-    instance and write one RecordRevision per field whose value actually
-    changed, so a record's contents can be reconstructed over time.
-
     ``source`` marks how the values were written when it is not a plain edit
     (``RecordRevision.SOURCE_CONFIRMED_FROM_PROPOSAL``, #2870).
-
-    Returns the list of created RecordRevision instances.
     """
-    from omop_core.models import RecordRevision
-
-    def _norm(v):
-        # Normalize to a stable string form for storage + comparison.
-        return None if v is None else str(v)
+    from omop_core.services.patient_record_revisions import write_record_revisions
 
     changed_by = (
         str(user.pk) if getattr(user, 'is_authenticated', False) and user.pk is not None
         else 'system'
     )
-
-    patient_record.refresh_from_db()
-    rows = []
-    for field, old in previous_values.items():
-        # Resolve the new value the same way the PATCH path captured the old one
-        # (FK fields are stored/compared via their {field}_id attribute).
-        fk_id = f'{field}_id'
-        new = getattr(patient_record, fk_id, None) if hasattr(patient_record, fk_id) else getattr(patient_record, field, None)
-        old_s, new_s = _norm(old), _norm(new)
-        if old_s == new_s:
-            continue
-        rows.append(RecordRevision(
-            patient_record=patient_record,
-            changed_by=changed_by,
-            field=field,
-            old_value=old_s,
-            new_value=new_s,
-            source=source,
-        ))
-    if rows:
-        RecordRevision.objects.bulk_create(rows)
-    return rows
+    return write_record_revisions(
+        patient_record, previous_values, changed_by=changed_by, source=source)
 
 
 def _write_custom_field_revisions(patient_record, previous, edits, user):
@@ -1407,6 +1868,60 @@ def _delete_omop_clinical_rows(person):
     handle those after this returns.
     """
     delete_omop_clinical_rows(person)
+
+
+def _is_loinc_system(system):
+    """Whether a FHIR ``Coding.system`` addresses LOINC.
+
+    Compared on the parsed host, not by substring: ``'loinc.org'`` may appear
+    anywhere in a URL (CodeQL ``py/incomplete-url-substring-sanitization``),
+    and neither ``https://example.test/loinc.org`` nor
+    ``example.test?next=www.loinc.org`` is LOINC. A value with no ``://``
+    ("loinc.org", "loinc.org/x") is parsed as a host plus path, so a query, a
+    fragment or an opaque URI cannot stand in for one.
+
+    Never raises: a bundle's ``system`` is upload input, and one malformed
+    value must not fail the patient the way an unparsable URL would.
+    """
+    if not isinstance(system, str):
+        return False
+    value = system.strip()
+    if not value:
+        return False
+    try:
+        host = (urlsplit(value if '://' in value else '//' + value).hostname or '').lower()
+    except ValueError:
+        # e.g. 'http://[x': an authority urlsplit refuses to read.
+        return False
+    return host == 'loinc.org' or host.endswith('.loinc.org')
+
+
+def _assessment_codings(observation):
+    """The dict codings of a FHIR Observation's ``code``, from upload input.
+
+    A bundle's fields need not be the shapes FHIR prescribes, and a raise here
+    sits inside the per-patient try: one malformed coding would roll back and
+    lose the whole patient. A non-dict ``code``, a non-list ``coding`` and
+    non-dict entries are all skipped.
+    """
+    code = observation.get('code') if isinstance(observation, dict) else None
+    codings = code.get('coding') if isinstance(code, dict) else None
+    if not isinstance(codings, list):
+        return []
+    return [coding for coding in codings if isinstance(coding, dict)]
+
+
+def _coding_strings(coding):
+    """``(system, code)`` of a FHIR ``Coding``, as strings, never raising.
+
+    ``{"system": null}`` and ``{"code": ["x"]}`` are upload input; an empty
+    string reads as "no value" for both.
+    """
+    system, code = coding.get('system'), coding.get('code')
+    return (
+        system if isinstance(system, str) else '',
+        code if isinstance(code, str) else '',
+    )
 
 
 class WorkoutInsightsThrottle(UserRateThrottle):
@@ -1565,14 +2080,60 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
 
         disease = self._normalize_all_param(params.get('disease'))
         if disease:
-            # Any cancer on the record, not only the primary one (#2182). The
-            # primary match also covers records not re-derived since.
+            from omop_core.models import DiseaseCategoryMapping
             from omop_core.services.disease_episodes import disease_slug
-            match = Q(disease__iexact=disease)
-            slug = disease_slug(disease)
-            if slug:
-                match |= Q(disease_slugs__contains=[slug])
-            queryset = queryset.filter(match)
+
+            category = next((c for c in DiseaseCategory
+                if disease.casefold() in {c.value.casefold(), c.label.casefold()}), None)
+            if category is None:
+                # Any cancer on the record, not only the primary one (#2182).
+                # The primary match also covers records not re-derived since.
+                match = Q(disease__iexact=disease)
+                slug = disease_slug(disease)
+                if slug:
+                    match |= Q(disease_slugs__contains=[slug])
+                queryset = queryset.filter(match)
+            else:
+                queryset = queryset.alias(_disease_key=Lower(Trim('disease')))
+                if category == DiseaseCategory.OTHER:
+                    # Other also includes a recorded disease not classified yet;
+                    # unknown/absent disease is not a diagnosis category. A
+                    # record with a classified secondary cancer is not Other.
+                    known_names = list(
+                        DiseaseCategoryMapping.objects
+                        .exclude(category=DiseaseCategory.OTHER)
+                        .values_list('disease_name', flat=True)
+                    )
+                    known_labels = [
+                        c.label for c in DiseaseCategory
+                        if c != DiseaseCategory.OTHER
+                    ]
+                    known_q = Q(_disease_key__in=[
+                        n.casefold() for n in known_names + known_labels
+                    ])
+                    for name in known_names + known_labels:
+                        slug = disease_slug(name)
+                        if slug:
+                            known_q |= Q(disease_slugs__contains=[slug])
+                    queryset = queryset.exclude(disease__isnull=True).exclude(
+                        _disease_key='').exclude(known_q)
+                else:
+                    category_names = list(
+                        DiseaseCategoryMapping.objects
+                        .filter(category=category)
+                        .values_list('disease_name', flat=True)
+                    )
+                    match = (
+                        Q(_disease_key=category.label.casefold())
+                        | Q(_disease_key__in=[
+                            n.casefold() for n in category_names
+                        ])
+                    )
+                    for name in category_names + [category.label]:
+                        slug = disease_slug(name)
+                        if slug:
+                            match |= Q(disease_slugs__contains=[slug])
+                    queryset = queryset.filter(match)
 
         stage = self._normalize_all_param(params.get('stage'))
         if stage:
@@ -1638,18 +2199,27 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
             org_options.append({'value': '__unassigned__', 'label': 'Unassigned'})
 
         from omop_core.models import DiseaseCategory, DiseaseCategoryChoice, DiseaseCategoryMapping
-        rows = list(DiseaseCategoryChoice.objects.values_list('label', flat=True))
-        diseases = rows if rows else [c.label for c in DiseaseCategory]
-
-        # Categories as {value, label} objects
-        category_rows = list(DiseaseCategoryChoice.objects.values('code', 'label'))
-        if category_rows:
-            disease_categories = [{'value': r['code'], 'label': r['label']} for r in category_rows]
+        published = DiseaseCategoryChoice.objects.filter(published=True)
+        category_rows = list(published.values('code', 'label'))
+        managed = DiseaseCategoryChoice.objects.exists()
+        if managed:
+            published_labels = [r['label'] for r in category_rows]
+            disease_categories = [
+                {'value': r['code'], 'label': r['label']} for r in category_rows
+            ]
         else:
+            published_labels = [c.label for c in DiseaseCategory]
             disease_categories = [{'value': c.value, 'label': c.label} for c in DiseaseCategory]
+        diseases = sorted(set(published_labels) | set(
+            queryset.exclude(disease__isnull=True).exclude(disease='')
+            .values_list('disease', flat=True).distinct()))
 
-        # Diseases grouped by category code
+        # Diseases grouped by category code. When managed categories exist,
+        # keep mappings for unpublished categories out of the legacy picker.
         mapping_rows = DiseaseCategoryMapping.objects.values_list('category', 'disease_name')
+        if managed:
+            published_codes = {r['code'] for r in category_rows}
+            mapping_rows = mapping_rows.filter(category__in=published_codes)
         diseases_by_category = {}
         for cat_code, disease_name in mapping_rows:
             diseases_by_category.setdefault(cat_code, []).append(disease_name)
@@ -1734,7 +2304,15 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
             'patient_info': {**patient_serializer.data, 'provisional_fields': provisional_fields,
                              'patient_contributed_fields': _patient_contributed(patient_info),
                              **self._provisional_confirm_block(request, patient_info, shown, provisional_fields)},
-            'user': user_data
+            'user': user_data,
+            # The standalone provider form mounts the shared source-pair editor
+            # for labs. It needs the same write gate the /me/ read publishes, or
+            # a caller with no write access sees controls whose PATCH is refused
+            # (#2577).
+            'write_enabled': (
+                credential_allows_write(request)
+                and _caller_may_write_patient(request, person.person_id)
+            ),
         })
 
     def _provisional_confirm_block(self, request, patient_info, shown, provisional_fields):
@@ -1862,7 +2440,8 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         if request.method == 'GET':
             return Response(_find(person, variant_id))
         if request.method == 'DELETE':
-            delete_variant(person, variant_id)
+            delete_variant(person, variant_id,
+                           type_concept_id=_genomics_type_concept(request.user, person))
             return Response(status=204)
         type_id = _genomics_type_concept(request.user, person)
         return Response(save_variant(person, request.data, variant_id, type_concept_id=type_id))
@@ -1881,11 +2460,20 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         # person handed out (an OAuth2 token) is not the person at the page either.
         allow_reject = is_interactive_session(request) and not is_machine_request(request)
         outcome = {}
-        patient_info, previous_values = apply_patient_record_patch(
-            person, patient_info, request.data, actor=request.user, allow_reject=allow_reject,
-            enforce_read_only=True, outcome=outcome,
-        )
+        fact_ids = {}
+        # The save runs on the client's calendar day: a "today" fact is the
+        # patient's today, not the server's.
+        from omop_core.services.client_timezone import use_request_timezone
+        with use_request_timezone(request):
+            patient_info, previous_values = apply_patient_record_patch(
+                person, patient_info, request.data, actor=request.user, allow_reject=allow_reject,
+                fact_ids_out=fact_ids, enforce_read_only=True, outcome=outcome,
+            )
         body = {**PatientRecordSerializer(patient_info).data, 'previous_values': previous_values}
+        if fact_ids:
+            # The client uses these ids to correct a result's date later; a
+            # cached measurement list goes stale as soon as this write lands.
+            body['fact_ids'] = fact_ids
         if 'not_rejected' in outcome:
             # What the reject-only PATCH did not take away, so the client can say so
             # without reading the record again.
@@ -1893,7 +2481,9 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         return Response(body)
 
     @staticmethod
-    def _project_mapped_fields(person, direct_fields, patch_data, actor=None, as_of=None):
+    def _project_mapped_fields(person, direct_fields, patch_data, actor=None, as_of=None,
+                               fact_dates=None, date_only_fields=(), known_fact_ids=None,
+                               descriptors=None, previous_values=None):
         """Project validated edits using the editor's curated or built-in recipe.
 
         Each projection uses a savepoint so failure preserves the PatientRecord
@@ -1906,7 +2496,9 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         PATIENT_SELF provenance row. Anyone else's keeps the recipe's type.
         """
         from omop_core.services.omop_projection import project_single_value, projection_for_descriptor
-        from omop_core.services.write_descriptor import build_writable_field_descriptor
+        from omop_core.services.write_descriptor import (
+            PINNED_PROJECTION_FIELDS, build_writable_field_descriptor,
+        )
 
         if 'medication_contexts' in direct_fields:
             from omop_core.services.medication_context import project_record_contexts
@@ -1914,31 +2506,138 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                                     **_patient_authorship(actor, person))
             # Structured edits retain protection until a later full derivation
             # confirms them. Never read OMOP back during this interactive save.
-        try:
-            with transaction.atomic():
-                descriptors = build_writable_field_descriptor()
-        except Exception:
-            logger.warning('Could not resolve OMOP projections')
-            return set()
+        if descriptors is None:
+            try:
+                with transaction.atomic():
+                    descriptors = build_writable_field_descriptor()
+            except Exception:
+                logger.warning('Could not resolve OMOP projections')
+                return set(), {}
+        fact_dates = fact_dates or {}
+        date_only_fields = set(date_only_fields)
+        known_fact_ids = known_fact_ids or {}
         projected = set()
+        fact_ids = {}
+        from omop_core.services.condition_codes import (
+            CONDITION_CODE_FIELDS, project_condition_codes,
+        )
+        condition_edits = {
+            field: patch_data[field] for field in direct_fields
+            if field in CONDITION_CODE_FIELDS and field in patch_data
+        }
+        disease_changed = (
+            'disease' in direct_fields
+            and (
+                previous_values is None
+                or str(patch_data.get('disease') or '')
+                != str(previous_values.get('disease') or '')
+            )
+        )
+        if condition_edits or disease_changed:
+            patient_author, condition_authorship = _patient_author(actor, person)
+            if condition_edits:
+                condition_dates = {}
+                for field in condition_edits:
+                    when = (as_of or {}).get(field)
+                    condition_dates[field] = (
+                        fact_dates.get(field) or (when[0] if when else None)
+                    )
+                projected |= project_condition_codes(
+                    person, condition_edits, dates=condition_dates,
+                    authorship=condition_authorship,
+                    previous_values=previous_values,
+                    patient_author=patient_author,
+                    withdraw_title=disease_changed,
+                )
+            elif disease_changed:
+                from omop_core.services.condition_codes import withdraw_disease_projection
+                withdraw_disease_projection(
+                    person, authorship=condition_authorship,
+                    patient_author=patient_author)
         authorship = None
+        patient_author_without_type = False
         for field in direct_fields:
             if field == 'medication_contexts':
                 continue  # Per-exposure attributes have their dedicated forward projector.
+            if field in CONDITION_CODE_FIELDS or field == 'disease':
+                continue  # Condition fields are resolved through the condition writer.
             projection = projection_for_descriptor(descriptors.get(field))
+            if not projection:
+                # A No or Unknown still withdraws the answer an earlier Yes
+                # wrote when no mapping can write one now (#3184).
+                from omop_core.services.omop_projection import retract_only_projection
+                projection = retract_only_projection(field)
             if projection:
                 if authorship is None:
-                    authorship = _patient_authorship(actor, person)
+                    patient_author, authorship = _patient_author(actor, person)
+                    patient_author_without_type = patient_author and not authorship
+                if field in PINNED_PROJECTION_FIELDS and patient_author_without_type:
+                    # Without 32865 the patient's fact cannot be told apart
+                    # from a clinical one; a current-state answer must not
+                    # overwrite today's clinical fact. Keep the record value.
+                    # A No is still dated, so an older Yes cannot come back
+                    # over it (#3030).
+                    if (projection.get('affirmative_only')
+                            and patch_data[field] in (False, None, '')):
+                        from omop_core.services.omop_projection import (
+                            record_affirmative_withdrawal,
+                        )
+                        _when = (as_of or {}).get(field)
+                        record_affirmative_withdrawal(
+                            person, field,
+                            as_of=_when[0] if _when else None,
+                            as_of_datetime=_when[1] if _when else None)
+                    continue
+                if field in date_only_fields:
+                    from omop_core.services.omop_projection import (
+                        AmbiguousFactDateError, move_owned_fact_date,
+                    )
+                    try:
+                        moved = move_owned_fact_date(
+                            person, field, patch_data[field], projection, fact_dates[field],
+                            type_concept_id=authorship.get('type_concept_id'),
+                            fact_id=known_fact_ids.get(field),
+                        )
+                    except AmbiguousFactDateError as exc:
+                        raise ValidationError({field: str(exc)}) from exc
+                    if moved is False:
+                        raise ValidationError({field: (
+                            'This result was not written here, so its date cannot be '
+                            'corrected. Edit the value to record a corrected result.')})
+                    if moved:
+                        projected.add(field)
+                        fact_ids[field] = moved
+                        continue
                 when = (as_of or {}).get(field)
                 dated = {'as_of': when[0], 'as_of_datetime': when[1]} if when else {}
                 if project_single_value(person, field, patch_data[field], projection,
-                                        acknowledge_existing=True, **authorship, **dated):
+                                        acknowledge_existing=True,
+                                        fact_date=fact_dates.get(field), **authorship, **dated):
                     # Occurrences and structured answers need their dedicated
                     # extractors before their saved values can be acknowledged.
-                    if (projection['omop_table'] in ('measurement', 'observation')
-                            and projection.get('value_kind') != 'json'):
+                    # A pinned current-state answer is never read back from
+                    # OMOP, so it stays pending here as it does on the shared
+                    # form; the two write paths must agree on what pending means.
+                    # A performed-procedure answer is read back by derivation,
+                    # so a successful write (a Yes) or withdrawal (an Unknown)
+                    # is acknowledged here too -- the shared form does the same
+                    # -- and only a No keeps its marker, since an occurrence
+                    # cannot say No (#3184).
+                    structured = (projection['omop_table'] in ('measurement', 'observation')
+                                  and projection.get('value_kind') != 'json'
+                                  and field not in PINNED_PROJECTION_FIELDS)
+                    if structured or projection.get('retract_by_answer_key'):
                         projected.add(field)
-        return projected
+                    if structured:
+                        from omop_core.services.omop_projection import projected_fact_id
+                        fact_id = projected_fact_id(
+                            person, field, patch_data[field], projection,
+                            fact_dates.get(field) or (when[0] if when else None),
+                            type_concept_id=authorship.get('type_concept_id'),
+                        )
+                        if fact_id is not None:
+                            fact_ids[field] = fact_id
+        return projected, fact_ids
 
     @action(detail=True, methods=['get'], permission_classes=[ScopedTokenPermission, PatientSelfScopePermission])
     def provenance(self, request, pk=None):
@@ -2213,6 +2912,16 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                                  'patient_contributed_fields': _patient_contributed(patient_info)},
                 'user': user_serializer.data,
                 'patient_name': full_name,
+                # The shared form gates its controls on this flag before the
+                # descriptor arrives. Emitted here by the same rules the writes
+                # enforce — patient access *and* the credential's write scope,
+                # so a read-only OAuth/service token is not offered controls
+                # whose PATCH is refused. A host proxy no longer has to add it
+                # (#2441).
+                'write_enabled': (
+                    credential_allows_write(request)
+                    and _caller_may_write_patient(request, person.person_id)
+                ),
             })
 
         response = self._patch_record(request, person, patient_info)
@@ -2474,10 +3183,15 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                     with transaction.atomic(), suppress_patient_record_refresh():
                         gender_source = (row.get('gender') or 'unknown').strip()
                         gender_concept = get_gender_concept(gender_source)
+                        race_source = (row.get('race') or 'unknown').strip()
+                        try:
+                            normalize_race_source(race_source)
+                        except WriteRefused as exc:
+                            raise ValueError(str(exc)) from exc
                         person_defaults = {
                             'gender_concept': gender_concept,
                             'gender_source_value': gender_source,
-                            'race_source_value': (row.get('race') or 'unknown').strip(),
+                            'race_source_value': race_source,
                             'ethnicity_source_value': (row.get('ethnicity') or 'unknown').strip(),
                         }
                         if dob:
@@ -2748,6 +3462,14 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                 Concept.objects.filter(concept_code='C83.30', vocabulary_id='ICD10CM').first()
                 or Concept.objects.filter(concept_name__icontains='diffuse large b-cell').first()
             )
+            # plasma_cell_leukemia derives from this diagnosis (#2739). The
+            # synthetic MM bundle carries it as a Condition instead of the
+            # retired 47082-2 boolean observation, and this upload path only
+            # persists a few named cancers, so PCL is named here too.
+            _concept_pcl = (
+                Concept.objects.filter(concept_code='95210003', vocabulary_id='SNOMED').first()
+                or Concept.objects.filter(concept_name__icontains='plasma cell leu').first()
+            )
             _concept_ehr_type      = _cc_by_id(32817)    # EHR
             _concept_lab_type      = _cc_by_id(32856)    # Lab
             _concept_drug_type     = _cc_by_id(32869)    # EHR prescription
@@ -2952,6 +3674,10 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                     sct_eligibility_str     = ext_results.get(f'{base}mm-sct-eligibility')
                     
                     # Get gender concept from FHIR
+                    try:
+                        race = normalize_race_source(race)
+                    except WriteRefused as exc:
+                        raise ValueError(str(exc)) from exc
                     gender_concept = get_gender_concept(patient_resource.get('gender', ''))
                     
                     # Extract name from FHIR
@@ -3178,6 +3904,8 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                     breast_cancer_onset = None  # onset from primary cancer condition
                     fl_onset = None             # onset from FL condition
                     dlbcl_onset = None          # onset from DLBCL (transformation) condition
+                    pcl_onset = None            # onset from a plasma cell leukemia condition
+                    _pcl_status_source = None   # its clinicalStatus code
                     _any_bc_condition = False   # True if any BC condition was seen in the bundle
                     _clinical_status_source = None  # FHIR Condition.clinicalStatus code for primary BC
                     _condition_asserted_stage = None  # condition-stage assertion, persisted to OMOP below
@@ -3253,6 +3981,15 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                                    if 'icd' in c.get('system', '').lower())
                             or bool(histologic_type and 'diffuse large b-cell' in histologic_type.lower())
                         )
+                        is_pcl = (
+                            snomed_code == '95210003'
+                            or any('plasma cell leu' in c.get('display', '').lower()
+                                   for c in coding_list)
+                            or bool(histologic_type and 'plasma cell leu' in histologic_type.lower())
+                        )
+                        if is_pcl:
+                            _cs = condition.get('clinicalStatus', {}).get('coding', [])
+                            _pcl_status_source = _cs[0].get('code') if _cs else None
                         if is_breast_cancer:
                             _any_bc_condition = True
                             _cs = condition.get('clinicalStatus', {}).get('coding', [])
@@ -3324,6 +4061,8 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                                     fl_onset = _parsed_date
                                 if is_dlbcl and _parsed_date and (dlbcl_onset is None or _parsed_date < dlbcl_onset):
                                     dlbcl_onset = _parsed_date
+                                if is_pcl and _parsed_date and (pcl_onset is None or _parsed_date < pcl_onset):
+                                    pcl_onset = _parsed_date
                             except (ValueError, TypeError):
                                 pass
 
@@ -3405,6 +4144,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                     # transformation is derived from the DLBCL ConditionOccurrence).
                     _upsert_condition(_concept_fl, fl_onset, 'Follicular Lymphoma', None)
                     _upsert_condition(_concept_dlbcl, dlbcl_onset, 'Diffuse Large B-Cell Lymphoma', None)
+                    _upsert_condition(_concept_pcl, pcl_onset, 'Plasma cell leukemia', _pcl_status_source)
 
                     # Process observations and create Measurement records
                     _timing_hash = hashlib.sha256(str(fhir_patient_id).encode()).hexdigest()[:12]
@@ -3421,7 +4161,6 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                     distant_metastasis_stage = None
                     staging_modalities = None
                     measurable_disease_by_recist_status = None
-                    bone_only_metastasis_status = None
                     clonal_bone_marrow_b_lymphocytes = None
                     er_status = None
                     pr_status = None
@@ -3810,10 +4549,6 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                             val = observation.get('valueBoolean')
                             if val is not None:
                                 measurable_disease_by_recist_status = val
-                        elif 'bone only metastasis' in obs_text or loinc_code == '44667-4':
-                            val = observation.get('valueBoolean')
-                            if val is not None:
-                                bone_only_metastasis_status = val
                         elif 'clonal bone marrow b lymphocyte' in obs_text or loinc_code == '32525-8':
                             if observation.get('valueQuantity'):
                                 clonal_bone_marrow_b_lymphocytes = observation['valueQuantity'].get('value')
@@ -3928,6 +4663,8 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
 
                     # Accumulate new Measurement objects for bulk_create after the loop
                     # (one INSERT instead of one per observation = eliminates ~48 round-trips).
+                    from patient_portal.api.fhir.sync import operator_concept_id
+                    _operator_cache: dict = {}
                     _local_concepts: dict = {}   # (vocabulary, code) -> resolved concept
                     _local_inventory: dict = {}  # (vocabulary, code, stored value) -> unit / example
                     _pending_measurements: list = []
@@ -3964,11 +4701,19 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                         value_number = None
                         value_string = None
                         unit = None
+                        operator_id = None
                         qualifier_source_value = None
                         
                         if observation.get('valueQuantity'):
                             value_qty = observation['valueQuantity']
                             value_number = value_qty.get('value')
+                            comparator = (value_qty.get('comparator') or '').strip()
+                            if comparator and comparator != '=':
+                                # `>5` is a bound, not a result of 5 (#3423); the
+                                # wording says so where no operator is loaded.
+                                value_string = f'{comparator}{value_number}'
+                                operator_id = operator_concept_id(
+                                    comparator, _operator_cache) or None
                             unit = value_qty.get('unit')
                             if not unit and value_qty.get('system') == 'http://unitsofmeasure.org':
                                 unit = value_qty.get('code')
@@ -3999,10 +4744,13 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                         # fall back to name-based, then generic lab concept.
                         measurement_concept = None
                         obs_loinc = None
+                        obs_local = None
                         for _c in obs_code.get('coding', []):
                             if _c.get('system') == 'http://loinc.org':
                                 obs_loinc = _c.get('code')
                                 break
+                            elif _c.get('system') == LOCAL_CODE_SYSTEM:
+                                obs_local = _c.get('code')
                         # A SNOMED or HealthKey (hko:) coded observation keeps its
                         # code as the source value too, so derivation can read it;
                         # the display name is the fallback, never a made-up code.
@@ -4079,6 +4827,8 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                             # panel row itself using measurement_source_value='85354-9' as
                             # a fallback so the observation is not silently discarded.
 
+                        if obs_local:
+                            measurement_concept = _cc_by_vocab('phrame-observation', obs_local)
                         if obs_loinc:
                             measurement_concept = _cc_by_loinc(obs_loinc)
                         if not measurement_concept and obs_alt_code:
@@ -4113,7 +4863,10 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
 
                             # Use LOINC code as source_value when available — it's short,
                             # unique, and avoids collisions from truncating long display names.
-                            source_value = demo_code or obs_loinc or obs_alt_code or (obs_local_code or '')[:50] or obs_name[:50]
+                            source_value = (
+                                demo_code or obs_loinc or obs_alt_code or obs_local
+                                or (obs_local_code or '')[:50] or obs_name[:50]
+                            )
                             if obs_local_code and not demo_code:
                                 _entry = _local_inventory.setdefault(
                                     (obs_local_vocab, obs_local_code, source_value),
@@ -4139,13 +4892,20 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                                 # pointless writes on every re-import of the same bundle.
                                 if (existing_m.value_as_number != value_number
                                         or existing_m.value_as_string != value_string
+                                        or existing_m.operator_concept_id != operator_id
                                         or existing_m.unit_source_value != (unit[:50] if unit else None)):
                                     existing_m.value_as_number = value_number
                                     existing_m.value_as_string = value_string
+                                    existing_m.operator_concept_id = operator_id
                                     existing_m.unit_source_value = unit[:50] if unit else None
                                     existing_m.qualifier_source_value = qualifier_source_value
                                     existing_m._skip_patient_record_refresh = True
-                                    existing_m.save()
+                                    # A row of this upload is still pending: the
+                                    # bulk insert below writes it. Saving it here
+                                    # wrote placeholder id 0, a row the next
+                                    # patient's duplicate then took over.
+                                    if not existing_m._state.adding:
+                                        existing_m.save()
                             else:
                                 _m = Measurement(
                                     measurement_id=0,  # placeholder — batch-allocated before bulk_create
@@ -4156,6 +4916,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                                     measurement_type_concept=type_concept,
                                     value_as_number=value_number,
                                     value_as_string=value_string,
+                                    operator_concept_id=operator_id,
                                     measurement_source_value=source_value,
                                     unit_source_value=unit[:50] if unit else None,
                                     qualifier_source_value=qualifier_source_value,
@@ -4244,24 +5005,50 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                     }
                     _pending_observations = []
                     for _obs_fhir in data['observations']:
-                        _obs_fhir_code = _obs_fhir.get('code', {})
-                        _obs_date_str = _obs_fhir.get('effectiveDateTime') or _obs_fhir.get('effectivePeriod', {}).get('start')
-                        if not _obs_date_str:
+                        _obs_period = _obs_fhir.get('effectivePeriod')
+                        _obs_date_str = _obs_fhir.get('effectiveDateTime') or (
+                            _obs_period.get('start') if isinstance(_obs_period, dict) else None)
+                        if not _obs_date_str or not isinstance(_obs_date_str, str):
                             continue
+                        # The resource's own moment, as the lab and Condition
+                        # loops read it: a fabricated midnight ordered an
+                        # assessment before a same-day questionnaire answer it
+                        # followed (#3167, #3012). A date alone is midnight, and
+                        # so is a time this parser cannot read: the row keeps
+                        # its day, as it did before, rather than being dropped.
+                        # The day is the one the resource states; the moment is
+                        # its instant, so an evening reading with a negative
+                        # offset is dated its own day and timed the next UTC
+                        # day, as the lab loop's rows already were.
                         try:
-                            _obs_dt = datetime.fromisoformat(_obs_date_str[:10])
-                        except (ValueError, TypeError):
-                            continue
-                        _obs_date_only = _obs_dt.date()
+                            _obs_dt = (datetime.fromisoformat(_obs_date_str)
+                                       if 'T' in _obs_date_str else None)
+                        except ValueError:
+                            _obs_dt = None
+                        if _obs_dt is None:
+                            # The date as this loop always read it, compact
+                            # ISO dates included.
+                            try:
+                                _obs_dt = datetime.fromisoformat(_obs_date_str[:10])
+                            except ValueError:
+                                continue
+                        # The day as the resource states it: a parser that
+                        # rolls `T24:00` into the next day must not move it.
+                        try:
+                            _obs_date_only = _date.fromisoformat(_obs_date_str[:10])
+                        except ValueError:
+                            _obs_date_only = _obs_dt.date()
 
                         _obs_concept = None
                         _obs_src = None
 
                         # Check for LOINC-coded assessment observations
-                        for _coding in _obs_fhir_code.get('coding', []):
-                            _sys = _coding.get('system', '')
-                            _code = _coding.get('code', '')
-                            if urlparse(_sys).hostname == 'loinc.org' and _code in _ASSESSMENT_LOINC:
+                        for _coding in _assessment_codings(_obs_fhir):
+                            # Upload input: a coding's fields need not be strings,
+                            # and a raise here loses the whole patient (the call
+                            # sits inside the per-patient try).
+                            _sys, _code = _coding_strings(_coding)
+                            if _is_loinc_system(_sys) and _code in _ASSESSMENT_LOINC:
                                 _obs_concept = _cc_by_loinc(_code)
                                 _obs_src = _code
                                 break
@@ -4387,12 +5174,21 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                                 if hemonc_concept_id:
                                     therapy_lines[therapy_line]['hemonc_concept_id'] = hemonc_concept_id
                     
+                    # Legacy FHIR therapy-outcome extensions may still carry MRD.
+                    # MRD is a per-line status (#6151), never a new outcome.
+                    from omop_core.services.mrd_status import is_legacy_mrd_outcome
+                    for _therapy_line in therapy_lines.values():
+                        if is_legacy_mrd_outcome(_therapy_line.get('outcome')):
+                            _therapy_line['mrd_status'] = 'negative'
+                            _therapy_line['outcome'] = None
+
                     # Map therapy lines to first/second/later fields
                     first_line_therapy = None
                     first_line_date = None
                     first_line_start_date = None
                     first_line_end_date = None
                     first_line_outcome = None
+                    first_line_mrd_status = None
                     first_line_intent = None
                     first_line_discontinuation_reason = None
                     second_line_therapy = None
@@ -4400,6 +5196,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                     second_line_start_date = None
                     second_line_end_date = None
                     second_line_outcome = None
+                    second_line_mrd_status = None
                     second_line_intent = None
                     second_line_discontinuation_reason = None
                     later_therapy = None
@@ -4407,6 +5204,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                     later_start_date = None
                     later_end_date = None
                     later_outcome = None
+                    later_mrd_status = None
                     later_intent = None
                     later_discontinuation_reason = None
                     
@@ -4424,6 +5222,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                             except (ValueError, TypeError, IndexError):
                                 pass
                         first_line_outcome = therapy_lines[1].get('outcome')
+                        first_line_mrd_status = therapy_lines[1].get('mrd_status')
                     
                     if 2 in therapy_lines:
                         second_line_therapy = therapy_lines[2]['regimen']
@@ -4439,6 +5238,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                             except (ValueError, TypeError, IndexError):
                                 pass
                         second_line_outcome = therapy_lines[2].get('outcome')
+                        second_line_mrd_status = therapy_lines[2].get('mrd_status')
                     
                     # Map line 3 and 4 to "later" field (prioritize most recent)
                     if 4 in therapy_lines:
@@ -4455,6 +5255,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                             except (ValueError, TypeError, IndexError):
                                 pass
                         later_outcome = therapy_lines[4].get('outcome')
+                        later_mrd_status = therapy_lines[4].get('mrd_status')
                     elif 3 in therapy_lines:
                         later_therapy = therapy_lines[3]['regimen']
                         if therapy_lines[3].get('start_date'):
@@ -4469,6 +5270,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                             except (ValueError, TypeError, IndexError):
                                 pass
                         later_outcome = therapy_lines[3].get('outcome')
+                        later_mrd_status = therapy_lines[3].get('mrd_status')
                     
                     # Match therapy intent and discontinuation observations to therapy lines by date
                     for intent_obs in therapy_intent_observations:
@@ -4693,6 +5495,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                                     end_date=lot_end,
                                     drug_exposure_ids=[_de.drug_exposure_id],
                                     outcome=lot_data.get('outcome'),
+                                    mrd_status=lot_data.get('mrd_status'),
                                     today=datetime.now().date(),
                                 )
                                 if _ep_result.created:
@@ -5142,28 +5945,20 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                         _patch['staging_modalities'] = staging_modalities
                     if measurable_disease_by_recist_status is not None:
                         _patch['measurable_disease_by_recist_status'] = measurable_disease_by_recist_status
-                    if bone_only_metastasis_status is not None:
-                        _patch['bone_only_metastasis_status'] = bone_only_metastasis_status
                     if clonal_bone_marrow_b_lymphocytes is not None:
                         _patch['clonal_bone_marrow_b_lymphocytes'] = clonal_bone_marrow_b_lymphocytes
-                    def _norm_receptor(raw):
-                        if not raw:
-                            return raw
-                        s = raw.strip().lower()
-                        if 'positive' in s:
-                            return 'Positive'
-                        if 'negative' in s:
-                            return 'Negative'
-                        if 'equivocal' in s:
-                            return 'Equivocal'
-                        return raw.strip().title()
-
+                    from omop_core.services.receptor_status import (
+                        normalize_receptor_status,
+                    )
                     if er_status:
-                        _patch['estrogen_receptor_status'] = _norm_receptor(er_status)
+                        _patch['estrogen_receptor_status'] = normalize_receptor_status(
+                            er_status, 'er')
                     if pr_status:
-                        _patch['progesterone_receptor_status'] = _norm_receptor(pr_status)
+                        _patch['progesterone_receptor_status'] = normalize_receptor_status(
+                            pr_status, 'pr')
                     if her2_status:
-                        _patch['her2_status'] = _norm_receptor(her2_status)
+                        _patch['her2_status'] = normalize_receptor_status(
+                            her2_status, 'her2')
                     if ki67_index is not None:
                         _patch['ki67_proliferation_index'] = ki67_index
                     if pdl1_percentage is not None:
@@ -5181,6 +5976,8 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                             'first_line_discontinuation_reason': first_line_discontinuation_reason,
                             'first_line_outcome': first_line_outcome,
                         })
+                        if first_line_mrd_status:
+                            _patch['first_line_mrd_status'] = first_line_mrd_status
                     if second_line_therapy:
                         _patch.update({
                             'second_line_therapy': second_line_therapy,
@@ -5191,6 +5988,8 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                             'second_line_discontinuation_reason': second_line_discontinuation_reason,
                             'second_line_outcome': second_line_outcome,
                         })
+                        if second_line_mrd_status:
+                            _patch['second_line_mrd_status'] = second_line_mrd_status
                     if later_therapy:
                         _patch.update({
                             'later_therapy': later_therapy,
@@ -5201,6 +6000,8 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                             'later_discontinuation_reason': later_discontinuation_reason,
                             'later_outcome': later_outcome,
                         })
+                        if later_mrd_status:
+                            _patch['later_mrd_status'] = later_mrd_status
                     # Labs are now written to the OMOP Measurement table (FHIR-06/07/08)
                     # and derived into PatientRecord via refresh_patient_record (FHIR-09).
                     # Only fields not yet modelled in OMOP are patched directly below.
@@ -5467,14 +6268,18 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         # One wearable write per patient at a time, and what is already stored
         # is read under the same lock as the write that depends on it: two
         # overlapping syncs would otherwise each plan against the old rows and
-        # both insert the day. NO KEY UPDATE, so a clinical insert for this
-        # person (which takes a key-share lock on the row) is not held up.
+        # both insert the day. The record first, then the person, the order
+        # every writer that takes both takes (#3027).
         # The upload's history row is written in the same transaction, because
         # replace_daily reads it as the evidence of which rows are Garmin's: a
         # sync whose rows survived without it could never be replaced.
         from patient_portal.consent import RECORD_OFF, record_permitted
+        from patient_portal.locks import lock_patient_rows
         with transaction.atomic():
-            Person.objects.select_for_update(no_key=True).filter(pk=person.pk).first()
+            if lock_patient_rows(person) is None:
+                # Erased while the file was parsed or the device was read: the
+                # rows would fail on their foreign key.
+                return Response({'error': RECORD_OFF}, status=status.HTTP_403_FORBIDDEN)
             # Asked again here: a sync spends seconds at Garmin between the
             # caller's check and this write.
             if not record_permitted(person):
@@ -5532,10 +6337,12 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         # resolver takes it from there: provisional under a proposal that
         # qualifies, accepted when the mapping is approved.
         codes = device_rows.device_codes(device_type, [s.metric_key for s in samples])
-        # The record's row is locked before any clinical row is touched: an
-        # approval's re-point marks records stale and then moves rows, and
-        # this write resolves rows and then marks the record stale. Taken in
-        # the re-point's order, the two cannot wait on each other.
+        # Every caller takes the record and the person through
+        # `lock_patient_rows` first, so this re-lock is a no-op for them; it
+        # keeps the writer safe for a direct caller. An approval's re-point
+        # marks records stale and then moves rows, and this write resolves rows
+        # and then marks the record stale: taken in the re-point's order, the
+        # two cannot wait on each other.
         PatientRecord.objects.select_for_update().filter(person=person).first()
         # Concept 0 is what an unresolved row points at. An instance without
         # it (no migration 0077) cannot hold one, and drops the reading as it
@@ -6599,7 +7406,8 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                                 status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE)
 
         rows = PatientRecordSerializer(queryset, many=True,
-                                       context={'request': request, 'withhold_identifiers': withheld}).data
+                                       context={'request': request, 'withhold_identifiers': withheld,
+                                                'skip_disease_catalog': True}).data
         columns = list(rows[0].keys()) if rows else ['person_id']
 
         buffer = StringIO()
@@ -6883,8 +7691,8 @@ def auth_test(request):
     """Test auth endpoint — DEBUG only."""
     if not settings.DEBUG:
         return Response({'detail': 'Not available'}, status=status.HTTP_404_NOT_FOUND)
+    step = 'start'
     try:
-        step = 'start'
         username = request.data.get('username', 'test')
         step = 'got username'
         from django.contrib.auth import authenticate as do_auth
@@ -6893,6 +7701,9 @@ def auth_test(request):
         step = 'authenticate done'
         return Response({'status': 'ok', 'step': step, 'user': str(user)})
     except Exception:
+        # The traceback stays in the log: this endpoint is reachable without
+        # authentication, and a response body is the one place it must not go
+        # (CodeQL py/stack-trace-exposure).
         logger.exception('auth_test failed at step %s', step)
         return Response({'status': 'error', 'step': step}, status=500)
 
@@ -6926,6 +7737,26 @@ def _caller_may_write_patient(request, person_id: int) -> bool:
     from omop_core.authorization import can_write_patient
 
     return can_write_patient(request.user, person_id)
+
+
+def _caller_may_read_patient(request, record) -> bool:
+    """Whether this caller may read this patient, by retrieve()'s rules."""
+    if record is None:
+        return False
+    if is_service_token(request):
+        return True
+    org = get_request_org(request)
+    if org is not None:
+        return record.organization_id == org.pk
+    if getattr(request.user, 'is_staff', False):
+        return True
+    from omop_core.authorization import can_access_patient
+    from omop_core.services.access import get_admin_orgs
+
+    admin_org_ids = set(get_admin_orgs(request.user).values_list('id', flat=True))
+    if record.organization_id is not None and record.organization_id in admin_org_ids:
+        return True
+    return can_access_patient(request.user, record.person_id)
 
 
 def _csv_row_write_error(request, person_id: int, upload_org=None) -> str | None:
@@ -6969,12 +7800,143 @@ def _csv_row_write_error(request, person_id: int, upload_org=None) -> str | None
     return 'caller does not have write access to this patient'
 
 
+def _explicit_answer_write(request, person):
+    """``(403 response or None, attestation source)`` for a deliberate answer.
+
+    The answer endpoints (pre-existing conditions, negative answers) share one
+    write check. The second ``can_write_patient`` call does not change the
+    outcome today: ``_caller_may_write_patient`` takes its org path only for a
+    client_credentials token, which ``is_machine_request`` skips here, and
+    for every other non-staff caller it already asks ``can_write_patient``.
+    It is kept as a guard should either rule change. A host credential attests
+    as ``host-explicit``; a person as their role.
+    """
+    read_only = Response({'detail': 'You have read-only access to this patient.'}, status=403)
+    if not _caller_may_write_patient(request, person.person_id):
+        return read_only, None
+    machine = is_machine_request(request)
+    if not machine and not getattr(request.user, 'is_staff', False):
+        from omop_core.authorization import can_write_patient
+        if not can_write_patient(request.user, person.person_id):
+            return read_only, None
+    source = ('host-explicit' if machine
+              else f'{_attestation_source(request.user, person)}-explicit')
+    return None, source
+
+
 class PatientRecordV1ViewSet(PatientRecordViewSet):
     """v1-only PatientRecord surface.
 
     The legacy /api/patient-info/ prefix registers PatientRecordViewSet itself,
     so anything added there widens a frozen API. New actions belong here.
     """
+
+    def partial_update(self, request, pk=None):
+        # The shared field form opts into explicit per-field acknowledgements.
+        # Other v1 clients keep their existing full-record serializer contract.
+        if request.headers.get('X-Patient-Form') != '1':
+            return super().partial_update(request, pk=pk)
+        from omop_core.services.patient_form import apply_patient_form_patch
+        person, record, error = self._resolve_patient_with_auth(request, pk)
+        if error is not None:
+            return error
+        if not _caller_may_write_patient(request, person.person_id):
+            return Response({'detail': 'You have read-only access to this patient.'}, status=403)
+        if not isinstance(request.data, dict) or not request.data:
+            return Response({'detail': 'Provide a non-empty object of field edits.'}, status=400)
+        payload = request.data.copy()
+        # Sensitive profile fields are staff-only, matching the native PATCH.
+        # Silent drop (not 400) so an autosave carrying the full GET
+        # representation cannot write them.
+        if not getattr(request.user, 'is_staff', False):
+            for field in self._STAFF_ONLY_FIELDS:
+                payload.pop(field, None)
+        try:
+            patient_author, authorship = _patient_author(request.user, person)
+            # Without 32865 the patient's fact cannot be told apart from a
+            # clinical one. _project_side_effects skips pinned current-state
+            # fields; non-pinned fields project with the recipe type, matching
+            # the native PATCH. The PatientRecord answer is already saved.
+            actor = getattr(request, 'user', None)
+            changed_by = (
+                str(actor.pk) if getattr(actor, 'is_authenticated', False)
+                and actor.pk is not None else 'system'
+            )
+            from omop_core.services.client_timezone import use_request_timezone
+            with use_request_timezone(request):
+                record, result = apply_patient_form_patch(
+                    person, payload, authorship=authorship, patient_author=patient_author,
+                    changed_by=changed_by,
+                )
+        except DjangoValidationError as exc:
+            # Every refusal is a ValidationError by now, and its messages are
+            # written for the reader; nothing here forwards a caught
+            # exception's text (code scanning `py/stack-trace-exposure`).
+            detail = '; '.join(exc.messages)
+            body = {'detail': detail}
+            errors = getattr(exc, 'message_dict', None)
+            if errors:
+                body['errors'] = errors
+                # The shared-form contract reports per-field refusals here too;
+                # a computed-only assignment is one of them (#2135).
+                body['rejected'] = errors
+            return Response(body, status=400)
+        if not result.applied:
+            return Response({'detail': 'No fields were saved.', 'rejected': result.rejected}, status=400)
+        return Response({'patient_info': PatientRecordSerializer(record, context={'request': request}).data,
+                         'patient_name': _rendered_patient_name(person),
+                         'write': {'applied': result.applied, 'rejected': result.rejected,
+                                   'deferred_profile': sorted(result.profile)}})
+
+    @action(detail=True, methods=['get', 'post'], url_path='preexisting-conditions-answer',
+            permission_classes=[PatientCrudPermission, PatientSelfScopePermission])
+    def preexisting_conditions_answer(self, request, pk=None):
+        person, record, error = self._resolve_patient_with_auth(request, pk)
+        if error is not None:
+            return error
+        if request.method == 'GET':
+            return Response({'no_pre_existing_conditions': record.no_pre_existing_conditions,
+                             'preexisting_conditions': record.preexisting_conditions})
+        denied, source = _explicit_answer_write(request, person)
+        if denied is not None:
+            return denied
+        from .preexisting_conditions import write_answer
+        return write_answer(request, record, source=source,
+                            revision_writer=_request_revision_writer)
+
+    @action(detail=True, methods=['get', 'post'], url_path='negative-answer',
+            permission_classes=[PatientCrudPermission, PatientSelfScopePermission])
+    def negative_answer(self, request, pk=None):
+        """Explicit confirmation of no active infection / no other malignancy (#5666)."""
+        person, record, error = self._resolve_patient_with_auth(request, pk)
+        if error is not None:
+            return error
+        from omop_core.api.negative_answers import FIELDS, source_value, write_answer
+        from omop_core.services.explicit_negative_answers import (
+            attested_value, conflict_detail, contradicts_source,
+        )
+        if request.method == 'GET':
+            field = request.query_params.get('field')
+            if field not in FIELDS:
+                return Response({'detail': 'Choose a supported negative answer.'}, status=400)
+            from omop_core.models import ExplicitNegativeAnswer
+            attested = ExplicitNegativeAnswer.objects.filter(
+                person_id=person.pk, field=field, answer=True,
+            ).exists()
+            conflicted = attested and contradicts_source(field, source_value(record, field))
+            return Response({
+                'field': field,
+                'value': attested_value(record, field) if attested else getattr(record, field),
+                'confirmed': attested,
+                'conflicted': conflicted,
+                'conflict_detail': conflict_detail(record, field) if conflicted else None,
+                'source': source_value(record, field),
+            })
+        denied, source = _explicit_answer_write(request, person)
+        if denied is not None:
+            return denied
+        return write_answer(request, record, source=source,
+                            revision_writer=_request_revision_writer)
 
     def _linked_account_block(self, request, person, patient_info):
         """The ``user`` block, by what the reader is to the linked account (#2845).
@@ -7138,24 +8100,76 @@ class PatientRecordV1ViewSet(PatientRecordViewSet):
         editing.
         """
         from omop_core.services import disease_profiles
-        from omop_core.services.write_descriptor import build_writable_field_descriptor
+        from omop_core.services.write_descriptor import (
+            DESCRIPTOR_META_KEY, build_writable_field_descriptor,
+        )
+        from omop_core.services.patient_form import (
+            patient_form_descriptors, scope_outcome_options,
+        )
 
+        shared_form = request.headers.get('X-Patient-Form') == '1'
+        descriptor = build_writable_field_descriptor()
+        # patient_form_descriptors enriches fields only and drops the envelope;
+        # the store's schema_version gate needs it, or it reads every response
+        # as a legacy descriptor and never refuses an unknown version.
+        meta = descriptor.pop(DESCRIPTOR_META_KEY, None)
         # Every entry says whose record it is part of: the base record, or the
         # extension of the diseases it names (#2331). ?disease= narrows the
         # answer to one profile; it describes the record and refuses nothing.
         # Created fields are fields of the record too (#2669): listed here so a
         # client knows which it may edit, added at this endpoint because their
         # values ride the PATCH under ``custom_fields`` and the save path reads
-        # the built-in descriptor on every request.
+        # the built-in descriptor on every request. The shared form does not
+        # edit created fields yet, so its descriptor leaves them out.
         from omop_core.services import custom_field_values
         descriptor = disease_profiles.annotate({
-            **build_writable_field_descriptor(), **custom_field_values.descriptor_entries(),
+            **descriptor,
+            **({} if shared_form else custom_field_values.descriptor_entries()),
         })
         named = [value for value in request.query_params.getlist('disease') if value.strip()]
+        out_of_profile = frozenset()
         if named:
             with public_errors(disease_profiles.ScopeError, field='detail'):
                 codes = disease_profiles.profile_codes(named)
-            descriptor = disease_profiles.profile(descriptor, codes)
+            scoped = disease_profiles.profile(descriptor, codes)
+            out_of_profile = frozenset(descriptor) - frozenset(scoped)
+            descriptor = scoped
+        if meta is not None:
+            descriptor[DESCRIPTOR_META_KEY] = meta
+
+        def shared(entries, **kwargs):
+            # The shared form adds its inputs from FORM_INPUTS; one the profile
+            # left out must stay out.
+            enriched = {
+                name: entry
+                for name, entry in patient_form_descriptors(entries, **kwargs).items()
+                if name not in out_of_profile
+            }
+            if meta is not None:
+                enriched[DESCRIPTOR_META_KEY] = meta
+            return enriched
+
+        if shared_form:
+            descriptor = shared(descriptor)
+        elif request.query_params.get('envelope') != '1':
+            # The plain response stays dev's field-only mapping: clients that
+            # iterate it predate the envelope and break on a key without
+            # `writable`. The versioned envelope is opt-in, with the shared-form
+            # header or `?envelope=1` (#2418 regression review).
+            descriptor.pop(DESCRIPTOR_META_KEY, None)
+        if not shared_form:
+            # A normalised lab read-model (hemoglobin_g_dl, ...) is edited
+            # through its source pair only by the shared form. The native
+            # PATCH still accepts the canonical value and retires the pair, and
+            # plain-descriptor hosts (EXACT, the standalone view) have no pair
+            # editor: in dev these were writable fields. Say so here; the
+            # caller restriction below still applies (#2418 regression review).
+            descriptor = {
+                name: ({**entry, 'writable': True}
+                       if isinstance(entry, dict) and entry.get('normalised_read_model')
+                       else entry)
+                for name, entry in descriptor.items()
+            }
 
         raw_person = request.query_params.get('person_id')
         if raw_person is None:
@@ -7169,7 +8183,39 @@ class PatientRecordV1ViewSet(PatientRecordViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        if _caller_may_write_patient(request, person_id):
+        record = (PatientRecord.objects.filter(person_id=person_id).first()
+                  if shared_form else None)
+        org = None if is_service_token(request) else get_request_org(request)
+        # An org client passes _caller_may_write_patient for an unowned
+        # (NULL-org) record, but the shared-form PATCH resolves the patient
+        # like retrieve() and 404s it. Describe it read-only, without this
+        # patient's data (fact dates, edit markers, stored units).
+        unreadable = (shared_form and record is not None and org is not None
+                      and record.organization != org)
+        can_write = not unreadable and _caller_may_write_patient(request, person_id)
+        if shared_form and _caller_may_read_patient(request, record) and not can_write:
+            descriptor = scope_outcome_options(descriptor, record.disease)
+        if can_write:
+            if shared_form:
+                descriptor = shared(descriptor, record=record)
+            # The clinician-validation block is staff-only on both write paths:
+            # every PATCH pops these keys for a nonstaff caller, silently, because
+            # autosave sends the full GET representation (#2202). So no surface
+            # may offer the block: the native editor reads the plain descriptor,
+            # not just the shared-form one (#2604).
+            if not getattr(request.user, 'is_staff', False):
+                for field in self._STAFF_ONLY_FIELDS:
+                    entry = descriptor.get(field)
+                    if entry is not None:
+                        descriptor[field] = {
+                            **entry, 'writable': False,
+                            # An attestation would keep its own endpoint open to
+                            # a caller who may not use this block at all; the
+                            # caller mask clears the same flag (#5665).
+                            **({'answerable': False} if entry.get('answerable') else {}),
+                            'read_only_for_caller': True,
+                            'reason': 'Staff only.',
+                        }
             return Response(descriptor)
 
         # Read-only for this caller: keep every entry, so the client still knows
@@ -7181,9 +8227,23 @@ class PatientRecordV1ViewSet(PatientRecordViewSet):
         )
         return Response({
             field: (
-                entry if not entry.get('writable')
-                else {**entry, 'writable': False, 'read_only_for_caller': True,
-                      'reason': reason}
+                # A normalised read-model is not `writable`, but the standalone
+                # editor offers it (a canonical write is honoured, #2425), so it
+                # needs the caller restriction too.
+                entry if not (entry.get('writable') or entry.get('answerable')
+                              or entry.get('normalised_read_model'))
+                else {
+                    **entry,
+                    'writable': False,
+                    'read_only_for_caller': True,
+                    # An explicit answer has its own endpoint, so its
+                    # `writable` was already false and the old branch left it
+                    # looking answerable to a read-only caller (#5665). The
+                    # permission is the same write access; this flag is what
+                    # the client honours.
+                    **({'answerable': False} if entry.get('answerable') else {}),
+                    'reason': reason,
+                }
             )
             for field, entry in descriptor.items()
         })
@@ -8582,12 +9642,65 @@ class PersonViewSet(viewsets.GenericViewSet):
             'suppress_demographics_for_others': 'bool',
         }
 
+        # Validate Race's category/detail pair and every value this request would
+        # write before mutating the Person row (the endpoint has no outer atomic
+        # block covering all writes).
+        race_key_present = 'race' in request.data
+        source_key_present = 'race_source_value' in request.data
+        detail_key_present = 'race_other_detail' in request.data
+        current_race_category = person_race_category(person)
+        current_race_source = person.race_source_value
+        race_source_accepted = (
+            source_key_present
+            and (current_race_source in _PERSON_STR_PLACEHOLDERS
+                 or current_race_source is None)
+        )
+        normalized_race = None
+        normalized_source = None
+        normalized_detail = None
+        pair = None
+        try:
+            if race_key_present:
+                normalized_race = normalize_race_source(
+                    request.data['race'], current=current_race_category)
+            if race_source_accepted:
+                normalized_source = normalize_race_source(
+                    request.data['race_source_value'])
+            if detail_key_present:
+                normalized_detail = normalize_race_detail(
+                    request.data['race_other_detail'],
+                    current=person.race_other_detail)
+            effective_category = current_race_category
+            if race_source_accepted:
+                # A coded concept still outranks a source-only fill.
+                if person.race_concept_id and person.race_concept_id != 0:
+                    effective_category = current_race_category
+                else:
+                    effective_category = normalized_source
+            if race_key_present:
+                effective_category = normalized_race
+            if race_key_present or race_source_accepted or detail_key_present:
+                pair = resolve_race_pair(
+                    current_race=current_race_category,
+                    current_detail=person.race_other_detail,
+                    race_present=race_key_present or race_source_accepted,
+                    incoming_race=effective_category,
+                    detail_present=detail_key_present,
+                    incoming_detail=normalized_detail,
+                )
+        except WriteRefused as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
         changed = []
         for field, (kind, placeholders) in _PERSON_PATCHABLE_FIELDS.items():
             if field not in request.data:
                 continue
             incoming = request.data[field]
-            if kind == 'int' and incoming is not None:
+            if field == 'race_source_value':
+                if not race_source_accepted:
+                    continue
+                incoming = normalized_source
+            elif kind == 'int' and incoming is not None:
                 try:
                     incoming = int(incoming)
                 except (TypeError, ValueError):
@@ -8596,9 +9709,10 @@ class PersonViewSet(viewsets.GenericViewSet):
                         status=status.HTTP_400_BAD_REQUEST,
                     )
             current = getattr(person, field)
-            if current in placeholders or current is None:
-                setattr(person, field, incoming)
-                changed.append(field)
+            if field == 'race_source_value' or current in placeholders or current is None:
+                if getattr(person, field) != incoming:
+                    setattr(person, field, incoming)
+                    changed.append(field)
 
         for field, kind in _PERSON_REPLACEABLE_FIELDS.items():
             if field not in request.data:
@@ -8652,7 +9766,10 @@ class PersonViewSet(viewsets.GenericViewSet):
             if field not in request.data:
                 continue
             incoming = request.data[field]
-            incoming = str(incoming).strip() or None if incoming is not None else None
+            if field == 'race':
+                incoming = normalized_race
+            else:
+                incoming = str(incoming).strip() or None if incoming is not None else None
             concept = resolve_demographic_concept(field, incoming)
             if getattr(person, f'{concept_attr}_id') != (concept.concept_id if concept else None):
                 setattr(person, concept_attr, concept)
@@ -8660,6 +9777,12 @@ class PersonViewSet(viewsets.GenericViewSet):
             if getattr(person, source_attr) != incoming:
                 setattr(person, source_attr, incoming)
                 changed.append(source_attr)
+
+        if detail_key_present or (pair is not None and pair['detail_changed']):
+            detail_value = pair['detail']
+            if getattr(person, 'race_other_detail') != detail_value:
+                person.race_other_detail = detail_value
+                changed.append('race_other_detail')
 
         # Location fields — validate and project.
         location_updates = {}
@@ -9259,75 +10382,6 @@ def _key_class(attribution, organization):
     return cls
 
 
-def _normalize_bulk_measurement_rows(model_cls, new_ids):
-    """Normalize units on newly-inserted Measurement rows (post-create).
-
-    Groups rows by ``measurement_source_value`` and converts each group to its
-    approved mapping's curated unit (``destination_unit_concept``). A row with
-    no approved mapping, or one whose unit an approved axis variant owns, is
-    stored as sent: neither names a unit a curator chose (#2157).
-
-    Works on already-persisted rows so the upsert identity is never altered.
-    """
-    from omop_core.models import SourceCodeAxisVariant
-    from omop_core.services.canonical_units import (
-        normalize_measurement_units, unit_code,
-    )
-
-    # Not a provisional row: its concept came from a proposal, which has no
-    # curated unit, and converting at write time is an approved mapping's
-    # privilege. The row is converted when an approval promotes it (#2530).
-    rows = model_cls.objects.filter(pk__in=new_ids, confidence__isnull=True)
-
-    # Collect unique source values from the inserted rows.
-    source_values = set(
-        rows.exclude(measurement_source_value__isnull=True)
-        .exclude(measurement_source_value='')
-        .values_list('measurement_source_value', flat=True)
-        .distinct()
-    )
-    if not source_values:
-        return
-
-    # Batch-fetch approved mappings for these source values.
-    mappings_by_sv = {}
-    sccm_qs = (
-        SourceCodeConceptMapping.objects
-        .filter(
-            source_code__in=source_values,
-            omop_table='measurement',
-            status='approved',
-        )
-        .select_related('destination_unit_concept')
-    )
-    for m in sccm_qs:
-        mappings_by_sv.setdefault(m.source_code, m)
-
-    # Units owned by approved variants, per mapping.
-    mapping_ids = [m.id for m in mappings_by_sv.values()
-                   if m.axis_variant_count and m.destination_unit_concept_id]
-    variant_units = defaultdict(set)
-    if mapping_ids:
-        for mapping_id, units in SourceCodeAxisVariant.objects.filter(
-            mapping_id__in=mapping_ids,
-            status='approved',
-            target_concept__isnull=False,
-        ).values_list('mapping_id', 'units'):
-            variant_units[mapping_id].update(units or ())
-
-    for sv, mapping in mappings_by_sv.items():
-        if not mapping.destination_unit_concept_id:
-            continue
-        sv_qs = rows.filter(measurement_source_value=sv)
-        owned = variant_units.get(mapping.id)
-        if owned:
-            spellings = [
-                raw for raw in sv_qs.values_list('unit_source_value', flat=True).distinct()
-                if raw and unit_code(raw) in owned
-            ]
-            sv_qs = sv_qs.exclude(unit_source_value__in=spellings)
-        normalize_measurement_units(sv_qs, mapping)
-
 
 def _plan_bulk_upsert(model_cls, pk_field, model_name, person, instances,
                       organization=None, content_match=True, writable=(),
@@ -9441,12 +10495,20 @@ def _plan_bulk_upsert(model_cls, pk_field, model_name, person, instances,
             if supports_key and row[-3]:
                 keyed_pks.add(row[0])
 
-    # Distinct attributions among the unkeyed rows of a key, before the
-    # filtering below narrows it to one: without a named hospital, more than
-    # one is an ambiguous match for a keyed row.
-    unkeyed_groups = {
-        key: {attribution_by_pk[pk] for pk in pks if pk not in keyed_pks}
+    # The unkeyed rows of each content key, captured before the filtering below
+    # narrows `existing` to one attribution: a keyed row's fallback must still
+    # see them when the narrowing keeps only the keyed row's own attribution
+    # (#2483).
+    unkeyed_by_key = {
+        key: [pk for pk in pks if pk not in keyed_pks]
         for key, pks in existing.items()
+    }
+
+    # Distinct attributions among those unkeyed rows: without a named hospital,
+    # more than one is an ambiguous match for a keyed row.
+    unkeyed_groups = {
+        key: {attribution_by_pk[pk] for pk in pks}
+        for key, pks in unkeyed_by_key.items()
     }
 
     def preferred_keep(pks):
@@ -9465,6 +10527,7 @@ def _plan_bulk_upsert(model_cls, pk_field, model_name, person, instances,
         return pks[0]
 
     skipped = {}
+    skipped_unkeyed = {}
     for key in list(existing):
         pks = existing[key]
         if organization is None:
@@ -9473,11 +10536,19 @@ def _plan_bulk_upsert(model_cls, pk_field, model_name, person, instances,
         by_class = defaultdict(list)
         for pk in pks:
             by_class[classify(attribution_by_pk[pk], organization.pk)].append(pk)
+        # A keyed replay's candidate must be unkeyed; capture it before the OWN
+        # branch, so a hospital whose own rows all carry keys still answers
+        # with the unattributed copy instead of inserting a duplicate.
+        unkeyed = [pk for pk in by_class[UNATTRIBUTED] if pk not in keyed_pks]
+        if unkeyed:
+            skipped_unkeyed[key] = preferred_keep(unkeyed)
         if by_class[OWN]:
             existing[key] = by_class[OWN]
             continue
         del existing[key]
         if by_class[UNATTRIBUTED]:
+            # A plain unkeyed replay matches the preferred unattributed row
+            # whatever it carries.
             skipped[key] = preferred_keep(by_class[UNATTRIBUTED])
 
     to_insert, row_slots = [], [None] * len(instances)
@@ -9485,11 +10556,18 @@ def _plan_bulk_upsert(model_cls, pk_field, model_name, person, instances,
     keyed_updates, key_ambiguous = {}, []
     unattributed_matches = 0
 
-    def match_content(i, key):
-        """Today's outcome for a row whose content key is on file."""
-        keep = preferred_keep(existing[key])
+    def match_content(i, key, candidates=None):
+        """Today's outcome for a row whose content key is on file.
+
+        *candidates* overrides the stored set for the ambiguous keyed fallback,
+        which must not mutate ``existing[key]``: the unkeyed pass below reads it
+        and a narrowed entry would redirect that update to another hospital's
+        row (#2483 review).
+        """
+        scope = existing[key] if candidates is None else candidates
+        keep = preferred_keep(scope)
         row_slots[i] = ('old', keep)
-        extras = [pk for pk in existing[key]
+        extras = [pk for pk in scope
                   if pk != keep and pk not in keyed_pks and pk not in collapse_ids]
         collapse_ids.extend(extras)
         new_cid = getattr(instances[i], cid_attr, None)
@@ -9529,17 +10607,22 @@ def _plan_bulk_upsert(model_cls, pk_field, model_name, person, instances,
             row_slots[i] = ('old', pk)
             continue
         key = keys[i]
-        if key is not None and key in existing and any(
-                pk not in keyed_pks for pk in existing[key]):
+        # Without a hospital the fallback reads the unkeyed rows captured
+        # before the attribution narrowing (#2483); with one, only the rows
+        # classified as its own survived that step.
+        candidates = (existing.get(key, ()) if organization is not None
+                      else unkeyed_by_key.get(key, ()))
+        if key is not None and any(pk not in keyed_pks for pk in candidates):
             fallback[key].append(i)
-        elif key is not None and key in skipped and skipped[key] not in keyed_pks:
-            row_slots[i] = ('old', skipped[key])
+        elif key is not None and key in skipped_unkeyed:
+            row_slots[i] = ('old', skipped_unkeyed[key])
             unattributed_matches += 1
         else:
             insert(i)
     for key, idxs in fallback.items():
         idxs.sort()
-        candidates = [pk for pk in existing[key] if pk not in keyed_pks]
+        source = existing[key] if organization is not None else unkeyed_by_key[key]
+        candidates = [pk for pk in source if pk not in keyed_pks]
         # With a hospital named, only its own rows are candidates: one group.
         groups = len(unkeyed_groups[key]) if organization is None else 1
         if len(idxs) == 1 and groups == 1:
@@ -9551,8 +10634,12 @@ def _plan_bulk_upsert(model_cls, pk_field, model_name, person, instances,
             row_slots[i] = ('old', keep)
             continue
         key_ambiguous.extend(idxs)
-        existing[key] = candidates
-        match_content(idxs[-1], key)
+        # The pre-narrowing candidates decided the stamp; the content match
+        # keeps the attribution rule above, so an ambiguous replay never
+        # collapses another hospital's row. ``existing[key]`` stays as the
+        # unkeyed pass expects it (#2483 review).
+        match_content(idxs[-1], key,
+                      same_attribution(candidates, attribution_by_pk))
         for i in idxs[:-1]:
             insert(i)
     # Rows sharing a key with its last occurrence resolve to the same row.
@@ -10126,7 +11213,7 @@ def _aggregate_patient_source_codes(person: Person, without=frozenset()) -> list
 
     for table_key, (model, concept_col, source_col) in CLINICAL_TABLES.items():
         groups = list(
-            model.objects.filter(person=person)
+            model.objects.filter(person=person, is_erroneous=False)
             .exclude(**{f'{source_col}__isnull': True})
             .exclude(**{source_col: ''})
             .values(source_col)
@@ -10179,14 +11266,16 @@ class _OmopDeferRefreshMixin:
 
         if _skip_refresh_requested(request):
             with suppress_patient_record_refresh():
-                return self._attributed_update(request, *args, **kwargs)
+                return self._attributed_update_translating_key_conflict(
+                    request, *args, **kwargs)
 
         # Suppress signal-driven refresh and call it explicitly so failures
         # surface as an HTTP error instead of being silently swallowed.
         instance = self.get_object()
         person = instance.person
         with suppress_patient_record_refresh():
-            response = self._attributed_update(request, *args, **kwargs)
+            response = self._attributed_update_translating_key_conflict(
+                request, *args, **kwargs)
         try:
             refresh_patient_record(person)
         except Exception:
@@ -10203,6 +11292,34 @@ class _OmopDeferRefreshMixin:
                 status=status.HTTP_502_BAD_GATEWAY,
             )
         return response
+
+    def _attributed_update_translating_key_conflict(
+            self, request: Request, *args: Any, **kwargs: Any) -> Response:
+        """A row-level write that hits the key index answers 409, not 500 (#2484).
+
+        Raised, not returned: the request must stop here. Returning a response
+        would let ``update`` continue into ``refresh_patient_record`` on a
+        transaction the failed save already marked for rollback.
+        """
+        write = self._attributed_update
+        return self._translating_key_conflict(write, request, *args, **kwargs)
+
+    @staticmethod
+    def _translating_key_conflict(write, request, *args, **kwargs):
+        """Run *write* and answer 409 when it hits the source-key index (#2484).
+
+        Raised, not returned: the request must stop here. Returning a response
+        would let the caller continue into ``refresh_patient_record`` on a
+        transaction the failed save already marked for rollback. The savepoint
+        keeps the transaction healthy when the exception is translated.
+        """
+        try:
+            with transaction.atomic():
+                return write(request, *args, **kwargs)
+        except IntegrityError as exc:
+            if _is_source_record_key_conflict(exc):
+                raise SourceRecordKeyConflict() from exc
+            raise
 
     def _attributed_update(self, request: Request, *args: Any, **kwargs: Any) -> Response:
         provenance = self._provenance(request)
@@ -10291,6 +11408,26 @@ def _source_key_conflict_response(what):
     )
 
 
+#: The (person, source_record_key) unique indexes the row-level write can hit,
+#: derived from the models that support the key so the two cannot drift.
+_KEY_UNIQUE_CONSTRAINTS = tuple(
+    f'uq_{name.lower()}_person_source_record_key' for name in _KEYED_MODELS
+)
+
+
+def _is_source_record_key_conflict(exc):
+    """Whether *exc* is a unique violation of one of the key indexes (#2484).
+
+    Matched on SQLSTATE and the driver's constraint name: the exception text
+    also carries PostgreSQL's DETAIL, which quotes submitted row values, so a
+    key that spells a constraint name must not be mistaken for the index.
+    """
+    cause = getattr(exc, '__cause__', None)
+    diag = getattr(cause, 'diag', None)
+    return (getattr(cause, 'sqlstate', None) == '23505'
+            and getattr(diag, 'constraint_name', None) in _KEY_UNIQUE_CONSTRAINTS)
+
+
 def _record_keyed_provenance(model_cls, person, provenance, keyed_updates):
     """Provenance for rows rewritten by a key match (#2453).
 
@@ -10348,7 +11485,10 @@ class _OmopBulkCreateMixin:
         if not isinstance(request.data, list):
             if self._should_single_upsert(request):
                 return self._single_upsert_create(request)
-            return super().create(request, *args, **kwargs)
+            # A body with its own primary key skips the upsert; it can still
+            # take a key another row holds (#2484).
+            write = super().create
+            return self._translating_key_conflict(write, request, *args, **kwargs)
         return self._bulk_create(request)
 
     def _should_single_upsert(self, request):
@@ -10444,6 +11584,10 @@ class _OmopBulkCreateMixin:
                 status=status.HTTP_409_CONFLICT,
             )
         except IntegrityError as exc:
+            if _is_source_record_key_conflict(exc):
+                # The generic detail: PostgreSQL's own message quotes the
+                # other row's key, which is another hospital's identifier.
+                raise SourceRecordKeyConflict() from exc
             logger.exception(
                 'single %s upsert for person %s failed on a database constraint',
                 model_name, person.person_id)
@@ -10459,7 +11603,13 @@ class _OmopBulkCreateMixin:
                 exc, 'row',
                 ('single %s upsert for person %s failed on a database value', model_name, person.person_id))
 
-        obj = model_cls.objects.get(**{pk_field: row_id})
+        # The response carries the same read-only `stored_unit` / `concept_code`
+        # as a list row, so resolve the joins here rather than per field (#3140).
+        concept_field = _UPSERT_KEYS[model_name][2]
+        related = [concept_field]
+        if model_name in ('Measurement', 'Observation'):
+            related += [concept_field.replace('_concept', '_source_concept'), 'unit_concept']
+        obj = model_cls.objects.select_related(*related).get(**{pk_field: row_id})
         response_serializer = self.get_serializer(obj)
         http_status = status.HTTP_201_CREATED if new_ids else status.HTTP_200_OK
         data = response_serializer.data
@@ -10495,8 +11645,10 @@ class _OmopBulkCreateMixin:
         if any(pk_errors):
             return Response(pk_errors, status=status.HTTP_400_BAD_REQUEST)
 
-        # many=True yields positionally-aligned per-index error dicts, so the
-        # operator can tell which of N rows to fix.
+        # Preserve this bounded endpoint's positionally-aligned error contract.
+        # DRF 3.18 defaults to sparse index dictionaries; leave that global
+        # default and list-level errors intact, expanding only valid row indices
+        # after the batch-size guard above has limited the allocation.
         serializer = self.get_serializer(data=rows, many=True)
         _prefetch_bulk_related(serializer, rows)
         serializer.is_valid()
@@ -10566,6 +11718,10 @@ class _OmopBulkCreateMixin:
         except _SourceKeyConflict:
             return _source_key_conflict_response('batch')
         except IntegrityError as exc:
+            if _is_source_record_key_conflict(exc):
+                # Generic detail on purpose: PostgreSQL's own message quotes
+                # another row's key.
+                raise SourceRecordKeyConflict() from exc
             # A conflict over data, not a server fault. The distinction decides
             # whether the caller retries, and a 500 reads as "service is down".
             logger.exception(
@@ -10631,16 +11787,6 @@ class _OmopBulkCreateMixin:
                         setattr(inst, pk_field, pk)
                     model_cls.objects.bulk_create(instances)
                     ids, updated = list(new_ids), 0
-
-                # Normalize units on newly-inserted Measurement rows (#2088).
-                # Done AFTER upsert/bulk_create because value_as_number is part
-                # of the Measurement upsert key — normalizing before the match
-                # would change the identity and create duplicates on a re-run.
-                # Key-matched rows were rewritten with the value as sent, so
-                # they are normalized like inserted ones.
-                if model_cls is Measurement and (new_ids or keyed_updates):
-                    _normalize_bulk_measurement_rows(
-                        model_cls, list(new_ids) + list(keyed_updates))
 
                 # Concept-duplicate detection (opt-in).
                 concept_dup_warn, concept_dup_reject = _parse_concept_dup_flags(
@@ -10765,6 +11911,8 @@ class _OmopBulkUpdateMixin:
                 return self._write_bulk_update(
                     request, model_cls, pk_field, ids, payloads)
         except IntegrityError as exc:
+            if _is_source_record_key_conflict(exc):
+                raise SourceRecordKeyConflict() from exc
             logger.exception(
                 'bulk %s update for %s rows failed on a database constraint',
                 model_name, len(ids))
@@ -10828,6 +11976,10 @@ class _OmopBulkUpdateMixin:
 
         instances: list[models.Model] = []
         by_shape: dict[frozenset[str], list[models.Model]] = defaultdict(list)
+        # Rows whose stored source_record_key the batch changes: their key is
+        # released before any group is written, so a transfer between two rows
+        # does not depend on the order PostgreSQL applies the groups (#2709).
+        releasing_keys: list[int] = []
         errors: list[dict[str, Any]] = []
         for row_id, payload in present:
             row_serializer = self.get_serializer(
@@ -10841,6 +11993,13 @@ class _OmopBulkUpdateMixin:
             if not attrs:
                 continue
             instance = by_id[row_id]
+            # Only a row that holds a key has one to release: a first stamp
+            # (NULL to key) would otherwise get a NULL-to-NULL write before its
+            # real one (#2720 review).
+            if ('source_record_key' in attrs
+                    and instance.source_record_key is not None
+                    and attrs['source_record_key'] != instance.source_record_key):
+                releasing_keys.append(row_id)
             for name, value in attrs.items():
                 setattr(instance, name, value)
             by_shape[frozenset(attrs)].append(instance)
@@ -10862,6 +12021,13 @@ class _OmopBulkUpdateMixin:
                 provenance.organization)
 
         with suppress_patient_record_refresh():
+            if releasing_keys:
+                # Same transaction, after the rows are locked and validated:
+                # clear every key this batch is changing so the destination's
+                # new key cannot collide with a release in another group (#2709).
+                model_cls.objects.filter(
+                    **{f'{pk_field}__in': releasing_keys}).update(
+                    source_record_key=None)
             # Grouped by patched column set, so a row never writes back a column
             # its own payload did not carry.
             for shape, group in by_shape.items():
@@ -11356,7 +12522,8 @@ class DrugExposureViewSet(_OmopDeferRefreshMixin, _OmopBulkCreateMixin, _Provena
 class MeasurementViewSet(_OmopDeferRefreshMixin, _OmopBulkCreateMixin, _ProvenanceMixin, _OmopFilterMixin, viewsets.ModelViewSet):
     serializer_class = MeasurementSerializer
     permission_classes = [EtlPatientCrudPermission, PatientSelfScopePermission]
-    queryset = Measurement.objects.select_related('measurement_concept', 'unit_concept').all()
+    queryset = Measurement.objects.select_related(
+        'measurement_concept', 'measurement_source_concept', 'unit_concept').all()
     clinical_filter_fields = {
         'concept_param': 'measurement_concept_id',
         'concept_field': 'measurement_concept_id',
@@ -11375,7 +12542,8 @@ class MeasurementViewSet(_OmopDeferRefreshMixin, _OmopBulkCreateMixin, _Provenan
 class ObservationViewSet(_OmopDeferRefreshMixin, _OmopBulkCreateMixin, _ProvenanceMixin, _OmopFilterMixin, viewsets.ModelViewSet):
     serializer_class = ObservationSerializer
     permission_classes = [EtlPatientCrudPermission, PatientSelfScopePermission]
-    queryset = Observation.objects.select_related('observation_concept').all()
+    queryset = Observation.objects.select_related(
+        'observation_concept', 'observation_source_concept', 'unit_concept').all()
     clinical_filter_fields = {
         'concept_param': 'observation_concept_id',
         'concept_field': 'observation_concept_id',
@@ -12446,10 +13614,17 @@ def concept_replacement(request, concept_id):
 
 from omop_core import models as _omop_models  # noqa: E402
 from omop_core.services.option_sources import LOOKUP_CONTEXT_PREFIX as _LOOKUP_CONTEXT_PREFIX, VOCABULARY_MODELS  # noqa: E402
+from omop_core.services.pre_existing_conditions import REMOVED_CATEGORY_CODES as _REMOVED_CATEGORY_CODES  # noqa: E402
 
 #: slug -> lookup model, as served by ``/vocabularies/<slug>/``; the names live in
 #: ``option_sources`` so the services that read lookups do not import this module.
 _VOCABULARY_REGISTRY = {slug: getattr(_omop_models, name) for slug, name in VOCABULARY_MODELS.items()}
+
+# The nine Disease rows existing consumers already see; Phase 2 adds 19 inactive
+# taxonomy rows that stay out of the legacy vocabulary picker until activated.
+_LEGACY_DISEASE_CODES = frozenset({
+    'C9335', 'C3242', 'C3209', 'C2987', 'MCL', 'DLBCL', 'C4872', 'C5105', 'other',
+})
 
 
 @api_view(['GET'])
@@ -12464,7 +13639,16 @@ def vocabulary_list(request, model_name):
         )
     has_sort_key = any(f.name == 'sort_key' for f in model._meta.get_fields())
     order_field = 'sort_key' if has_sort_key else 'title'
-    items = list(model.objects.values('code', 'title', 'source_name', 'source_url').order_by(order_field))
+    entries = model.objects
+    if model.__name__ == 'PreExistingConditionCategory':
+        # A category this release removed stays out of every picker even when
+        # `copy_reference_data` brings its row back from an older instance.
+        entries = entries.exclude(code__in=_REMOVED_CATEGORY_CODES)
+    if model.__name__ == 'Disease':
+        entries = entries.filter(
+            Q(active=True) | Q(taxonomy_code__isnull=True) | Q(code__in=_LEGACY_DISEASE_CODES)
+        )
+    items = list(entries.values('code', 'title', 'source_name', 'source_url').order_by(order_field))
     return Response(items)
 
 
@@ -12918,7 +14102,11 @@ def disease_therapy_regimen_detail(request, pk):
 
 
 def _valid_category_codes() -> set[str]:
-    """Return valid category codes from the DB table, falling back to the enum."""
+    """Return writable category codes: published only, falling back to the enum.
+
+    The mapping list stays complete for curators, but a write to an unpublished
+    Phase 2 category would change live patient classification before Phase 6.
+    """
     from omop_core.services import disease_profiles
     try:
         return disease_profiles.category_codes()
@@ -12935,9 +14123,12 @@ def disease_category_list(request):
     POST /api/v1/disease-categories/  {"code": "DLBCL", "label": "Diffuse Large B-Cell Lymphoma"}
     """
     if request.method == 'GET':
-        rows = DiseaseCategoryChoice.objects.all()
+        rows = DiseaseCategoryChoice.objects.filter(published=True)
         if not rows.exists():
-            # Fallback: return enum choices when the table is empty (pre-migration)
+            # Fallback only when the managed table itself is empty (pre-migration);
+            # an all-unpublished managed table yields an empty published list.
+            if DiseaseCategoryChoice.objects.exists():
+                return Response([])
             return Response([
                 {'value': c.value, 'label': c.label} for c in DiseaseCategory
             ])
@@ -13002,6 +14193,14 @@ def disease_category_detail(request, code):
     if in_use:
         return Response(
             {'detail': f'Cannot delete: {in_use} mapping(s) use this category'},
+            status=status.HTTP_409_CONFLICT,
+        )
+    # Nor one assigned to a taxonomy Disease: SET_NULL would silently drop the
+    # reviewed category link from every disease.
+    disease_count = Disease.objects.filter(category=obj).count()
+    if disease_count:
+        return Response(
+            {'detail': f'Cannot delete: {disease_count} disease(s) use this category'},
             status=status.HTTP_409_CONFLICT,
         )
     # Nor one whose extension still has fields: they would be scoped to a
@@ -13112,6 +14311,13 @@ def disease_category_mapping_detail(request, pk):
         disease_name = disease_name.strip()
         if not disease_name:
             return Response({'detail': 'disease_name cannot be empty'}, status=status.HTTP_400_BAD_REQUEST)
+        if category is None:
+            valid_categories = _valid_category_codes()
+            if obj.category not in valid_categories:
+                return Response(
+                    {'detail': f'category must be one of {sorted(valid_categories)}'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
         dup = DiseaseCategoryMapping.objects.filter(disease_name__iexact=disease_name).exclude(pk=pk)
         if dup.exists():
             return Response(
@@ -19525,13 +20731,20 @@ class TherapyLineViewSet(_TherapyHostPolicy, _PackagedTherapyLineViewSet):
             permission_classes=[EtlWritePermission])
     def bulk_upsert(self, request: Request) -> Response:
         """Upsert one person's lines of therapy from an ETL feed."""
+        # Authorize the patient before serializer validation consults their
+        # disease to validate outcome aliases and line identity.
+        person_serializer = TherapyLineImportPersonSerializer(
+            data=request.data,
+        )
+        person_serializer.is_valid(raise_exception=True)
+        _authorize_person_write(request, person_serializer.validated_data['person'])
         serializer = TherapyLineImportSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         person = serializer.validated_data['person']
-        _authorize_person_write(request, person)
         return import_therapy_lines(
             person, serializer.validated_data['lines'],
             _provenance_context(request, header=True), _skip_refresh_requested(request),
+            authorize_person=lambda locked_person: _authorize_person_write(request, locked_person),
         )
 
 

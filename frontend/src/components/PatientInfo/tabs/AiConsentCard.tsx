@@ -6,8 +6,12 @@ import { clinicalClient, clinicalUrl } from '@/api/clinicalTransport';
  * The patient's switch for the AI-written section notes and workout tips, off until they turn it
  * on. Shown on their own record only, and only where the deployment can write them.
  * `onChange` is told after their answer is saved, so the notes are read again or taken down.
+ * On a `readOnly` form they cannot turn it on, but can still withdraw, as the endpoint allows.
  */
-export default function AiConsentCard({ onChange }: { onChange: (granted: boolean) => void }) {
+export default function AiConsentCard({ onChange, readOnly = false }: {
+  onChange: (granted: boolean) => void;
+  readOnly?: boolean;
+}) {
   const [state, setState] = useState<{ available: boolean; granted: boolean } | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -52,7 +56,7 @@ export default function AiConsentCard({ onChange }: { onChange: (granted: boolea
         </h3>
         <button
           type="button"
-          disabled={saving}
+          disabled={saving || (readOnly && !state.granted)}
           onClick={() => void set(!state.granted)}
           className="shrink-0 rounded-md border border-gray-300 px-3 py-1 font-medium text-portal-brand hover:bg-gray-100 disabled:opacity-50"
         >

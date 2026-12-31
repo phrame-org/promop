@@ -255,6 +255,7 @@ def test_a_real_row_beats_its_provisional_twin_when_resolve_promotes(world, prom
 
 # --- units -------------------------------------------------------------------------
 
+@pytest.mark.skip(reason="cb-v2 excludes write-time normalization (docs/canonical_units_architecture.md)")
 def test_a_provisional_row_is_converted_when_promoted_not_when_written(world):
     from decimal import Decimal
     from patient_portal.api.views import _normalize_bulk_measurement_rows

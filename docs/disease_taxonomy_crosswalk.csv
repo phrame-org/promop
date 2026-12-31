@@ -1,0 +1,189 @@
+source,current_category,installation_category,installation_note,target_code,target_disease,disposition,laterality,location,notes,status,sme_decision,owner,reviewed_at
+Multiple Myeloma,MM,,,dx-mm,Multiple Myeloma,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Multiple myeloma,MM,,,dx-mm,Multiple Myeloma,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Myeloma,MM,,,dx-mm,Multiple Myeloma,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Myeloma (disorder),MM,,,dx-mm,Multiple Myeloma,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Multiple myeloma (disorder),MM,,,dx-mm,Multiple Myeloma,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Smoldering myeloma,MM,,,dx-smm,Smoldering Multiple Myeloma,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Multiple myeloma in remission,MM,,,dx-mm,Multiple Myeloma,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Relapse multiple myeloma,MM,,,dx-mm,Multiple Myeloma,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Myeloma-associated amyloidosis,MM,,,dx-al,AL Amyloidosis,diagnosis,,,Use dx-al when AL amyloidosis is clinically supported; preserve confirmed MM and AL diagnoses when both are present. Do not infer AL solely from nonspecific amyloidosis,approved,,SamarElkassas,2026-12-21
+Solitary osseous myeloma,MM,,,dx-sbp,Solitary Bone Plasmacytoma,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Hypogammaglobulinemia due to multiple myeloma,MM,,,,,context_only,,,"MM-related complication; retain as clinical context and not a selectable diagnosis. If explicitly attributed to MM and no other confirmed disease diagnosis is present, allow fallback to dx-mm (Multiple Myeloma) without inferring active disease or overriding a confirmed diagnosis.",approved,Context only; allow fallback to Multiple Myeloma (dx-mm) if explicitly attributed to MM and no other confirmed disease diagnosis exists. Do not assume active disease.,SamarElkassas,2026-12-21
+IgG myeloma,MM,,,dx-mm,Multiple Myeloma,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Myeloma kidney,MM,,,,,context_only,,,"MM-related complication; retain as clinical context and not a selectable diagnosis. If explicitly attributed to MM and no other confirmed disease diagnosis is present, allow fallback to dx-mm (Multiple Myeloma) without inferring active disease or overriding a confirmed diagnosis; Confirm the MM attribution when this label is ambiguous",approved,Context only; allow fallback to Multiple Myeloma (dx-mm) if explicitly attributed to MM and no other confirmed disease diagnosis exists. Do not assume active disease.,SamarElkassas,2026-12-21
+Kappa light chain myeloma,MM,,,dx-mm,Multiple Myeloma,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Lambda light chain myeloma,MM,,,dx-mm,Multiple Myeloma,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Asymptomatic multiple myeloma,MM,,,dx-smm,Smoldering Multiple Myeloma,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Multiple myeloma not having achieved remission,MM,,,dx-mm,Multiple Myeloma,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Non-secretory myeloma,MM,,,dx-mm,Multiple Myeloma,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Immunoglobulin G deficiency due to multiple myeloma,MM,,,,,context_only,,,"MM-related complication; retain as clinical context and not a selectable diagnosis. If explicitly attributed to MM and no other confirmed disease diagnosis is present, allow fallback to dx-mm (Multiple Myeloma) without inferring active disease or overriding a confirmed diagnosis.",approved,Context only; allow fallback to Multiple Myeloma (dx-mm) if explicitly attributed to MM and no other confirmed disease diagnosis exists. Do not assume active disease.,SamarElkassas,2026-12-21
+Light chain myeloma,MM,,,dx-mm,Multiple Myeloma,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Light chain nephropathy due to multiple myeloma,MM,,,,,context_only,,,"MM-related complication; retain as clinical context and not a selectable diagnosis. If explicitly attributed to MM and no other confirmed disease diagnosis is present, allow fallback to dx-mm (Multiple Myeloma) without inferring active disease or overriding a confirmed diagnosis.",approved,Context only; allow fallback to Multiple Myeloma (dx-mm) if explicitly attributed to MM and no other confirmed disease diagnosis exists. Do not assume active disease.,SamarElkassas,2026-12-21
+IgA myeloma,MM,,,dx-mm,Multiple Myeloma,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Plasma cell leukemia,MM,,,dx-pcl,Plasma Cell Leukemia,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Plasma cell neoplasm,MM,,,dx-pcn,"Plasma Cell Neoplasm, Unspecified",diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Plasma cell myeloma/plasmacytoma,MM,,,dx-pcn,"Plasma Cell Neoplasm, Unspecified",diagnosis,,,Ambiguous combined term; do not assume MM or a particular plasmacytoma. Use a more specific diagnosis if confirmed in the medical records.,approved,"Plasma Cell Neoplasm, Unspecified (dx-pcn); use a more specific diagnosis if confirmed.",SamarElkassas,2026-12-21
+Plasma cell myeloma,MM,,,dx-mm,Multiple Myeloma,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Plasma cell leukemia in remission,MM,,,dx-pcl,Plasma Cell Leukemia,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Osteoporosis co-occurrent and due to multiple myeloma,MM,,,,,context_only,,,"MM-related complication; retain as clinical context and not a selectable diagnosis. If explicitly attributed to MM and no other confirmed disease diagnosis is present, allow fallback to dx-mm (Multiple Myeloma) without inferring active disease or overriding a confirmed diagnosis.",approved,Context only; allow fallback to Multiple Myeloma (dx-mm) if explicitly attributed to MM and no other confirmed disease diagnosis exists. Do not assume active disease.,SamarElkassas,2026-12-21
+Neuropathy due to multiple myeloma,MM,,,,,context_only,,,"MM-related complication; retain as clinical context and not a selectable diagnosis. If explicitly attributed to MM and no other confirmed disease diagnosis is present, allow fallback to dx-mm (Multiple Myeloma) without inferring active disease or overriding a confirmed diagnosis.",approved,Context only; allow fallback to Multiple Myeloma (dx-mm) if explicitly attributed to MM and no other confirmed disease diagnosis exists. Do not assume active disease.,SamarElkassas,2026-12-21
+Multiple myeloma in relapse,MM,,,dx-mm,Multiple Myeloma,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+History of multiple myeloma,MM,,,,,context_only,,,"Personal history; retain as historical context. If no other confirmed disease diagnosis is present, allow fallback to dx-mm (Multiple Myeloma); disease activity remains Unknown unless separately established. Do not override another confirmed diagnosis.",approved,Historical context; allow fallback to Multiple Myeloma (dx-mm) only if no other confirmed disease diagnosis exists. Disease activity remains Unknown unless established.,SamarElkassas,2026-12-21
+Family history of multiple myeloma,MM,,,,,context_only,,,Family history only; must not set a patient disease diagnosis,approved,,SamarElkassas,2026-12-21
+Hx of multiple myeloma,MM,,,,,context_only,,,"Personal history; retain as historical context. If no other confirmed disease diagnosis is present, allow fallback to dx-mm (Multiple Myeloma); disease activity remains Unknown unless separately established. Do not override another confirmed diagnosis.",approved,Historical context; allow fallback to Multiple Myeloma (dx-mm) only if no other confirmed disease diagnosis exists. Disease activity remains Unknown unless established.,SamarElkassas,2026-12-21
+MULTIPLE MYELOMA IN REMISSION,MM,,,dx-mm,Multiple Myeloma,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Immunoglobulin D myeloma,MM,,,dx-mm,Multiple Myeloma,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Indolent multiple myeloma,MM,,,dx-smm,Smoldering Multiple Myeloma,diagnosis,,,SME decision: map historical indolent MM terminology to SMM; preserve the original term and prefer more specific confirmed clinical evidence.,approved,Smoldering Multiple Myeloma (dx-smm).,SamarElkassas,2026-12-21
+Osteosclerotic myeloma,MM,,,,,other,,,SME decision: Other; osteosclerotic myeloma alone does not establish POEMS syndrome. Preserve the original diagnosis.,approved,Other; do not infer POEMS Syndrome.,SamarElkassas,2026-12-21
+Immunoproliferative neoplasm,MM,,,,,other,,,broader neoplasm; no canonical disease,approved,,SamarElkassas,2026-12-21
+Follicular Lymphoma,FL,,,dx-fl,Follicular Lymphoma,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Follicular lymphoma,FL,,,dx-fl,Follicular Lymphoma,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Follicular lymphoma (disorder),FL,,,dx-fl,Follicular Lymphoma,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Follicular lymphoma grade 3a,FL,,,dx-fl,Follicular Lymphoma,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+"Follicular lymphoma grade I, extranodal and solid organ sites",FL,,,dx-fl,Follicular Lymphoma,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+"Follicular lymphoma grade IIIa, lymph nodes of head, face, and neck",FL,,,dx-fl,Follicular Lymphoma,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+"Follicular lymphoma grade I, lymph nodes of head, face, and neck",FL,,,dx-fl,Follicular Lymphoma,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+"Follicular lymphoma, unspecified, lymph nodes of inguinal region and lower limb",FL,,,dx-fl,Follicular Lymphoma,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+"Follicular non-Hodgkin's lymphoma, mixed small cleaved cell and large cell (clinical)",FL,,,dx-fl,Follicular Lymphoma,diagnosis,,,Approve FL mapping for this historical term; do not infer grade 3B / FLBCL without explicit evidence.,approved,,SamarElkassas,2026-12-21
+"Follicular non-Hodgkin's lymphoma, small cleaved cell (clinical)",FL,,,dx-fl,Follicular Lymphoma,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Follicular non-Hodgkin's lymphoma diffuse follicle center sub-type grade 1,FL,,,dx-fl,Follicular Lymphoma,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Follicular non-Hodgkin's lymphoma of lymph nodes of multiple sites,FL,,,dx-fl,Follicular Lymphoma,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Pediatric follicular lymphoma,FL,,,dx-fl,Follicular Lymphoma,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Follicular neoplasm of thyroid,Other,,,,,other,,,no canonical disease in the 25,approved,,SamarElkassas,2026-12-21
+Breast Cancer,BC,,,dx-breast,Breast Cancer,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Breast cancer (disorder),BC,,,dx-breast,Breast Cancer,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Malignant neoplasm of breast,BC,,,dx-breast,Breast Cancer,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Malignant neoplasm of breast (disorder),BC,,,dx-breast,Breast Cancer,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Carcinoma of breast,BC,,,dx-breast,Breast Cancer,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Carcinoma of breast (disorder),BC,,,dx-breast,Breast Cancer,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+ER|ERBB2 breast cancer,BC,,,dx-breast,Breast Cancer,diagnosis,,,Do not infer individual ER or HER2 results from this label,approved,,SamarElkassas,2026-12-21
+ER|ERBB2 breast cancer (disorder),BC,,,dx-breast,Breast Cancer,diagnosis,,,Do not infer individual ER or HER2 results from this label,approved,,SamarElkassas,2026-12-21
+Primary malignant neoplasm of breast,BC,,,dx-breast,Breast Cancer,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Malignant tumor of breast,BC,,,dx-breast,Breast Cancer,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Primary malignant neoplasm of upper inner quadrant of breast,BC,,,dx-breast,Breast Cancer,diagnosis,,Upper Inner Quadrant (UIQ),,approved,,SamarElkassas,2026-12-21
+Primary malignant neoplasm of upper outer quadrant of breast,BC,,,dx-breast,Breast Cancer,diagnosis,,Upper Outer Quadrant (UOQ),,approved,,SamarElkassas,2026-12-21
+Primary malignant neoplasm of lower inner quadrant of breast,BC,,,dx-breast,Breast Cancer,diagnosis,,Lower Inner Quadrant (LIQ),,approved,,SamarElkassas,2026-12-21
+Primary malignant neoplasm of female left breast,BC,,,dx-breast,Breast Cancer,diagnosis,Left,,,approved,,SamarElkassas,2026-12-21
+Malignant neoplasm of female breast,BC,,,dx-breast,Breast Cancer,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Malignant neoplasm of overlapping sites of breast,BC,,,dx-breast,Breast Cancer,diagnosis,,Overlapping Sites of Breast,,approved,,SamarElkassas,2026-12-21
+Malignant neoplasm of lower outer quadrant of breast,BC,,,dx-breast,Breast Cancer,diagnosis,,Lower Outer Quadrant (LOQ),,approved,,SamarElkassas,2026-12-21
+Malignant neoplasm of upper outer quadrant of breast,BC,,,dx-breast,Breast Cancer,diagnosis,,Upper Outer Quadrant (UOQ),,approved,,SamarElkassas,2026-12-21
+Ductal carcinoma in situ of right breast,BC,,,dx-breast,Breast Cancer,diagnosis,Right,,in situ; clinically reviewed as Breast Cancer today; Approved within Breast Cancer taxonomy; preserve DCIS/noninvasive status and stage 0 when applicable; not evidence of invasive breast cancer,approved,,SamarElkassas,2026-12-21
+Ductal carcinoma in situ of left breast,BC,,,dx-breast,Breast Cancer,diagnosis,Left,,in situ; clinically reviewed as Breast Cancer today; Approved within Breast Cancer taxonomy; preserve DCIS/noninvasive status and stage 0 when applicable; not evidence of invasive breast cancer,approved,,SamarElkassas,2026-12-21
+Ductal carcinoma in situ of breast,BC,,,dx-breast,Breast Cancer,diagnosis,,,in situ; clinically reviewed as Breast Cancer today; Approved within Breast Cancer taxonomy; preserve DCIS/noninvasive status and stage 0 when applicable; not evidence of invasive breast cancer,approved,,SamarElkassas,2026-12-21
+Lobular carcinoma in situ of left breast,BC,,,dx-breast,Breast Cancer,diagnosis,Left,,in situ; clinically reviewed as Breast Cancer today; Approved within Breast Cancer taxonomy; preserve LCIS subtype; not evidence of invasive breast cancer,approved,,SamarElkassas,2026-12-21
+Lobular carcinoma in situ of right breast,BC,,,dx-breast,Breast Cancer,diagnosis,Right,,in situ; clinically reviewed as Breast Cancer today; Approved within Breast Cancer taxonomy; preserve LCIS subtype; not evidence of invasive breast cancer,approved,,SamarElkassas,2026-12-21
+Lobular carcinoma in situ of breast,BC,,,dx-breast,Breast Cancer,diagnosis,,,in situ; clinically reviewed as Breast Cancer today; Approved within Breast Cancer taxonomy; preserve LCIS subtype; not evidence of invasive breast cancer,approved,,SamarElkassas,2026-12-21
+Infiltrating duct carcinoma of breast,BC,,,dx-breast,Breast Cancer,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Infiltrating duct carcinoma of right breast,BC,,,dx-breast,Breast Cancer,diagnosis,Right,,,approved,,SamarElkassas,2026-12-21
+Infiltrating lobular carcinoma of breast,BC,,,dx-breast,Breast Cancer,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Inflammatory carcinoma of breast,BC,,,dx-breast,Breast Cancer,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+History of malignant neoplasm of breast,BC,,,,,context_only,,,"Personal history; retain as historical context. If no other confirmed disease diagnosis is present, allow fallback to dx-breast (Breast Cancer); disease activity remains Unknown unless separately established. Do not override another confirmed diagnosis.",approved,Historical context; allow fallback to Breast Cancer (dx-breast) only if no other confirmed disease diagnosis exists. Disease activity remains Unknown unless established.,SamarElkassas,2026-12-21
+Family history of breast cancer,BC,,,,,context_only,,,history/risk; must not set a diagnosis,approved,,SamarElkassas,2026-12-21
+Family history of malignant neoplasm of breast,BC,,,,,context_only,,,history/risk; must not set a diagnosis,approved,,SamarElkassas,2026-12-21
+Family history of malignant neoplasm of breast in first degree relative,BC,,,,,context_only,,,history/risk; must not set a diagnosis,approved,,SamarElkassas,2026-12-21
+At high risk for malignant neoplasm of breast,BC,,,,,context_only,,,history/risk; must not set a diagnosis,approved,,SamarElkassas,2026-12-21
+At increased risk of malignant neoplasm of breast,BC,,,,,context_only,,,history/risk; must not set a diagnosis,approved,,SamarElkassas,2026-12-21
+History of ductal carcinoma in situ of breast,BC,,,,,context_only,,,"Personal history; retain as historical context. If no other confirmed disease diagnosis is present, allow fallback to dx-breast (Breast Cancer); disease activity remains Unknown unless separately established. Do not override another confirmed diagnosis; Preserve the historical DCIS subtype; does not establish invasive disease",approved,Historical context; allow fallback to Breast Cancer (dx-breast) only if no other confirmed disease diagnosis exists. Disease activity remains Unknown unless established. Preserve DCIS; do not infer invasive disease.,SamarElkassas,2026-12-21
+Estrogen receptor positive tumor,BC,,,,,context_only,,,"biomarker, not a diagnosis",approved,,SamarElkassas,2026-12-21
+Chronic Lymphocytic Leukemia,CLL,,,dx-cll,Chronic Lymphocytic Leukemia,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Chronic lymphocytic leukemia,CLL,,,dx-cll,Chronic Lymphocytic Leukemia,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Chronic lymphocytic leukemia (disorder),CLL,,,dx-cll,Chronic Lymphocytic Leukemia,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+"Chronic lymphoid leukemia, disease",CLL,,,dx-cll,Chronic Lymphocytic Leukemia,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Chronic lymphoid leukemia in remission,CLL,,,dx-cll,Chronic Lymphocytic Leukemia,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Chronic lymphocytic leukemia of B-cell type not having achieved remission,CLL,,,dx-cll,Chronic Lymphocytic Leukemia,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+B-cell chronic lymphocytic leukemia variant,CLL,,,dx-cll,Chronic Lymphocytic Leukemia,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Monoclonal B-cell lymphocytosis chronic lymphocytic leukemia-type,CLL,,,dx-mbl,"Monoclonal B-Cell Lymphocytosis, CLL-Type",diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Mantle Cell Lymphoma,MCL,,,dx-mcl,Mantle Cell Lymphoma,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Mantle cell lymphoma,MCL,,,dx-mcl,Mantle Cell Lymphoma,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Mantle cell lymphoma (disorder),MCL,,,dx-mcl,Mantle Cell Lymphoma,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Mantle cell lymphoma of lymph nodes of multiple sites,MCL,,,dx-mcl,Mantle Cell Lymphoma,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Diffuse large B-cell lymphoma,Other,DLBCL,ctomop_dev assignment reported in PR #3064 comment 7388303125,dx-dlbcl,Diffuse Large B-Cell Lymphoma,diagnosis,,,mapping row does not match the 88 activated-B-cell patient strings; see the unmatched row,approved,,SamarElkassas,2026-12-21
+Hodgkin lymphoma,Other,,,,,other,,,no canonical disease in the 25,approved,,SamarElkassas,2026-12-21
+Hodgkin's disease (clinical),Other,,,,,other,,,no canonical disease in the 25,approved,,SamarElkassas,2026-12-21
+"Hodgkin's disease, mixed cellularity of lymph nodes of multiple sites",Other,,,,,other,,,no canonical disease in the 25,approved,,SamarElkassas,2026-12-21
+"Hodgkin's disease, nodular sclerosis (clinical)",Other,,,,,other,,,no canonical disease in the 25,approved,,SamarElkassas,2026-12-21
+"Hodgkin lymphoma, nodular lymphocyte predominance (clinical)",Other,,,,,other,,,no canonical disease in the 25,approved,,SamarElkassas,2026-12-21
+Classical Hodgkin lymphoma,Other,,,,,other,,,no canonical disease in the 25,approved,,SamarElkassas,2026-12-21
+Waldenstrom macroglobulinemia,Other,,,dx-lpl,Lymphoplasmacytic Lymphoma,diagnosis,,,Preserve the specific Waldenstrom diagnosis within the LPL grouping,approved,,SamarElkassas,2026-12-21
+Marginal zone lymphoma,Other,,,dx-mzl,Marginal Zone Lymphoma,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Burkitt lymphoma,Other,,,dx-bl,Burkitt Lymphoma,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+T-cell lymphoma (clinical),Other,,,,,other,,,no canonical disease in the 25,approved,,SamarElkassas,2026-12-21
+"Acute myeloid leukemia, disease",Other,LEU,ctomop_dev assignment reported in PR #3064 comment 7388303125,,,other,,,no canonical disease in the 25,approved,,SamarElkassas,2026-12-21
+Acute myeloid leukemia in remission,Other,LEU,ctomop_dev assignment reported in PR #3064 comment 7388303125,,,other,,,no canonical disease in the 25,approved,,SamarElkassas,2026-12-21
+Chronic myeloid leukemia,Other,,,,,other,,,no canonical disease in the 25,approved,,SamarElkassas,2026-12-21
+Chronic myeloid leukemia in remission,Other,,,,,other,,,no canonical disease in the 25,approved,,SamarElkassas,2026-12-21
+Chronic myelomonocytic leukemia,Other,,,,,other,,,no canonical disease in the 25,approved,,SamarElkassas,2026-12-21
+Myelodysplastic syndrome,Other,,,,,other,,,no canonical disease in the 25,approved,,SamarElkassas,2026-12-21
+Amyloidosis,Other,,,,,other,,,no canonical disease in the 25,approved,,SamarElkassas,2026-12-21
+Polycythemia vera,Other,,,,,other,,,no canonical disease in the 25,approved,,SamarElkassas,2026-12-21
+Essential thrombocythemia,Other,,,,,other,,,no canonical disease in the 25,approved,,SamarElkassas,2026-12-21
+Primary myelofibrosis,Other,,,,,other,,,no canonical disease in the 25,approved,,SamarElkassas,2026-12-21
+Non-Hodgkin's lymphoma (clinical),Other,,,,,other,,,no canonical disease in the 25,approved,,SamarElkassas,2026-12-21
+Non-Hodgkin's lymphoma of lymph nodes of multiple sites,Other,,,,,other,,,no canonical disease in the 25,approved,,SamarElkassas,2026-12-21
+Malignant lymphoma - small lymphocytic,Other,,,dx-sll,Small Lymphocytic Lymphoma,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Malignant lymphoma - lymphoplasmacytic,Other,,,dx-lpl,Lymphoplasmacytic Lymphoma,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Malignant lymphoma,Other,,,,,other,,,no canonical disease in the 25,approved,,SamarElkassas,2026-12-21
+Myeloproliferative neoplasm,Other,,,,,other,,,no canonical disease in the 25,approved,,SamarElkassas,2026-12-21
+Acute lymphoid leukemia,Other,LEU,ctomop_dev assignment reported in PR #3064 comment 7388303125,,,other,,,no canonical disease in the 25,approved,,SamarElkassas,2026-12-21
+Renal cell carcinoma,Other,,,,,other,,,no canonical disease in the 25,approved,,SamarElkassas,2026-12-21
+Angioimmunoblastic T-cell lymphoma,Other,,,,,other,,,no canonical disease in the 25,approved,,SamarElkassas,2026-12-21
+"Anaplastic large cell lymphoma, ALK negative",Other,,,,,other,,,no canonical disease in the 25,approved,,SamarElkassas,2026-12-21
+Cutaneous peripheral T-cell lymphoma,Other,,,,,other,,,no canonical disease in the 25,approved,,SamarElkassas,2026-12-21
+Primary central nervous system lymphoma,Other,,,,,other,,,no canonical disease in the 25,approved,,SamarElkassas,2026-12-21
+Large granular lymphocytic leukemia,Other,,,,,other,,,no canonical disease in the 25,approved,,SamarElkassas,2026-12-21
+T-cell large granular lymphocytic leukemia,Other,,,,,other,,,no canonical disease in the 25,approved,,SamarElkassas,2026-12-21
+T-cell prolymphocytic leukemia,Other,,,,,other,,,no canonical disease in the 25,approved,,SamarElkassas,2026-12-21
+B-cell lymphoma (clinical),Other,,,dx-bcl-nos,"B-Cell Lymphoma, Unspecified",diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Extranodal marginal zone B-cell lymphoma of mucosa-associated lymphoid tissue [MALT-lymphoma] not having achieved remission,Other,,,dx-mzl,Marginal Zone Lymphoma,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Extranodal marginal zone B-cell lymphoma of mucosa-associated lymphoid tissue (MALT-lymphoma),Other,,,dx-mzl,Marginal Zone Lymphoma,diagnosis,,,,approved,,SamarElkassas,2026-12-21
+Blastic plasmacytoid dendritic cell neoplasm,Other,,,,,other,,,no canonical disease in the 25,approved,,SamarElkassas,2026-12-21
+Myelodysplastic neoplasm,Other,,,,,other,,,no canonical disease in the 25,approved,,SamarElkassas,2026-12-21
+dx-breast,,,,dx-breast,Breast Cancer,diagnosis,,,canonical name,approved,,SamarElkassas,2026-12-21
+dx-mm,,,,dx-mm,Multiple Myeloma,diagnosis,,,canonical name,approved,,SamarElkassas,2026-12-21
+dx-smm,,,,dx-smm,Smoldering Multiple Myeloma,diagnosis,,,canonical name,approved,,SamarElkassas,2026-12-21
+dx-mgus,,,,dx-mgus,Monoclonal Gammopathy of Undetermined Significance,diagnosis,,,canonical name,approved,,SamarElkassas,2026-12-21
+dx-pcl,,,,dx-pcl,Plasma Cell Leukemia,diagnosis,,,canonical name,approved,,SamarElkassas,2026-12-21
+dx-sbp,,,,dx-sbp,Solitary Bone Plasmacytoma,diagnosis,,,canonical name,approved,,SamarElkassas,2026-12-21
+dx-emp,,,,dx-emp,Extramedullary Plasmacytoma,diagnosis,,,canonical name,approved,,SamarElkassas,2026-12-21
+dx-al,,,,dx-al,AL Amyloidosis,diagnosis,,,canonical name,approved,,SamarElkassas,2026-12-21
+dx-poems,,,,dx-poems,POEMS Syndrome,diagnosis,,,canonical name,approved,,SamarElkassas,2026-12-21
+dx-pcn,,,,dx-pcn,"Plasma Cell Neoplasm, Unspecified",diagnosis,,,canonical name,approved,,SamarElkassas,2026-12-21
+dx-fl,,,,dx-fl,Follicular Lymphoma,diagnosis,,,canonical name,approved,,SamarElkassas,2026-12-21
+dx-flbcl,,,,dx-flbcl,Follicular Large B-Cell Lymphoma,diagnosis,,,canonical name,approved,,SamarElkassas,2026-12-21
+dx-lbcl,,,,dx-lbcl,"Large B-Cell Lymphoma, Unspecified",diagnosis,,,canonical name,approved,,SamarElkassas,2026-12-21
+dx-dlbcl,,,,dx-dlbcl,Diffuse Large B-Cell Lymphoma,diagnosis,,,canonical name,approved,,SamarElkassas,2026-12-21
+dx-mcl,,,,dx-mcl,Mantle Cell Lymphoma,diagnosis,,,canonical name,approved,,SamarElkassas,2026-12-21
+dx-mzl,,,,dx-mzl,Marginal Zone Lymphoma,diagnosis,,,canonical name,approved,,SamarElkassas,2026-12-21
+dx-pmbcl,,,,dx-pmbcl,Primary Mediastinal Large B-Cell Lymphoma,diagnosis,,,canonical name,approved,,SamarElkassas,2026-12-21
+dx-hgbl,,,,dx-hgbl,High-Grade B-Cell Lymphoma,diagnosis,,,canonical name,approved,,SamarElkassas,2026-12-21
+dx-bl,,,,dx-bl,Burkitt Lymphoma,diagnosis,,,canonical name,approved,,SamarElkassas,2026-12-21
+dx-lpl,,,,dx-lpl,Lymphoplasmacytic Lymphoma,diagnosis,,,canonical name,approved,,SamarElkassas,2026-12-21
+dx-bcl-oth,,,,dx-bcl-oth,Other Specified B-Cell Lymphoma,diagnosis,,,canonical name,approved,,SamarElkassas,2026-12-21
+dx-bcl-nos,,,,dx-bcl-nos,"B-Cell Lymphoma, Unspecified",diagnosis,,,canonical name,approved,,SamarElkassas,2026-12-21
+dx-cll,,,,dx-cll,Chronic Lymphocytic Leukemia,diagnosis,,,canonical name,approved,,SamarElkassas,2026-12-21
+dx-sll,,,,dx-sll,Small Lymphocytic Lymphoma,diagnosis,,,canonical name,approved,,SamarElkassas,2026-12-21
+dx-mbl,,,,dx-mbl,"Monoclonal B-Cell Lymphocytosis, CLL-Type",diagnosis,,,canonical name,approved,,SamarElkassas,2026-12-21
+BC,,,,dx-breast,Breast Cancer,diagnosis,,,acronym alias,approved,,SamarElkassas,2026-12-21
+MM,,,,dx-mm,Multiple Myeloma,diagnosis,,,acronym alias,approved,,SamarElkassas,2026-12-21
+SMM,,,,dx-smm,Smoldering Multiple Myeloma,diagnosis,,,acronym alias,approved,,SamarElkassas,2026-12-21
+MGUS,,,,dx-mgus,Monoclonal Gammopathy of Undetermined Significance,diagnosis,,,acronym alias,approved,,SamarElkassas,2026-12-21
+PCL,,,,dx-pcl,Plasma Cell Leukemia,diagnosis,,,acronym alias,approved,,SamarElkassas,2026-12-21
+FL,,,,dx-fl,Follicular Lymphoma,diagnosis,,,acronym alias,approved,,SamarElkassas,2026-12-21
+FLBCL,,,,dx-flbcl,Follicular Large B-Cell Lymphoma,diagnosis,,,acronym alias,approved,,SamarElkassas,2026-12-21
+LBCL,,,,dx-lbcl,"Large B-Cell Lymphoma, Unspecified",diagnosis,,,acronym alias,approved,,SamarElkassas,2026-12-21
+DLBCL,,,,dx-dlbcl,Diffuse Large B-Cell Lymphoma,diagnosis,,,acronym alias,approved,,SamarElkassas,2026-12-21
+MCL,,,,dx-mcl,Mantle Cell Lymphoma,diagnosis,,,acronym alias,approved,,SamarElkassas,2026-12-21
+MZL,,,,dx-mzl,Marginal Zone Lymphoma,diagnosis,,,acronym alias,approved,,SamarElkassas,2026-12-21
+PMBCL,,,,dx-pmbcl,Primary Mediastinal Large B-Cell Lymphoma,diagnosis,,,acronym alias,approved,,SamarElkassas,2026-12-21
+HGBL,,,,dx-hgbl,High-Grade B-Cell Lymphoma,diagnosis,,,acronym alias,approved,,SamarElkassas,2026-12-21
+BL,,,,dx-bl,Burkitt Lymphoma,diagnosis,,,acronym alias,approved,,SamarElkassas,2026-12-21
+LPL,,,,dx-lpl,Lymphoplasmacytic Lymphoma,diagnosis,,,acronym alias,approved,,SamarElkassas,2026-12-21
+CLL,,,,dx-cll,Chronic Lymphocytic Leukemia,diagnosis,,,acronym alias,approved,,SamarElkassas,2026-12-21
+SLL,,,,dx-sll,Small Lymphocytic Lymphoma,diagnosis,,,acronym alias,approved,,SamarElkassas,2026-12-21
+MBL,,,,,,needs_review,,,Acronym alias: resolve to dx-mbl only when it is a known internal alias of the explicitly selected CLL-type diagnosis or the clinical record confirms CLL-type MBL. Generic MBL alone must not establish CLL-type MBL or CLL.,approved,"Needs review; map to Monoclonal B-Cell Lymphocytosis, CLL-Type (dx-mbl) only when the CLL-type diagnosis or its known internal alias is confirmed.",SamarElkassas,2026-12-21
+Malignant neoplasm of prostate,,PC,,,,other,,,"installation-specific PC row; preserve, not part of the default 25",approved,,SamarElkassas,2026-12-21
+Prostate Cancer,,PC,,,,other,,,"installation-specific PC row; preserve, not part of the default 25",approved,,SamarElkassas,2026-12-21
+Diffuse large B-cell lymphoma.activated B-cell subtype [Likelihood] in Tissue,unmatched,,,,,context_only,,,"88 records on ctomop_dev; 37 also carry a follicular-lymphoma secondary slug, 51 fall into ?disease=Other, 0 into ?disease_category=DLBCL; review source concept/domain/provenance before dx-dlbcl; SME decision: LOINC 93781-3 is a subtype likelihood laboratory assessment, not a standalone DLBCL diagnosis. Do not automatically reclassify the 88 patients or remove confirmed FL; review individual confirmed diagnoses and preserve disease history. Preserve historical cohorts for reporting; historical counts in the source note are not a required current cohort size.",approved,"Context only; this is a laboratory assessment, not a confirmed DLBCL diagnosis. Review the individual patient diagnoses.",SamarElkassas,2026-12-21
+Follicular lymphoma grade 3b,unmatched,,,dx-flbcl,Follicular Large B-Cell Lymphoma,diagnosis,,,"Historical baseline: 1 record on ctomop_dev, falls into ?disease=Other; SME decision: confirmed FL grade 3B maps to FLBCL and takes precedence over an unspecified FL label; preserve the source diagnosis.",approved,Follicular Large B-Cell Lymphoma (dx-flbcl) when grade 3B is confirmed.,SamarElkassas,2026-12-21

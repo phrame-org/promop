@@ -2,7 +2,7 @@ name: CI
 
 on:
   pull_request:
-    branches: [dev, main]
+    branches: [dev, main, cb-v2]
   workflow_call:
 
 permissions:
@@ -15,7 +15,7 @@ concurrency:
 jobs:
   changes:
     name: Detect CI changes
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     outputs:
@@ -25,7 +25,7 @@ jobs:
       browser_runtime: ${{ steps.filter.outputs.browser_runtime }}
       fresh_migrate: ${{ steps.filter.outputs.fresh_migrate }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           # Full history supports PR merge-base and deployment push diffs.
           # The detector only reads filenames; no LFS download is needed.
@@ -43,7 +43,7 @@ jobs:
     if: >-
       !cancelled() &&
       (needs.changes.result != 'success' || needs.changes.outputs.backend != 'false')
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     # A sharded backend leg normally completes within 6 minutes. Bound genuine
     # hangs without making ordinary runner variance look like a failure.
     timeout-minutes: 25
@@ -89,7 +89,7 @@ jobs:
       TEST_SHARD_INDEX: ${{ matrix.shard }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           # Mapping and publisher catalog artifacts are in Git LFS. Fetch them so
           # packaging/runtime checks exercise the same asset as production.
@@ -137,6 +137,13 @@ jobs:
           EXPORT_SIGNING_KEY: ci-export-signing-key-not-for-runtime
         run: python manage.py check --deploy --fail-level ERROR
 
+      # The reference inventory is a checked-in artifact built from a live
+      # reference database. Its system-generated seed mappings must stay in step
+      # with the curation fixture; this reads files only, so one shard is enough.
+      - name: Check the field-mapping inventory against the curation fixture
+        if: matrix.suite == 'pytest' && matrix.shard == 1
+        run: python manage.py export_field_mapping_inventory --check
+
       - name: Run tests (Django runner)
         if: matrix.suite == 'django'
         # DiscoverRunner creates its test database by applying the complete
@@ -165,11 +172,11 @@ jobs:
     if: >-
       !cancelled() &&
       (needs.changes.result != 'success' || needs.changes.outputs.browser_runtime == 'true')
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - uses: actions/setup-python@v5
         with:
@@ -200,7 +207,7 @@ jobs:
     if: >-
       !cancelled() &&
       (needs.changes.result != 'success' || needs.changes.outputs.fresh_migrate == 'true')
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
 
     services:
@@ -255,15 +262,28 @@ jobs:
       - name: Apply every migration to an empty database
         run: pytest tests/test_fresh_migrate.py -q
 
+      # The seed is part of a usable install, and a migration that quietly
+      # skips it is not a pass (cancerbot-org/cancerbot#5847, #2968).
+      - name: Check the seed a fresh install gets
+        env:
+          PGPASSWORD: postgres
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/promop_fresh
+        run: |
+          set -e
+          psql -h localhost -U postgres -d postgres -c 'CREATE DATABASE promop_fresh'
+          python manage.py migrate --noinput
+          python manage.py shell -c "from omop_core.models import FieldChoice, FieldConceptMapping, FieldFormula; assert FieldConceptMapping.objects.count() >= 317; assert FieldChoice.objects.count() >= 271; assert FieldFormula.objects.count() >= 9; print('seeded', FieldConceptMapping.objects.count(), 'mappings')"
+          python manage.py check_taxonomy_seed
+
   application_ci:
     name: Application CI
     needs: [changes, backend_suites, athena_browser, fresh_migrate, frontend]
     # This is the ruleset gate. Documentation-only PRs need no application
     # suite results; code changes must satisfy the suites selected above.
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Enforce application checks for the detected scope
         env:
           CHANGES_RESULT: ${{ needs.changes.result }}
@@ -285,7 +305,7 @@ jobs:
     if: >-
       !cancelled() &&
       (needs.changes.result != 'success' || needs.changes.outputs.async_e2e == 'true')
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     services:
       postgres:
@@ -318,7 +338,7 @@ jobs:
       DEBUG: 'True'
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           lfs: true
 
@@ -364,7 +384,7 @@ jobs:
     if: >-
       !cancelled() &&
       (needs.changes.result != 'success' || needs.changes.outputs.docs_only != 'true')
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -382,9 +402,9 @@ jobs:
             shard: 3/3
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: '24'
           cache: npm
@@ -416,10 +436,10 @@ jobs:
     if: >-
       !cancelled() &&
       (needs.changes.result != 'success' || needs.changes.outputs.docs_only != 'true')
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           # Scan only the working tree, not full history. A secret committed
           # and then removed is no longer in the tree and poses no runtime

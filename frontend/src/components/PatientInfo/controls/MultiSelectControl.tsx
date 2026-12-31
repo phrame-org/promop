@@ -12,6 +12,7 @@ export default function MultiSelectControl({
   display,
   disabled,
   maxListHeight = "14rem",
+  ariaLabel,
   onChange,
 }: {
   options: Option[];
@@ -19,11 +20,30 @@ export default function MultiSelectControl({
   display: string;
   disabled?: boolean;
   maxListHeight?: string;
+  ariaLabel?: string;
   onChange: (nextValues: unknown[]) => void;
 }) {
+  // A plain button has no separate accessible value, and aria-label replaces
+  // its text. Include the current selection so the value is announced too.
+  const accessibleName = [ariaLabel, display].filter(Boolean).join(': ') || undefined;
   const selectedSet = useMemo(() => {
     return new Set(selectedValues.map(optionKey));
   }, [selectedValues]);
+
+  // Some lists carry an exclusive "none" answer beside real choices (planned
+  // therapies: "No planned therapy"). It is an answer, not a clear control:
+  // selecting it must replace the other answers, and selecting a real choice
+  // must remove it.
+  // Case-insensitive, so the stored value 'None' and 'none' both count.
+  const noneKey = optionKey('none').toLowerCase();
+  const hasNone = options.some((o) => optionKey(o.value).toLowerCase() === noneKey);
+  // Values the record holds but the picker does not offer (an imported
+  // "CD5: positive" the server could not map, or a retired option) are kept in
+  // the answer but get no toggle of their own; show them as removable rows so
+  // a contradiction can be cleared (#2574).
+  const unmatched = selectedValues.filter(
+    (v) => !options.some((o) => optionKey(o.value) === optionKey(v)),
+  );
 
   const toggle = (v: unknown) => {
     const next = new Set(selectedSet);
@@ -31,9 +51,28 @@ export default function MultiSelectControl({
     if (next.has(k)) next.delete(k);
     else next.add(k);
 
+    if (hasNone) {
+      if (k.toLowerCase() === noneKey) {
+        if (next.has(k)) {
+          onChange([v]);
+          return;
+        }
+      } else {
+        for (const selected of [...next]) {
+          if (selected.toLowerCase() === noneKey) next.delete(selected);
+        }
+      }
+    }
+
     const ordered = options
       .filter((o) => next.has(optionKey(o.value)))
       .map((o) => o.value);
+    // Keep persisted unresolved codes visible and intact; selecting a known
+    // answer must not silently delete an unknown answer from the record.
+    for (const existing of selectedValues) {
+      if (!options.some((option) => optionKey(option.value) === optionKey(existing))
+          && next.has(optionKey(existing))) ordered.push(existing);
+    }
 
     onChange(ordered);
   };
@@ -43,6 +82,7 @@ export default function MultiSelectControl({
       <PopoverTrigger asChild>
         <Button
           type="button"
+          aria-label={accessibleName}
           variant="outline"
           disabled={disabled}
           className={[
@@ -72,6 +112,22 @@ export default function MultiSelectControl({
               );
             })}
           </CommandGroup>
+          {unmatched.length > 0 && (
+            <CommandGroup heading="Recorded">
+              {unmatched.map((v) => (
+                <CommandItem
+                  key={optionKey(v)}
+                  onSelect={() => onChange(
+                    selectedValues.filter((x) => optionKey(x) !== optionKey(v)),
+                  )}
+                  className="flex items-start gap-3"
+                >
+                  <Checkbox checked />
+                  <span className="text-sm text-portal-text-primary">{String(v)}</span>
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          )}
         </Command>
       </PopoverContent>
     </Popover>

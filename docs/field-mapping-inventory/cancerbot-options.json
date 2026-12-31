@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "source_revision": "a840f8d9af2c35477e2b6b76f981b29f02c21eec",
-  "exported_at": "2026-09-14T10:36:54.169520+00:00",
+  "exported_at": "2026-12-14T20:58:22.214178+00:00",
   "options": {
     "allCountries": {
       "options": [
@@ -166,6 +166,10 @@
           "label": "No planned therapy"
         },
         {
+          "value": "surgery",
+          "label": "Surgery"
+        },
+        {
           "value": "chemotherapy",
           "label": "Chemotherapy"
         },
@@ -288,6 +292,10 @@
         {
           "value": "none",
           "label": "No planned therapy"
+        },
+        {
+          "value": "surgery",
+          "label": "Surgery"
         },
         {
           "value": "chemotherapy",
@@ -590,6 +598,10 @@
           "label": "No planned therapy"
         },
         {
+          "value": "surgery",
+          "label": "Surgery"
+        },
+        {
           "value": "chemotherapy",
           "label": "Chemotherapy"
         },
@@ -716,6 +728,10 @@
         {
           "value": "none",
           "label": "No planned therapy"
+        },
+        {
+          "value": "surgery",
+          "label": "Surgery"
         },
         {
           "value": "chemotherapy",
@@ -902,6 +918,10 @@
           "label": "No planned therapy"
         },
         {
+          "value": "surgery",
+          "label": "Surgery"
+        },
+        {
           "value": "chemotherapy",
           "label": "Chemotherapy"
         },
@@ -1024,6 +1044,10 @@
         {
           "value": "none",
           "label": "No planned therapy"
+        },
+        {
+          "value": "surgery",
+          "label": "Surgery"
         },
         {
           "value": "chemotherapy",
@@ -1150,6 +1174,10 @@
           "label": "No planned therapy"
         },
         {
+          "value": "surgery",
+          "label": "Surgery"
+        },
+        {
           "value": "chemotherapy",
           "label": "Chemotherapy"
         },
@@ -1274,6 +1302,10 @@
           "label": "No planned therapy"
         },
         {
+          "value": "surgery",
+          "label": "Surgery"
+        },
+        {
           "value": "chemotherapy",
           "label": "Chemotherapy"
         },
@@ -1366,6 +1398,10 @@
           "label": "No planned therapy"
         },
         {
+          "value": "surgery",
+          "label": "Surgery"
+        },
+        {
           "value": "chemotherapy",
           "label": "Chemotherapy"
         },
@@ -1456,6 +1492,10 @@
         {
           "value": "none",
           "label": "No planned therapy"
+        },
+        {
+          "value": "surgery",
+          "label": "Surgery"
         },
         {
           "value": "chemotherapy",
@@ -2174,6 +2214,10 @@
           "label": "No planned therapy"
         },
         {
+          "value": "surgery",
+          "label": "Surgery"
+        },
+        {
           "value": "chemotherapy",
           "label": "Chemotherapy"
         },
@@ -2300,6 +2344,10 @@
         {
           "value": "none",
           "label": "No planned therapy"
+        },
+        {
+          "value": "surgery",
+          "label": "Surgery"
         },
         {
           "value": "chemotherapy",
@@ -2430,6 +2478,10 @@
           "label": "No planned therapy"
         },
         {
+          "value": "surgery",
+          "label": "Surgery"
+        },
+        {
           "value": "chemotherapy",
           "label": "Chemotherapy"
         },
@@ -2556,6 +2608,10 @@
         {
           "value": "none",
           "label": "No planned therapy"
+        },
+        {
+          "value": "surgery",
+          "label": "Surgery"
         },
         {
           "value": "chemotherapy",
@@ -2742,6 +2798,10 @@
           "label": "No planned therapy"
         },
         {
+          "value": "surgery",
+          "label": "Surgery"
+        },
+        {
           "value": "chemotherapy",
           "label": "Chemotherapy"
         },
@@ -2924,6 +2984,10 @@
         {
           "value": "none",
           "label": "No planned therapy"
+        },
+        {
+          "value": "surgery",
+          "label": "Surgery"
         },
         {
           "value": "chemotherapy",
@@ -4176,6 +4240,10 @@
           "label": "Secondary CNS Lymphoma"
         },
         {
+          "value": "stevensJohnsonSyndrome",
+          "label": "Stevens-Johnson Syndrome"
+        },
+        {
           "value": "treatedCnsDisorders",
           "label": "Treated CNS Disorders"
         },
@@ -4302,6 +4370,10 @@
         {
           "value": "secondaryCnsLymphoma",
           "label": "Secondary CNS Lymphoma"
+        },
+        {
+          "value": "stevensJohnsonSyndrome",
+          "label": "Stevens-Johnson Syndrome"
         },
         {
           "value": "treatedCnsDisorders",
@@ -4560,6 +4632,14 @@
           "label": "Cyclophosphamide Monotherapy"
         },
         {
+          "value": "cyclophosphamide_palliative",
+          "label": "Cyclophosphamide palliative/salvage"
+        },
+        {
+          "value": "dara-krd",
+          "label": "Dara-KRd"
+        },
+        {
           "value": "dara_kd",
           "label": "Dara-Kd"
         },
@@ -4578,6 +4658,10 @@
         {
           "value": "dara_vrd",
           "label": "Dara-VRd"
+        },
+        {
+          "value": "dara_vtd",
+          "label": "Dara-VTd"
         },
         {
           "value": "daratumumab",
@@ -6484,6 +6568,14 @@
           "label": "Cyclophosphamide Monotherapy"
         },
         {
+          "value": "cyclophosphamide_palliative",
+          "label": "Cyclophosphamide palliative/salvage"
+        },
+        {
+          "value": "dara-krd",
+          "label": "Dara-KRd"
+        },
+        {
           "value": "dara_kd",
           "label": "Dara-Kd"
         },
@@ -6502,6 +6594,10 @@
         {
           "value": "dara_vrd",
           "label": "Dara-VRd"
+        },
+        {
+          "value": "dara_vtd",
+          "label": "Dara-VTd"
         },
         {
           "value": "daratumumab",
@@ -10017,7 +10113,7 @@
         },
         {
           "value": "melphalan",
-          "label": "Melphalan Monotherapy (Cyclophosphamide, Melphalan)"
+          "label": "Melphalan Monotherapy (Melphalan)"
         },
         {
           "value": "krd",
@@ -10066,6 +10162,14 @@
         {
           "value": "asct_hdm",
           "label": "Autologous Stem Cell Transplant (ASCT) + High Dose Melphalan (HDM) (Autologous Stem Cell Transplant (ASCT), High Dose Melphalan (140-200))"
+        },
+        {
+          "value": "dara_vtd",
+          "label": "Dara-VTd (Bortezomib (Velcade), Dexamethasone, Daratumumab, Thalidomide, Induction Therapy)"
+        },
+        {
+          "value": "dara-krd",
+          "label": "Dara-KRd (Lenalidomide (Revlimid), Dexamethasone, Daratumumab, Carfilzomib)"
         }
       ]
     },
@@ -10368,6 +10472,10 @@
           "label": "Unknown/Other"
         },
         {
+          "value": "dara_rd",
+          "label": "Dara-Rd (Lenalidomide (Revlimid), Dexamethasone, Daratumumab, Dara-Rd triplet)"
+        },
+        {
           "value": "asct",
           "label": "Autologous Stem Cell Transplant (ASCT) (Autologous Stem Cell Transplant (ASCT))"
         },
@@ -10420,12 +10528,24 @@
           "label": "Venetoclax Monotherapy (Venclexta) (Venetoclax)"
         },
         {
+          "value": "krd",
+          "label": "KRd (Lenalidomide (Revlimid), Dexamethasone, Carfilzomib, KRd triplet)"
+        },
+        {
           "value": "kpd",
           "label": "KPd (Dexamethasone, Carfilzomib, Pomalidomide)"
         },
         {
           "value": "epd",
           "label": "EPd (EloPd) (Dexamethasone, Pomalidomide, Elotuzumab)"
+        },
+        {
+          "value": "svd",
+          "label": "SVd (Bortezomib (Velcade), Dexamethasone, Selinexor)"
+        },
+        {
+          "value": "rd",
+          "label": "Rd (Lenalidomide (Revlimid) + Dexamethasone) (Lenalidomide (Revlimid), Dexamethasone, Rd doublet)"
         },
         {
           "value": "pvd",
@@ -10441,11 +10561,15 @@
         },
         {
           "value": "dara_kd",
-          "label": "Dara-Kd (Bortezomib (Velcade), Dexamethasone, Daratumumab, Carfilzomib)"
+          "label": "Dara-Kd (Dexamethasone, Daratumumab, Carfilzomib)"
         },
         {
           "value": "kd",
           "label": "Kd (Dexamethasone, Carfilzomib, Kd doublet)"
+        },
+        {
+          "value": "pd",
+          "label": "Pd (Dexamethasone, Pomalidomide)"
         },
         {
           "value": "asct_hdm",
@@ -10780,6 +10904,10 @@
           "label": "Unknown/Other"
         },
         {
+          "value": "dara_rd",
+          "label": "Dara-Rd (Lenalidomide (Revlimid), Dexamethasone, Daratumumab, Dara-Rd triplet)"
+        },
+        {
           "value": "asct",
           "label": "Autologous Stem Cell Transplant (ASCT) (Autologous Stem Cell Transplant (ASCT))"
         },
@@ -10806,6 +10934,10 @@
         {
           "value": "carfilzomib",
           "label": "Carfilzomib (Kyprolis) Monotherapy (Carfilzomib)"
+        },
+        {
+          "value": "lenalidomide",
+          "label": "Lenalidomide (Revlimid) Monotherapy (Lenalidomide (Revlimid))"
         },
         {
           "value": "pomalidomide",
@@ -10844,6 +10976,10 @@
           "label": "Belantamab Mafodotin (Blenrep) Monotherapy (Belantamab Mafodotin)"
         },
         {
+          "value": "kpd",
+          "label": "KPd (Dexamethasone, Carfilzomib, Pomalidomide)"
+        },
+        {
           "value": "epd",
           "label": "EPd (EloPd) (Dexamethasone, Pomalidomide, Elotuzumab)"
         },
@@ -10860,12 +10996,16 @@
           "label": "Elranatamab (Elrexfio) (Elranatamab)"
         },
         {
+          "value": "rd",
+          "label": "Rd (Lenalidomide (Revlimid) + Dexamethasone) (Lenalidomide (Revlimid), Dexamethasone, Rd doublet)"
+        },
+        {
           "value": "talquetamab",
           "label": "Talquetamab (Talvey) (Talquetamab)"
         },
         {
           "value": "pan_bor_dex",
-          "label": "Pan-Bor-Dex (Bortezomib (Velcade), Daratumumab, Panobinostat (Farydak))"
+          "label": "Pan-Bor-Dex (Bortezomib (Velcade), Dexamethasone, Panobinostat (Farydak))"
         },
         {
           "value": "pvd",
@@ -10881,7 +11021,7 @@
         },
         {
           "value": "dara_kd",
-          "label": "Dara-Kd (Bortezomib (Velcade), Dexamethasone, Daratumumab, Carfilzomib)"
+          "label": "Dara-Kd (Dexamethasone, Daratumumab, Carfilzomib)"
         },
         {
           "value": "kd",
@@ -11534,6 +11674,10 @@
         {
           "value": "induction_therapy",
           "label": "Induction Therapy (Induction Therapy)"
+        },
+        {
+          "value": "cyclophosphamide_palliative",
+          "label": "Cyclophosphamide palliative/salvage"
         }
       ]
     },
@@ -16388,6 +16532,22 @@
         {
           "value": "cd3_plus_ve",
           "label": "CD3 +ve"
+        },
+        {
+          "value": "cd22_plus_ve",
+          "label": "CD22 +ve"
+        },
+        {
+          "value": "cd22_minus_ve",
+          "label": "CD22 -ve"
+        },
+        {
+          "value": "cd79b_plus_ve",
+          "label": "CD79b +ve"
+        },
+        {
+          "value": "cd79b_minus_ve",
+          "label": "CD79b -ve"
         }
       ]
     },

@@ -113,7 +113,157 @@ line, and its "latest" stays the line that was latest before its own "next".
 
 Applying a response again writes the same values: a retry, or a backfill with
 `apply_record_mappings --survey <slug>`, is safe. A later response to the same
-survey overwrites what an earlier one wrote, field by field and line by line.
+survey overwrites what an earlier one wrote, field by field and line by line;
+an older one applied later leaves it alone (below), so the order a backfill
+runs in does not decide the record.
+
+**Every answer is the assessment of the day it was given (#3012).** Each record
+field a response writes is dated by its submission (`as_of`, with its moment),
+whether or not the value changed: a repeated answer on another day is that
+day's fact, not a note on the first. A date answer is a *value* — the diagnosis
+date, a line's dates — and is never used as the date of the fact that carries
+it; the fact says the patient reported it that day, and the date says when the
+thing happened. Which fields have a fact at all is the write descriptor's
+answer (built-in recipe or approved `FieldConceptMapping`), so a new mapping
+follows the rule without a list here.
+
+**Never override a newer value.** An older response applied later (a retry, a
+backfill) is held back per field by two witnesses:
+
+- the record's last `RecordRevision` for the field, or revision rows a
+  questionnaire wrote excluded — those are stamped when the response is
+  *applied*, not answered, and would make the oldest answer win a backfill;
+- the newest stored Measurement or Observation fact of the field, read from the
+  same sources derivation reads (the descriptor's projection and the approved
+  mappings), with the extractor's own broader read for a field that has one
+  (the ECOG score matches a concept named "ecog", as its reader does).
+
+A same-day fact with no moment cannot be ordered and does not hold the answer
+back (#3019); a fact on a later day always does.
+
+A current-state answer (a pinned `affirmative_only` recipe: the myeloma-related
+disorders; `bone_imaging_result`, `affirmative_only` since #3066, keeps #3176's
+behaviour, #3179) writes a fact for a Yes only,
+so it has its own witness (#3030). A
+No or an Unknown keeps its day and moment per person and field
+(`AffirmativeAnswerRetraction`, moved only forward), and a dated No withdraws
+only the rows it is newer than. The answer is held back by a withdrawal or a
+live fact under the recipe's concept, any author's, that is newer than it. Two
+moments compare as instants. When either side has none, evidence of the same
+day cannot be ordered and keeps the current value, the reverse of the rule
+above (the clinical owner's decision on #3030). Evidence at the answer's very
+instant holds back only a conflicting answer (a withdrawal holds a Yes back, a
+fact a No or an Unknown), so a replay of the same answer still applies; a No and an Unknown of the same
+instant are both withdrawals and are not told apart (#3189). A typed
+answer is dated when it was saved (in the client's calendar; the instant
+decides), also when it reuses its author's row of the day. An unchanged
+shared-form save is no author's answer: it neither writes nor withdraws a fact,
+and does not make the field pending, whoever saves the form. An Unknown is ordered by this witness too, and keeps the
+ownership rule of a clear; it drops the write-time rule only when the record's
+current answer left its evidence (`affirmative_answer_is_dated`: a live fact for
+a Yes, a withdrawal for a No). **Known limit:** that check asks whether such
+evidence exists, not whether this answer left it. A Yes saved without a fact
+(its write failed, or it predates 32865) next to an older import of the same
+concept, or a No whose withdrawal failed next to an older one, can still be
+cleared by an older Unknown applied late. Storing every answer's value and
+moment, Yes included, closes it (#3189).
+Without the self-report type concept (32865) a patient's Yes writes no fact:
+a No is still dated, but an older No applied after a newer Yes is not held
+back; a clear is ordered by the No's withdrawal, and a Yes keeps the write-time
+rule. An answer given as `1` or `"true"` is ordered as the Yes it is stored as. `igm_multiple_myeloma` has no concept and no projection, so
+only an ordered backfill orders it. A field and the fields that are the same answer
+travel together — a score with its assessment day — so half an answer is never
+written. The record witness and the write read the record under its row lock,
+so a correction committed just before the answer is not invisible to them; the
+fact witness reads the clinical tables, which a bulk import writes without that
+lock, so a fact landing in the same instant is seen by derivation as usual.
+
+The submission's moment also wins over the write clock a scoped projection
+stamps (a field in `cancer_details.CODES` on a record with its diagnosis
+condition). Without that, the fact's moment would be when the response was
+applied, and a same-day retry would be refused as older than itself.
+
+For a Measurement, an answer that cannot be ordered against a same-day fact it
+does not own (a PHR-uploaded result, with no moment) sits beside it instead of
+marking it entered in error, which is what the dated-correction rule does to
+other sources' results (#2431). An Observation answer updates a same-day row of
+the same concept and source in place, as any observation write does.
+
+The witness reads the field's own mapping and built-in recipe, and for a lab
+field the row its own reader selects — not a second list of codes. A lab field
+is not answered "by its code": the scalar pass reads routed codes and their
+approved LOINC aliases, display names and historical concept names, and the
+count, FLC and pair readers each select a row by their own rule. So the witness
+asks `selected_lab_measurements()` (`patient_record_service.py`), which walks
+the person's real Measurements newest first (date, then row id, cleared history
+left out, as derivation does) and records the first row that can answer each lab
+field, by that field's family of columns:
+
+| Field family | The row that decides it (the reader's own selection) |
+|---|---|
+| scalar labs | the dated pass `select_lab_value`: routed code (approved mapping + approved LOINC aliases), display name (`_SOURCE_VALUE_LAB_FIELDS`) or historical concept name (`_LEGACY_LAB_CONCEPT_FIELDS`), numeric |
+| blood counts (ANC/ALC/AMC/platelets and their cells/µL legacy columns) | the newest row the count selection meets (routed code, display name or one of its concept names), whether or not its unit converts |
+| FLC (kappa, lambda) | the first row the FLC pass meets (routed code or display name), whether or not its unit converts — the reader shows the lab's number |
+| chemistry, hemoglobin and creatinine pairs (value, unit, canonical) | the same chronological pass, one row per pair; an unreadable unit leaves the whole pair unknown |
+| QTcF | `_get_cll_data` wins whenever it finds a numeric row at **concept code** `8632-1`, whatever the alias row's date; with none, the row the lab pass routes to QTcF (an approved alias, or a LOINC-shaped source value) stands |
+| `serum_beta2_microglobulin_level` | `_get_cll_data` again: a numeric row at concept code `48094-6` |
+
+The row is read as derivation reads it: `_read_values_in_source_units` first
+(#2249 — a value that cannot be shown in its source unit is not read, nor are
+the older results of its test), then `without_cleared_history`, then the
+reader's selection. A row the reader selects but cannot convert still decides
+its field: the record then shows an explicit unknown (a count or a pair) or the
+lab's own number (an FLC), and an older answer must not be written back — it
+would be pinned as the record's own value and mask the newer result. A row with
+no number answers no quantified lab field; only the count reader takes one, and
+then as that same explicit unknown. The walk is bounded to the wanted fields'
+test identities, so a questionnaire submit does not read the patient's whole
+measurement history.
+
+A source pair named by an answer is witnessed on its **canonical** field, which
+the same row fills, and the pair is dropped as one group, because dropping only
+the canonical would let the serializer add it back from the source the patch
+still carries (#3030). `#2426`'s retirement reads a narrower thing —
+`_get_laboratory_data`'s recorded winning date, which exists only for a field
+the reader produced a value for — so an existing pending pair is left in place
+behind an unusable newer result, where this witness holds a *new* answer back.
+
+A source pair is also dated by the answer: `as_of` propagates from the pair's
+source to its canonical, and `_authored_pair_dates` uses it, so the projected
+fact and `pending_source_pair_dates` carry the submission day — not the day the
+response was applied, on which a backfilled older answer would beat a newer
+import (#2426, #3030).
+
+Not witnesses: the imaging measurements `_get_cll_data` reads by concept name
+or code (`spleen_size`, the largest lymph node) are not lab results and stay
+outside this witness. A current-state answer has its own witness, the dated
+withdrawal described above (#3030).
+
+A response that cannot write a fact at all (no projection on the deployment)
+leaves its fields pending and logs them: nothing can order responses then, so
+only an ordered run (`apply_record_mappings`, submission order) keeps the
+newest answer.
+
+**The day belongs to the fact, not to a pending marker.** `ecog_assessment_date`
+has no projection of its own — derivation reads the day from the score's fact
+(#2996) — so the response writes it for the record to show it at once, and
+drops it from `user_edited_fields` as soon as the score's projection succeeds.
+Left pinned, it could never be acknowledged and would show the answered day
+beside a later typed score on every refresh. While the score stays pending (no
+projection, or a failed one) the day stays with it: they are one answer.
+
+A **precision** a rule names is not the same thing. `diagnosis_date_precision`
+is the patient's own answer about the date they gave, and the fact carries a
+full day, so releasing its pending marker would let a refresh turn "March 2019"
+into 1 March 2019. It stays pending until a refresh derives the same precision,
+as any pending value the record cannot yet represent.
+
+**Lines are ordered too.** A line's dates and regimen are values, so `as_of`
+does not apply, but an older response applied later does not overwrite a line a
+newer response wrote, and an older update does not retract one. The line
+already names the responses that wrote it (`TherapyLineDetail.source_references`),
+so the check is a comparison of their `submitted_at`, the same one
+`_clear_own_progression` makes for its own clear.
 
 ## Checking a mapping
 

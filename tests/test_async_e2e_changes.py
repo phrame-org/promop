@@ -377,6 +377,9 @@ def test_fresh_migrate_job_is_required_only_when_its_paths_change(required, resu
     (['omop_core/data/field_curation_v1.json'], True),
     (['requirements.txt'], True),
     (['tests/test_fresh_migrate.py'], True),
+    (['omop_core/services/disease_profiles.py'], True),
+    (['omop_core/services/disease_taxonomy.py'], True),
+    (['omop_core/management/commands/check_taxonomy_seed.py'], True),
     ([], True),
     (['frontend/src/App.tsx'], False),
     (['patient_portal/api/views.py'], False),
@@ -393,6 +396,11 @@ def test_fresh_migrate_is_a_separate_job_and_leaves_the_pytest_shards():
     assert job['needs'] == 'changes'
     assert "outputs.fresh_migrate == 'true'" in job['if']
     assert any('tests/test_fresh_migrate.py' in step.get('run', '') for step in job['steps'])
+    # The seed a fresh install gets is checked on its own database (#2968).
+    seed = next(step['run'] for step in job['steps']
+                if step.get('name') == 'Check the seed a fresh install gets')
+    assert 'CREATE DATABASE promop_fresh' in seed
+    assert 'check_taxonomy_seed' in seed
     shard = next(step['run'] for step in workflow['jobs']['backend_suites']['steps']
                  if step.get('name') == 'Run tests (pytest)')
     assert '--ignore=tests/test_fresh_migrate.py' in shard

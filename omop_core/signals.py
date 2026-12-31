@@ -23,12 +23,13 @@ import threading
 from contextlib import contextmanager
 
 from django.conf import settings
+from django.db import transaction
 from django.db.models.signals import post_init, post_save, post_delete, pre_save
 from django.dispatch import receiver
 
 from .models import (
-    ConditionOccurrence, DrugExposure, FieldConceptMapping, Measurement,
-    Observation, ProcedureOccurrence,
+    ConditionOccurrence, DrugExposure, FieldConceptMapping,
+    FieldValueConceptMapping, Measurement, Observation, ProcedureOccurrence,
     PersonLanguageSkill, SourceCodeConceptMapping,
 )
 
@@ -74,14 +75,20 @@ def _refresh_for_instance(instance):
     except Exception as exc:
         # Signals must not raise — log and continue. By type, place and
         # SQLSTATE, never the message: a constraint violation's message quotes
-        # the patient's whole row (#2954).
-        from omop_core.services.rederivation_preview import describe_failure, failure_detail
+        # the patient's whole row (#2954). The diagnostic itself must not become
+        # a new way for a signal to raise, so a failure here falls back to the
+        # exception's type.
         person_id = getattr(instance, 'person_id', '?')
+        try:
+            from omop_core.services.rederivation_preview import describe_failure, failure_detail
+            detail = failure_detail(describe_failure(person_id, exc))
+        except Exception:  # noqa: BLE001 -- a diagnostic must never break the save it reports on
+            detail = f'error={type(exc).__name__}'
         logger.warning(
             "PatientRecord refresh failed for person_id=%s after %s save: %s",
             person_id,
             type(instance).__name__,
-            failure_detail(describe_failure(person_id, exc)),
+            detail,
         )
 
 
@@ -207,8 +214,7 @@ def field_concept_mapping_saved(sender, instance, **kwargs):
     mapping_pk = instance.pk
 
     if getattr(settings, 'CELERY_BROKER_URL', ''):
-        from django.db import transaction as txn
-        txn.on_commit(lambda pk=mapping_pk: _dispatch_projection(pk))
+        transaction.on_commit(lambda pk=mapping_pk: _dispatch_projection(pk))
     else:
         _project_field_sync(mapping_pk)
 
@@ -228,6 +234,35 @@ def field_concept_mapping_rederive(sender, instance, **kwargs):
     """
     from omop_core.services.custom_field_rederive import mapping_saved
     mapping_saved(sender, instance, **kwargs)
+
+
+@receiver(post_save, sender=FieldValueConceptMapping)
+def answer_concept_mapping_saved(sender, instance, **kwargs):
+    """An approved answer decision re-runs its field's pending projection (#3103).
+
+    The field's approved mapping is the gate, and a curator may approve it
+    before the answers. Approving an answer afterwards must project the edits
+    waiting on it, exactly as approving the field mapping would; without this
+    the edit stays pending until another write happens to project it.
+    """
+    if instance.status != 'approved':
+        return
+    field_name = getattr(getattr(instance, 'choice', None), 'field_name', '')
+    from omop_core.services.answer_set_projection import DECISION_ONLY_FIELDS
+    if field_name not in DECISION_ONLY_FIELDS:
+        return
+    from omop_core.models import FieldConceptMapping
+    mapping_pk = (
+        FieldConceptMapping.objects
+        .filter(field_name=field_name, status='approved', concept__isnull=False)
+        .values_list('pk', flat=True).first()
+    )
+    if mapping_pk is None:
+        return
+    if getattr(settings, 'CELERY_BROKER_URL', ''):
+        transaction.on_commit(lambda pk=mapping_pk: _dispatch_projection(pk))
+    else:
+        _project_field_sync(mapping_pk)
 
 
 def _dispatch_projection(mapping_pk):

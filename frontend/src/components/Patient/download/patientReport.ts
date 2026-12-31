@@ -14,12 +14,24 @@
  */
 import { clinicalClient, clinicalUrl } from '@/api/clinicalTransport';
 import { formatShortDate } from '@/lib/format';
+import { unresolvedVerdictLabel } from '@/utils/derivedVerdicts';
 import type { EditableTherapyLine } from '@/api/therapyLines';
 import type { SupportiveTherapyCourse } from '@/api/supportiveTherapies';
+import type { FieldDescriptor } from '@/hooks/useWritableFields';
 import { TAB_LAYOUT } from './tabLayout.generated';
 import type { TabLayoutSection } from './tabLayoutTypes';
+import { intentLabel, mrdStatusLabel, valueLabel } from '@/api/therapyLabels';
+import { displayUnitLabel } from '@/federation/unitPresentation';
 
 export type DiseaseType = 'breast' | 'lymphoma' | 'myeloma' | 'cll' | 'mcl' | 'other';
+
+/** Reviewed wording for the two answers of a nullable boolean (#2640).
+ *
+ * Derived from the descriptor's own type, so renaming `answer_labels` there
+ * breaks this file instead of silently dropping the wording from the report.
+ */
+export type AnswerLabels = NonNullable<FieldDescriptor['answer_labels']>;
+export type FieldAnswerLabels = Record<string, AnswerLabels>;
 
 export interface ReportField { label: string; value: string }
 export interface ReportTable { columns: string[]; rows: string[][] }
@@ -90,10 +102,19 @@ export interface ReportExtras {
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}(T[\d:.]+(Z|[+-]\d{2}:?\d{2})?)?$/;
 
-/** How a PatientRecord value reads on paper; `null` when there is nothing to print. */
-export function formatValue(value: unknown): string | null {
+/** How a PatientRecord value reads on paper; `null` when there is nothing to print.
+ *
+ * A boolean prints the wording the form uses when the descriptor carries it
+ * (`answer_labels`: "HIV Positive" / "No HIV"), and Yes/No otherwise, so the
+ * paper copy asks the same question as the screen (#2640).
+ */
+export function formatValue(value: unknown, answerLabels?: AnswerLabels): string | null {
   if (value === null || value === undefined) return null;
-  if (typeof value === 'boolean') return value ? 'Yes' : 'No';
+  if (typeof value === 'boolean') {
+    return value
+      ? answerLabels?.true ?? 'Yes'
+      : answerLabels?.false ?? 'No';
+  }
   if (typeof value === 'number') return Number.isFinite(value) ? String(value) : null;
   if (typeof value === 'string') {
     const text = value.trim();
@@ -101,7 +122,8 @@ export function formatValue(value: unknown): string | null {
     return ISO_DATE.test(text) ? formatShortDate(text) : text;
   }
   if (Array.isArray(value)) {
-    const parts = value.map(formatValue).filter((v): v is string => v !== null);
+    const parts = value.map((item) => formatValue(item, answerLabels))
+      .filter((v): v is string => v !== null);
     return parts.length ? parts.join(', ') : null;
   }
   return null; // an object has no single reading; the tabs that hold one are assembled
@@ -119,6 +141,37 @@ export function ageFrom(dateOfBirth: unknown, today = new Date()): number | null
   return age;
 }
 
+/**
+ * Answer fields whose third state ("Unknown") is stored as NULL (#2759). The
+ * descriptor marks them with `tri_state: true`; this module cannot query it, so
+ * the list is pinned here and a backend test fails when it drifts.
+ */
+const TRI_STATE_FIELDS = new Set([
+  'pulmonary_function_test_result',
+  'bone_imaging_result',
+  'pregnancy_test_result',
+  'mgus',
+  'smoldering_multiple_myeloma',
+  'waldenstrom_macroglobulinemia',
+  'igm_multiple_myeloma',
+  'al_amyloidosis',
+  'poems_syndrome',
+  // #5986 qualitative organ-function answers.
+  'hepatic_adequacy_status',
+  'haematological_adequacy_status',
+  // Derived verdicts: a stored NULL is "not assessed", not a missing row.
+  // The report prints "Insufficient information" for these two (#2908).
+  'meets_crab',
+  'meets_slim',
+  // A diagnosis-derived flag: no recorded cancer is Unknown, not No (#2739).
+  'plasma_cell_leukemia',
+  // Computed from pregnancy_status and breastfeeding_status (#3065): an
+  // unanswered or Unknown answer is Unknown, not "neither".
+  'no_pregnancy_or_lactation_status',
+  // User-entered yes/no/unknown answer (#5651).
+  'measurable_disease_iwcll',
+]);
+
 /** Fields a tab renders outside a ClinicalField, placed where the tab puts them. */
 interface ExtraFields {
   /** Before the section's first field. */
@@ -130,7 +183,11 @@ interface ExtraFields {
 function layoutSections(
   record: Row,
   sections: TabLayoutSection[],
-  opts: { patientMode: boolean; extra?: Record<string, ExtraFields> },
+  opts: {
+    patientMode: boolean;
+    extra?: Record<string, ExtraFields>;
+    answerLabels?: FieldAnswerLabels;
+  },
 ): ReportSection[] {
   return sections
     .filter((s) => !(s.staffOnly && opts.patientMode))
@@ -138,7 +195,16 @@ function layoutSections(
       const extra = opts.extra?.[s.title];
       const fields = [...(extra?.first ?? [])];
       for (const [label, name] of s.fields) {
-        const value = formatValue(record[name]);
+        const raw = record[name];
+        const value = raw === null && TRI_STATE_FIELDS.has(name)
+          // A stored NULL is the third state of a tri-state answer: "no known
+          // answer", whether the patient picked Unknown or never answered. A
+          // report that omitted it would read as if the question were out of
+          // scope (#2830). An absent key (undefined) still omits the row. A
+          // derived verdict that was never assessed / stayed open prints the
+          // distinct label instead of a patient's Unknown (#2908).
+          ? unresolvedVerdictLabel(name) ?? 'Unknown'
+          : formatValue(raw, opts.answerLabels?.[name]);
         if (value !== null) fields.push({ label: relabel(record, name, label), value });
         fields.push(...(extra?.after?.[name] ?? []));
       }
@@ -148,8 +214,15 @@ function layoutSections(
 }
 
 /** GeneralTab offers `region` as a US State picker or as free text. */
-const relabel = (record: Row, name: string, label: string) =>
-  name === 'region' && record.country !== 'United States' ? 'Region/State' : label;
+const relabel = (record: Row, name: string, label: string) => {
+  if (name === 'region' && record.country !== 'United States') return 'Region/State';
+  // A reviewed label names the usual unit ("Weight (kg)"); a record stored in
+  // another unit must export the one it holds, not the label's default (#2610).
+  const stored = record[`${name}_units`];
+  if (typeof stored !== 'string' || !stored) return label;
+  const shown = displayUnitLabel(stored) ?? stored;
+  return label.replace(/\s*\(([^)]*)\)\s*$/, ` (${shown})`);
+};
 
 const loadedTable = <T,>(
   title: string,
@@ -186,6 +259,18 @@ function genomicsSection(loaded: Loaded<GenomicFinding>): ReportSection | null {
     ]);
 }
 
+/** The reviewed boolean wording a descriptor map carries, keyed by field. */
+export function answerLabelsFrom(
+  descriptors: Record<string, Pick<FieldDescriptor, 'answer_labels'> | undefined>,
+): FieldAnswerLabels {
+  const labels: FieldAnswerLabels = {};
+  for (const [name, descriptor] of Object.entries(descriptors)) {
+    const pair = descriptor?.answer_labels;
+    if (pair && (pair.true || pair.false)) labels[name] = pair;
+  }
+  return labels;
+}
+
 export function buildPatientReport(input: {
   record: Row;
   name: string;
@@ -195,8 +280,10 @@ export function buildPatientReport(input: {
   patientMode: boolean;
   extras: ReportExtras;
   generatedAt?: Date;
+  /** Descriptor `answer_labels` per field, so booleans read as the form asks. */
+  answerLabels?: FieldAnswerLabels;
 }): PatientReport {
-  const { record, patientMode, extras } = input;
+  const { record, patientMode, extras, answerLabels } = input;
   const generatedAt = input.generatedAt ?? new Date();
   const age = ageFrom(record.date_of_birth, generatedAt);
   const tabs: ReportTab[] = [];
@@ -207,6 +294,7 @@ export function buildPatientReport(input: {
     title: 'General',
     sections: layoutSections(record, TAB_LAYOUT.GeneralTab, {
       patientMode,
+      answerLabels,
       extra: {
         'Patient Details': {
           first: [
@@ -224,7 +312,7 @@ export function buildPatientReport(input: {
     const sections = layoutSections(
       record,
       TAB_LAYOUT.DiseaseTab.filter((s) => components.includes(s.component)),
-      { patientMode },
+      { patientMode, answerLabels },
     );
     const cytogenetics = input.diseaseType === 'myeloma' ? formatValue(record.cytogenetic_markers) : null;
     if (cytogenetics) {
@@ -243,21 +331,22 @@ export function buildPatientReport(input: {
       lines.length ? {
         title: 'Lines of Therapy',
         table: {
-          columns: ['Line', 'Regimen', 'Intent', 'Start', 'End', 'Outcome', 'Reason stopped'],
+          columns: ['Line', 'Regimen', 'Intent', 'Start', 'End', 'Outcome', 'MRD', 'Reason stopped'],
           rows: [...lines].sort((a, b) => a.line - b.line).map((l) => [
-            String(l.line), l.regimen || 'Unnamed regimen', l.intent || '', date(l.start_date),
-            l.end_date ? date(l.end_date) : 'Present', l.outcome || '', l.discontinuation_reason || '',
+            String(l.line), l.regimen || 'Unnamed regimen', intentLabel(l.intent) || '', date(l.start_date),
+            l.end_date ? date(l.end_date) : 'Present', valueLabel(l.outcome) || '',
+            mrdStatusLabel(l.mrd_status) || '', valueLabel(l.discontinuation_reason) || '',
           ]),
         },
       } : null,
-      ...layoutSections(record, TAB_LAYOUT.TreatmentTab, { patientMode }),
+      ...layoutSections(record, TAB_LAYOUT.TreatmentTab, { patientMode, answerLabels }),
       courses.length ? {
         title: 'Supportive Therapy',
         table: {
           columns: ['Therapy', 'Intent', 'Start', 'End', 'Reason stopped'],
           rows: courses.map((c) => [
-            c.regimen_title, c.intent || '', date(c.start_date), c.end_date ? date(c.end_date) : 'Present',
-            c.discontinuation_reason || '',
+            c.regimen_title, intentLabel(c.intent) || '', date(c.start_date), c.end_date ? date(c.end_date) : 'Present',
+            valueLabel(c.discontinuation_reason) || '',
           ]),
         },
       } : supportiveText ? { title: 'Supportive Therapy', fields: [{ label: 'Supportive Therapies', value: supportiveText }] } : null,
@@ -267,7 +356,7 @@ export function buildPatientReport(input: {
     ]),
   });
 
-  tabs.push({ title: 'Labs', sections: layoutSections(record, TAB_LAYOUT.LabsTab, { patientMode }) });
+  tabs.push({ title: 'Labs', sections: layoutSections(record, TAB_LAYOUT.LabsTab, { patientMode, answerLabels }) });
   tabs.push({ title: 'Genomics', sections: nonEmpty([genomicsSection(extras.genomics)]) });
   if (extras.allergies) {
     tabs.push({
@@ -277,8 +366,8 @@ export function buildPatientReport(input: {
         (a) => [a.allergen_name, a.criticality || '', a.clinical_status || '', date(a.recorded_date)])]),
     });
   }
-  tabs.push({ title: 'Behavior', sections: layoutSections(record, TAB_LAYOUT.BehaviorTab, { patientMode }) });
-  tabs.push({ title: 'Wearables', sections: layoutSections(record, TAB_LAYOUT.WearableTab, { patientMode }) });
+  tabs.push({ title: 'Behavior', sections: layoutSections(record, TAB_LAYOUT.BehaviorTab, { patientMode, answerLabels }) });
+  tabs.push({ title: 'Wearables', sections: layoutSections(record, TAB_LAYOUT.WearableTab, { patientMode, answerLabels }) });
 
   const disease = formatValue(record.disease);
   const dob = formatValue(record.date_of_birth);

@@ -50,4 +50,18 @@ describe("LabTrendChart", () => {
 
     expect(screen.getByText("No data yet")).toBeInTheDocument();
   });
+
+  it("prints the mapped unit on the normal-range line (#3140)", () => {
+    // The tooltip and this line are two print sites; both must say bpm for a
+    // heart rate, not the shared /min code.
+    const values = [
+      { ...value(72, "2026-07-18", "/min"), range_low: 60, range_high: 100 },
+      { ...value(70, "2026-07-17", "/min"), range_low: 60, range_high: 100 },
+    ];
+
+    render(<LabTrendChart values={values} unit="/min" conceptCode="8867-4" />);
+
+    expect(screen.getByText(/Normal range:/)).toHaveTextContent("bpm");
+    expect(screen.getByText(/Normal range:/)).not.toHaveTextContent("/min");
+  });
 });

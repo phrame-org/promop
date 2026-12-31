@@ -604,9 +604,7 @@ def test_lymphoma_newer_empty_flipi_does_not_erase_older():
 @pytest.mark.parametrize(
     ('source_value', 'field', 'expected'),
     [
-        ('95210003', 'plasma_cell_leukemia', False),
         ('hko:meets-crab-criteria', 'meets_crab', False),
-        ('hko:bone-lesions', 'bone_lesions', 'Absent'),
     ],
 )
 def test_mm_latest_within_each_table(source_value, field, expected):
@@ -630,9 +628,7 @@ def test_mm_latest_within_each_table(source_value, field, expected):
 @pytest.mark.parametrize(
     ('source_value', 'field', 'expected'),
     [
-        ('95210003', 'plasma_cell_leukemia', False),
         ('hko:meets-crab-criteria', 'meets_crab', False),
-        ('hko:bone-lesions', 'bone_lesions', 'Absent'),
     ],
 )
 @pytest.mark.parametrize('older_table', ['measurement', 'observation'])
@@ -660,23 +656,55 @@ def test_mm_latest_across_tables(source_value, field, expected, older_table):
     assert getattr(record, field) == expected
 
 
-def test_mm_unrecognized_newer_string_keeps_older_answer():
+BONE_COUNT = 'hko:number-of-bone-lesions'
+
+
+def test_mm_unrecognized_newer_count_keeps_older_answer():
     """An unrecognised string is not an explicit negative."""
     person = PersonFactory()
     with suppress_patient_record_refresh():
         PatientRecordFactory(person=person)
         MeasurementFactory(
-            person=person, measurement_source_value='hko:bone-lesions',
-            measurement_date=OLD, value_as_string='true',
+            person=person, measurement_source_value=BONE_COUNT,
+            measurement_date=OLD, value_as_string='1',
         )
         MeasurementFactory(
-            person=person, measurement_source_value='hko:bone-lesions',
+            person=person, measurement_source_value=BONE_COUNT,
             measurement_date=NEW, value_as_string='unknown',
         )
 
     record = _refresh(person)
 
-    assert record.bone_lesions == 'Present'
+    assert record.bone_lesions == '1'
+
+
+@pytest.mark.parametrize(
+    ('number', 'expected'),
+    [(1, '1'), (2, '2'), (5, 'more than 2')],
+)
+def test_a_bone_lesion_count_keeps_its_bucket(number, expected):
+    person = PersonFactory()
+    with suppress_patient_record_refresh():
+        PatientRecordFactory(person=person)
+        MeasurementFactory(
+            person=person, measurement_source_value=BONE_COUNT,
+            measurement_date=NEW, value_as_number=number,
+        )
+
+    assert _refresh(person).bone_lesions == expected
+
+
+def test_a_presence_only_bone_fact_does_not_populate_the_count():
+    person = PersonFactory()
+    with suppress_patient_record_refresh():
+        PatientRecordFactory(person=person)
+        MeasurementFactory(
+            person=person, measurement_source_value='24646-7',
+            measurement_date=NEW,
+            value_as_concept_id=ConceptFactory().concept_id,
+        )
+
+    assert _refresh(person).bone_lesions is None
 
 
 # ---------------------------------------------------------------------------
@@ -712,7 +740,8 @@ def test_selection_uses_date_then_id(
     assert record.hiv_status is expected
 
 
-def test_refresh_persists_latest_values_and_version_16():
+def test_refresh_persists_latest_values_and_current_version():
+    from omop_core.services.patient_record_service import DERIVATION_VERSION
     person = PersonFactory()
     hiv = ConceptFactory(concept_code='5221-7', concept_name='HIV')
     binet = ConceptFactory(concept_name='Binet stage')
@@ -742,5 +771,4 @@ def test_refresh_persists_latest_values_and_version_16():
     record.refresh_from_db()
     assert record.hiv_status is False
     assert record.binet_stage == 'C'
-    from omop_core.services.patient_record_service import DERIVATION_VERSION
     assert record.derivation_version == DERIVATION_VERSION

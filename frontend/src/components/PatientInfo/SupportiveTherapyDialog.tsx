@@ -4,34 +4,42 @@ import { listTherapyRegimens, THERAPY_INTENT_CHOICES, DISCONTINUATION_REASON_CHO
 import { saveSupportiveTherapy, type SupportiveTherapyCourse } from '@/api/supportiveTherapies';
 import type { TherapyRegimen } from '@/types/therapy';
 import { today } from '@/api/clinicalFacts';
+import { intentLabel, valueLabel } from '@/api/therapyLabels';
 
 interface Props {
   personId: number;
   diseaseCode?: string;
+  /** The record names a diagnosis with no supportive catalog yet (#3098). */
+  diseaseUnsupported?: boolean;
   course?: SupportiveTherapyCourse;
   onClose: () => void;
   onSaved: (record: Record<string, unknown>) => void;
 }
 
-export default function SupportiveTherapyDialog({ personId, diseaseCode, course, onClose, onSaved }: Props) {
+export default function SupportiveTherapyDialog({ personId, diseaseCode, diseaseUnsupported, course, onClose, onSaved }: Props) {
   const [regimens, setRegimens] = useState<TherapyRegimen[]>([]);
   const [regimen, setRegimen] = useState(course?.regimen_code ?? '');
   const [start, setStart] = useState(course?.start_date ?? '');
   const [end, setEnd] = useState(course?.end_date ?? '');
   const [intent, setIntent] = useState(course?.intent ?? '');
   const [reason, setReason] = useState(course?.discontinuation_reason ?? '');
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!diseaseUnsupported);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => {
     let active = true;
+    if (diseaseUnsupported) {
+      // No disease-specific catalog: do not ask for an unfiltered list that
+      // the server would refuse on save (#3098). The initial state is empty.
+      return () => { active = false; };
+    }
     listTherapyRegimens(diseaseCode ?? '', 'supportive_therapy').then((items) => {
       if (active) setRegimens(items);
     }).catch(() => {
       if (active) setError('Could not load supportive therapies. Close and reopen to retry.');
     }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [diseaseCode]);
+  }, [diseaseCode, diseaseUnsupported]);
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -55,11 +63,12 @@ export default function SupportiveTherapyDialog({ personId, diseaseCode, course,
         <form onSubmit={submit} className="space-y-4">
           <div>
             <label htmlFor="supportive-regimen">Supportive therapy</label>
-            <select id="supportive-regimen" className={inputClass} required disabled={loading || saving} value={regimen} onChange={(e) => setRegimen(e.target.value)}>
+            <select id="supportive-regimen" className={inputClass} required disabled={loading || saving || diseaseUnsupported} value={regimen} onChange={(e) => setRegimen(e.target.value)}>
               <option value="">{loading ? 'Loading therapies…' : 'Select a supportive therapy…'}</option>
               {course && !regimens.some((r) => r.code === course.regimen_code) && <option value={course.regimen_code}>{course.regimen_title}</option>}
               {regimens.map((r) => <option key={r.code} value={r.code}>{r.title}</option>)}
             </select>
+            {diseaseUnsupported && <p className="mt-1 text-xs text-muted-foreground">No supportive therapies are available for this diagnosis yet.</p>}
           </div>
           <div className="grid grid-cols-2 gap-4">
             <div><label htmlFor="supportive-start">Start date</label><input id="supportive-start" type="date" max={today()} className={inputClass} value={start} onChange={(e) => setStart(e.target.value)} /></div>
@@ -68,21 +77,24 @@ export default function SupportiveTherapyDialog({ personId, diseaseCode, course,
           <div><label htmlFor="supportive-intent">Therapy intent</label>
             <select id="supportive-intent" className={inputClass} value={intent} onChange={(e) => setIntent(e.target.value)}>
               <option value="">Not recorded</option><option value="Supportive">Supportive</option>
-              {intent && intent !== 'Supportive' && !THERAPY_INTENT_CHOICES.some((o) => o.value === intent) && <option>{intent}</option>}
+              {intentLabel(intent) && intent !== 'Supportive'
+                && !THERAPY_INTENT_CHOICES.some((o) => o.value === intent)
+                && <option value={intent}>{intentLabel(intent)}</option>}
               {THERAPY_INTENT_CHOICES.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
             </select>
           </div>
           <div><label htmlFor="supportive-reason">Reason for discontinuation</label>
             <select id="supportive-reason" className={inputClass} value={reason} onChange={(e) => setReason(e.target.value)}>
               <option value="">Not recorded</option>
-              {reason && !DISCONTINUATION_REASON_CHOICES.some((o) => o.value === reason) && <option>{reason}</option>}
+              {valueLabel(reason) && !DISCONTINUATION_REASON_CHOICES.some((o) => o.value === reason)
+                && <option value={reason}>{valueLabel(reason)}</option>}
               {DISCONTINUATION_REASON_CHOICES.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
             </select>
           </div>
           {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
           <div className="flex justify-end gap-2">
             <button type="button" disabled={saving} onClick={onClose} className="rounded-md border px-3 py-1.5">Cancel</button>
-            <button type="submit" disabled={saving || loading || !regimen} className="rounded-md bg-primary px-3 py-1.5 text-primary-foreground disabled:opacity-50">{saving ? 'Saving…' : 'Save supportive therapy'}</button>
+            <button type="submit" disabled={saving || loading || !regimen || (diseaseUnsupported && !course)} className="rounded-md bg-primary px-3 py-1.5 text-primary-foreground disabled:opacity-50">{saving ? 'Saving…' : 'Save supportive therapy'}</button>
           </div>
         </form>
       </DialogContent>

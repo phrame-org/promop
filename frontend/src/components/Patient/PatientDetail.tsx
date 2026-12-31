@@ -3,7 +3,8 @@ import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useLocation, useParams, useNavigate } from "react-router-dom";
 import { ArrowLeft, Check, AlertCircle, ChevronDown, ShieldCheck } from "lucide-react";
 import api from "@/api/axios";
-import { fetchWritableFields, LIFECYCLE, useWritableFields, type FieldDescriptors } from "@/hooks/useWritableFields";
+import { clientTimezoneHeaders } from "@/api/clientTimezone";
+import { editableWithoutFormStore, fetchWritableFields, LIFECYCLE, useWritableFields, type FieldDescriptors } from "@/hooks/useWritableFields";
 import { ProvisionalContext, type ProvisionalValue } from "@/components/PatientInfo/ProvisionalContext";
 import ConfirmProvisionalBanner from "@/components/PatientInfo/ConfirmProvisionalBanner";
 import {
@@ -35,8 +36,13 @@ import PatientOmopTab from "./PatientOmopTab";
 import type { OmopFocus } from "./omopRows";
 import PatientSourceCodesTab from "./PatientSourceCodesTab";
 import { confirmRecord } from "@/api/clinicalFacts";
+import {
+  adoptReturnedDiseaseCatalog, type ReturnedDiseaseCatalog,
+} from "@/api/therapyContext";
 import { mayBeUnitedStates } from "@/lib/usZip";
 import { FieldMappingLinksProvider, returnedTab } from "@/components/PatientInfo/fieldMappingLinks";
+import { PatientFormStore } from "@/federation/patientFormStore";
+import StandaloneLabsProvider from "@/federation/StandaloneLabsProvider";
 import AddFieldLink from "@/components/PatientInfo/AddFieldLink";
 import { SourceRowsContext, useSourceRowFields } from "@/components/PatientInfo/sourceRows";
 import { CustomPatientFields } from "@/components/PatientInfo/CustomPatientFields";
@@ -45,6 +51,27 @@ import { useAllDiseaseMappings, useCategoryObjects } from "@/hooks/useDiseaseCat
 import { useCustomPatientFields } from "@/hooks/useCustomPatientFields";
 import { ADDED_FIELDS, addedFieldNames, mergeAddedFields, pickAddedFields } from "@/utils/addedFieldEdits";
 import { canViewMappings, isOwnRecord } from "@/utils/roles";
+import { deriveHrStatus, deriveTnbcStatus, legacyDeriveHrStatus } from "@/utils/receptorStatus";
+import { legacyPreContractHrStatus } from "@/utils/receptorStatusLegacy";
+
+const RECEPTOR_INPUT_FIELDS = [
+  "estrogen_receptor_status",
+  "progesterone_receptor_status",
+  "her2_status",
+];
+const HR_INPUT_FIELDS = [
+  "estrogen_receptor_status",
+  "progesterone_receptor_status",
+];
+
+function inputsProvisional(
+  info: Record<string, unknown>,
+  inputs: string[],
+  target: string,
+): boolean {
+  const marks = marksOf(info);
+  return inputs.some((field) => field in marks) || target in marks;
+}
 
 type SaveStatus = "idle" | "pending" | "saving" | "saved" | "error";
 
@@ -349,11 +376,17 @@ function normalizeRecord(raw: Record<string, unknown>): Record<string, unknown> 
   if (d.ecog_performance_status != null)
     d.ecog_performance_status = String(d.ecog_performance_status);
 
-  if (d.estrogen_receptor_status && d.progesterone_receptor_status && d.her2_status) {
-    const erNeg = d.estrogen_receptor_status === "Negative";
-    const prNeg = d.progesterone_receptor_status === "Negative";
-    const her2Neg = d.her2_status === "Negative";
-    d.tnbc_status = erNeg && prNeg && her2Neg;
+  if (
+    d.estrogen_receptor_status
+    && d.progesterone_receptor_status
+    && d.her2_status
+    && !inputsProvisional(d, RECEPTOR_INPUT_FIELDS, "tnbc_status")
+  ) {
+    d.tnbc_status = deriveTnbcStatus(
+      d.estrogen_receptor_status,
+      d.progesterone_receptor_status,
+      d.her2_status,
+    );
   }
   return d;
 }
@@ -389,6 +422,17 @@ export default function PatientDetail({
   const [saveErrorMsg, setSaveErrorMsg] = useState<string | null>(null);
 
   const [patientInfo, setPatientInfo] = useState<Record<string, unknown> | null>(null);
+  // The record read's write gate for this caller. The standalone Labs tab
+  // publishes it to the shared source-pair editor; a caller without write
+  // access still opens the page read-only (#2577).
+  const [writeEnabled, setWriteEnabled] = useState(true);
+  // The standalone Labs tab edits through the same source-pair store as the
+  // federated surfaces. One store per patient; a plain unmount lets its queue
+  // drain, as the federation store does, and a different person gets a new one.
+  const labsStore = useMemo(
+    () => (personId ? new PatientFormStore(api, '', { patientId: personId }) : null),
+    [personId],
+  );
   // Server-side baseline for change detection. A clinical edit is only written
   // when its value actually moved: the editor holds the whole record, so without
   // this every autosave would rewrite every lab as a fresh dated result.
@@ -434,6 +478,12 @@ export default function PatientDetail({
   // so "dirty" alone cannot say which of its keys the user changed.
   const dirtyAddedFieldsRef = useRef(new Set<string>());
   const confirmedWritesRef = useRef<Record<string, unknown>>({});
+  // A lab value's clinical date, keyed by field. It travels with the value in
+  // the PATCH as {value, date}; a date-only change re-sends the value (#2439).
+  const pendingDatesRef = useRef<Record<string, string>>({});
+  // The result id the last PATCH confirmed, per field. A later date-only edit
+  // names that exact result; a cached measurement list goes stale on save.
+  const confirmedFactIdsRef = useRef<Record<string, number>>({});
    
   const pendingDataRef = useRef<{ info: Record<string, unknown>; name: string } | null>(null);
    
@@ -514,6 +564,22 @@ export default function PatientDetail({
     setEditedInfo(edited);
   }, []);
 
+  // Load the Labs source-pair store once per patient, and fold every confirmed
+  // save back into the page baseline. Without this the page would keep the
+  // pre-save lab values and a later non-lab autosave could rebuild them.
+  useEffect(() => {
+    if (!labsStore) return undefined;
+    void labsStore.load();
+    return labsStore.onUpdated((result) => {
+      // The lab response may have been built before the page's last PATCH.
+      // Adopting it without a request marker keeps the page's confirmed
+      // non-lab writes over the older record instead of clearing them; the
+      // store's lab fields are not in that confirmed set, so they still move
+      // (#2578 review).
+      adoptServerRecord(result.patient_info as Record<string, unknown>);
+    });
+  }, [labsStore, adoptServerRecord]);
+
   useEffect(() => {
     if (!personId) return;
     const readRevision = saveRevisionRef.current;
@@ -523,6 +589,7 @@ export default function PatientDetail({
         const res = await api.get(`/v1/patient-records/${personId}/`);
         const d = res.data.patient_info;
         adoptServerRecord(d, readRevision);
+        setWriteEnabled(res.data.write_enabled !== false);
 
         const user = res.data.user;
         const name = d.patient_name
@@ -584,6 +651,7 @@ export default function PatientDetail({
       const { patient_name: _echoed, ...info } = data.info as Record<string, unknown>;
       const renamed = !!data.name && data.name !== patientNameRef.current;
       const patchFields: Record<string, unknown> = {};
+      const sentDates: Record<string, string> = {};
 
       // A field the server filled with a proposal holds that value in the
       // baseline, so an untouched one never differs from it and is never sent.
@@ -599,26 +667,93 @@ export default function PatientDetail({
           if (Object.keys(addedSent).length) patchFields[f] = addedSent;
           continue;
         }
+        if (f === 'no_pre_existing_conditions' || f === 'preexisting_conditions') continue;
+        const pendingDate = pendingDatesRef.current[f];
         const confirmed = f in proposed && dirtyFieldsRef.current.has(f);
-        if (LIFECYCLE.has(f) || (v === baseline[f] && !confirmed)) continue;
+        if (LIFECYCLE.has(f) || (v === baseline[f] && !pendingDate && !confirmed)) continue;
         const desc = descriptors[f];
-        if (desc?.writable && desc.target === 'patient_record') {
-          patchFields[f] = v;
+        const factId = v === baseline[f] ? confirmedFactIdsRef.current[f] : undefined;
+        const value = pendingDate
+          ? { value: v, date: pendingDate, ...(factId ? { fact_id: factId } : {}) }
+          : v;
+        if (editableWithoutFormStore(desc) && desc?.target === 'patient_record') {
+          patchFields[f] = value;
         } else if (!(f in descriptors)) {
           // Unknown to the descriptor (e.g. custom fields) — PATCH them too.
-          patchFields[f] = v;
+          patchFields[f] = value;
         }
+        if (pendingDate) sentDates[f] = pendingDate;
       }
 
       // All fields ride the single PatientRecord PATCH. A cleared proposal is named in
       // rejected_proposals: that, not a bare blank, is how the user rejects it (#2671).
-      const rejected = rejectedProposals(patchFields, proposed);
+      // A dated lab travels as {value, date} (#2439); a rejection is judged on the value itself.
+      const rejected = rejectedProposals(
+        Object.fromEntries(Object.entries(patchFields).map(([f, v]) => [f, f in sentDates ? info[f] : v])),
+        proposed,
+      );
       const body = rejected.length ? { ...patchFields, rejected_proposals: rejected } : patchFields;
       if (renamed || Object.keys(patchFields).length > 0) {
-        await api.patch(
+        const response = await api.patch(
           `/patient-info/${personId}/`,
           renamed ? { ...body, patient_name: data.name } : body,
+          { headers: clientTimezoneHeaders() },
         );
+        const returned = (response.data as { fact_ids?: Record<string, number> } | undefined)?.fact_ids;
+        if (returned) Object.assign(confirmedFactIdsRef.current, returned);
+        // A disease edit changes the server-resolved catalog code; the tab
+        // must adopt the acknowledged pair without waiting for a reload (#3098).
+        if ('disease' in patchFields) {
+          const catalog = adoptReturnedDiseaseCatalog(
+            editedInfoRef.current.disease, response.data as ReturnedDiseaseCatalog | undefined,
+          );
+          if (catalog) {
+            const adopt = (value: Record<string, unknown>) => ({ ...value, ...catalog });
+            confirmedWritesRef.current.disease_catalog_code = catalog.disease_catalog_code;
+            confirmedWritesRef.current.disease_catalog_for = catalog.disease_catalog_for;
+            if (patientInfoRef.current) {
+              patientInfoRef.current = adopt(patientInfoRef.current) as typeof patientInfoRef.current;
+            }
+            if (pendingDataRef.current?.info) {
+              pendingDataRef.current.info = adopt(pendingDataRef.current.info);
+            }
+            editedInfoRef.current = adopt(editedInfoRef.current) as typeof editedInfoRef.current;
+            setEditedInfo((previous) => adopt(previous) as typeof previous);
+          }
+        }
+        // The score's fact dates the assessment on the server (#2988). The
+        // date was not part of the PATCH, so take the value the response
+        // carries instead of waiting for a reload that can fail.
+        const returnedEcog = (response.data as
+          { ecog_assessment_date?: string | null } | undefined)?.ecog_assessment_date;
+        // A null approved value beside a proposal is not a rejection: the
+        // overlay has to be re-read, so keep the proposed value until it is.
+        const ecogDateMarked = 'ecog_assessment_date' in marksOf(editedInfoRef.current);
+        const adoptedEcog = returnedEcog === null && ecogDateMarked ? undefined : returnedEcog;
+        if ('ecog_performance_status' in patchFields && adoptedEcog !== undefined) {
+          confirmedWritesRef.current.ecog_assessment_date = adoptedEcog;
+          // An approved date is not a proposal any more, whatever the page
+          // showed before the save.
+          const unmarked = (value: Record<string, unknown>) => (
+            adoptedEcog === null ? value : withoutMarks(value, ['ecog_assessment_date'])
+          );
+          if (patientInfoRef.current) {
+            patientInfoRef.current = unmarked({
+              ...patientInfoRef.current, ecog_assessment_date: adoptedEcog,
+            });
+          }
+          if (pendingDataRef.current?.info) {
+            pendingDataRef.current.info = unmarked({
+              ...pendingDataRef.current.info, ecog_assessment_date: adoptedEcog,
+            });
+          }
+          editedInfoRef.current = unmarked({
+            ...editedInfoRef.current, ecog_assessment_date: adoptedEcog,
+          });
+          setEditedInfo((previous) => unmarked({
+            ...previous, ecog_assessment_date: adoptedEcog,
+          }));
+        }
         saveRevisionRef.current += 1;
         if (patientInfoRef.current) {
           patientInfoRef.current = withoutMarks(
@@ -639,7 +774,41 @@ export default function PatientDetail({
           }
           if (patientInfoRef.current) patientInfoRef.current[f] = info[f];
           confirmedWritesRef.current[f] = info[f];
+          // A value or date changed while this PATCH was in flight belongs to
+          // the next save; only clear the pair this response confirmed.
+          if (sentDates[f]
+              && pendingDatesRef.current[f] === sentDates[f]
+              && pendingDataRef.current?.info[f] === info[f]) {
+            delete pendingDatesRef.current[f];
+          }
           if (pendingDataRef.current?.info[f] === info[f]) dirtyFieldsRef.current.delete(f);
+        }
+        // Receptor edits also re-derive the read-only HR answer on the server.
+        // Adopt the returned value into the baseline so the next edit compares
+        // against the saved record, not an earlier HR beside the new inputs.
+        const returnedHrData = response.data as { hr_status?: string | null } | undefined;
+        const hrProvisional = inputsProvisional(info, HR_INPUT_FIELDS, "hr_status");
+        if (RECEPTOR_INPUT_FIELDS.some((field) => field in patchFields)
+            && returnedHrData && "hr_status" in returnedHrData
+            && !hrProvisional) {
+          const returnedHr = returnedHrData.hr_status ?? null;
+          if (patientInfoRef.current) {
+            patientInfoRef.current = { ...patientInfoRef.current, hr_status: returnedHr };
+          }
+          if (pendingDataRef.current?.info
+              && pendingDataRef.current.info.hr_status === info.hr_status) {
+            pendingDataRef.current.info = {
+              ...pendingDataRef.current.info, hr_status: returnedHr,
+            };
+          }
+          if (editedInfoRef.current.hr_status === info.hr_status) {
+            editedInfoRef.current = { ...editedInfoRef.current, hr_status: returnedHr };
+            setEditedInfo((previous) => (
+              previous.hr_status === info.hr_status
+                ? { ...previous, hr_status: returnedHr }
+                : previous
+            ));
+          }
         }
         // Saving a proposed value as the patient's own can clear other marks the
         // server holds (the disease group, a calculated field): read the record
@@ -648,7 +817,8 @@ export default function PatientDetail({
         // overwritten by a read that began before it. Saving the ECOG score
         // also sets its assessment date on the server (#2988).
         if (Object.keys(patchFields).some((f) => f in proposed)
-            || 'ecog_performance_status' in patchFields
+            || ('ecog_performance_status' in patchFields
+                && 'ecog_assessment_date' in proposed)
             || addedMarks(Object.keys(addedSent)).some((mark) => mark in proposed)) await reloadRef.current();
       }
       // Derived/read-only fields may change in the editor as a side effect of
@@ -656,7 +826,7 @@ export default function PatientDetail({
       // must not remain an unsaved overlay across later server refreshes.
       for (const field of dirtyFieldsRef.current) {
         const descriptor = descriptors[field];
-        if (descriptor && (!descriptor.writable || descriptor.target !== 'patient_record')
+        if (descriptor && (!editableWithoutFormStore(descriptor) || descriptor.target !== 'patient_record')
             && pendingDataRef.current?.info[field] === info[field]) {
           dirtyFieldsRef.current.delete(field);
         }
@@ -763,9 +933,14 @@ export default function PatientDetail({
     if (!personId) return Promise.resolve();
     const readRevision = saveRevisionRef.current;
     return api.get(`/v1/patient-records/${personId}/`)
-      .then((res) => adoptServerRecord(res.data.patient_info, readRevision))
+      .then((res) => {
+        adoptServerRecord(res.data.patient_info, readRevision);
+        // The Labs tab renders the store's values, not editedInfo; a refresh
+        // triggered by another tab must reach it too (#2578 review).
+        void labsStore?.load(true);
+      })
       .catch(() => {});
-  }, [personId, adoptServerRecord]);
+  }, [personId, adoptServerRecord, labsStore]);
 
   reloadRef.current = reloadPatientInfo;
 
@@ -835,7 +1010,9 @@ export default function PatientDetail({
     }
   }, [personId, reloadPatientInfo]);
 
-  const handleFieldChange = useCallback((field: string, value: unknown, alsoApproved: string[] = []) => {
+  // `date` is the clinical date a tab supplies with a lab value (#2439);
+  // `alsoApproved` is only passed by handleAddedFieldChange below (#2669).
+  const handleFieldChange = useCallback((field: string, value: unknown, date?: string, alsoApproved: string[] = []) => {
     const base = pendingDataRef.current?.info ?? editedInfoRef.current;
     // Touching a proposed field makes it the user's answer, so its indicator goes
     // and it is sent as an edit even if they end up on the proposed value.
@@ -845,16 +1022,61 @@ export default function PatientDetail({
     const edited = withoutMarks({ ...base, [field]: value }, [field, ...alsoApproved]);
     // The patient's own entry is marked "P" at once; the server confirms it on the next read (#3009).
     const updated = patientMode ? withPatientFields(edited, [field === ADDED_FIELDS ? '' : field, ...alsoApproved].filter(Boolean)) : edited;
+    // The free-text detail belongs only to "Other Race": a category change
+    // clears it in the same draft so a stale queued detail cannot outlive it.
+    // Re-emitting "Other Race" is not a category change and keeps the detail.
+    const isOtherRace = typeof value === 'string'
+      && value.trim().toLowerCase() === 'other race';
+    if (field === 'race' && !isOtherRace && updated.race_other_detail != null) {
+      updated.race_other_detail = null;
+      if (patientInfoRef.current?.race_other_detail == null) dirtyFieldsRef.current.delete('race_other_detail');
+      else dirtyFieldsRef.current.add('race_other_detail');
+      delete pendingDatesRef.current.race_other_detail;
+    }
+    if (date) pendingDatesRef.current[field] = date;
+    else delete pendingDatesRef.current[field];
     if (value === patientInfoRef.current?.[field] && !proposed) dirtyFieldsRef.current.delete(field);
     else dirtyFieldsRef.current.add(field);
 
-    if (["estrogen_receptor_status", "progesterone_receptor_status", "her2_status"].includes(field)) {
-      const er = String(field === "estrogen_receptor_status" ? value : updated.estrogen_receptor_status ?? "");
-      const pr = String(field === "progesterone_receptor_status" ? value : updated.progesterone_receptor_status ?? "");
-      const her2 = String(field === "her2_status" ? value : updated.her2_status ?? "");
-      const neg = (v: string) => v === "Negative";
-      if (neg(er) && neg(pr) && neg(her2)) updated.tnbc_status = true;
-      else if (er || pr || her2) updated.tnbc_status = false;
+    if (RECEPTOR_INPUT_FIELDS.includes(field)) {
+      const er = field === "estrogen_receptor_status" ? value : updated.estrogen_receptor_status;
+      const pr = field === "progesterone_receptor_status" ? value : updated.progesterone_receptor_status;
+      const her2 = field === "her2_status" ? value : updated.her2_status;
+      if (
+        HR_INPUT_FIELDS.includes(field)
+        && "hr_status" in updated
+        && !inputsProvisional(updated, HR_INPUT_FIELDS, "hr_status")
+      ) {
+        const savedRecord = patientInfoRef.current;
+        const saved = savedRecord ?? {};
+        const savedMarks = marksOf(saved);
+        const savedReceptor = (name: string) => (
+          name in savedMarks ? null : saved[name]
+        );
+        const savedEr = savedReceptor("estrogen_receptor_status");
+        const savedPr = savedReceptor("progesterone_receptor_status");
+        const previousHr = deriveHrStatus(savedEr, savedPr);
+        const savedHr = "hr_status" in savedMarks ? null : saved.hr_status;
+        const hasSavedHr = savedHr !== null && savedHr !== undefined && savedHr !== "";
+        const differs = hasSavedHr && savedHr !== previousHr;
+        const savedVersion = Number(savedRecord?.derivation_version ?? 0);
+        const legacyDerivation = savedVersion < 62
+          && (savedRecord?.derived_at != null || savedVersion > 1);
+        const staleLegacy = legacyDerivation && differs
+          && savedHr === legacyDeriveHrStatus(savedEr, savedPr);
+        const stalePreContract = savedVersion < 71 && differs
+          && savedHr === legacyPreContractHrStatus(savedEr, savedPr);
+        const explicitSaved = differs && !staleLegacy && !stalePreContract;
+        const derivedHr = deriveHrStatus(er, pr);
+        if (explicitSaved && (derivedHr === null || derivedHr === "Unknown")) {
+          updated.hr_status = savedHr;
+        } else {
+          updated.hr_status = derivedHr;
+        }
+      }
+      if (!inputsProvisional(updated, RECEPTOR_INPUT_FIELDS, "tnbc_status")) {
+        updated.tnbc_status = deriveTnbcStatus(er, pr, her2);
+      }
     }
 
     setEditedInfo(updated);
@@ -869,7 +1091,7 @@ export default function PatientDetail({
     const base = pendingDataRef.current?.info ?? editedInfoRef.current;
     dirtyAddedFieldsRef.current.add(fieldName);
     handleFieldChange(ADDED_FIELDS, mergeAddedFields(base[ADDED_FIELDS], { [fieldName]: value }),
-      [addedMark(fieldName)]);
+      undefined, [addedMark(fieldName)]);
   }, [handleFieldChange]);
 
   const handleNameChange = useCallback((name: string) => {
@@ -1342,6 +1564,20 @@ export default function PatientDetail({
                       onNameChange={handleNameChange}
                       onZipcodeChange={handleZipcodeChange}
                       patientMode={patientMode}
+                      onServerValues={(answer) => {
+                        saveRevisionRef.current += 1;
+                        for (const [field, value] of Object.entries(answer)) {
+                          dirtyFieldsRef.current.delete(field);
+                          confirmedWritesRef.current[field] = value;
+                        }
+                        patientInfoRef.current = { ...patientInfoRef.current, ...answer };
+                        if (pendingDataRef.current) {
+                          pendingDataRef.current.info = { ...pendingDataRef.current.info, ...answer };
+                        }
+                        setPatientInfo(previous => ({ ...previous, ...answer }));
+                        setEditedInfo(previous => ({ ...previous, ...answer }));
+                        editedInfoRef.current = { ...editedInfoRef.current, ...answer };
+                      }}
                     />
                   </>
                 )}
@@ -1379,7 +1615,15 @@ export default function PatientDetail({
                     )}
                   </>
                 )}
-                {activeTab === labsIdx && <LabsTab formData={editedInfo} onChange={handleFieldChange} />}
+                {activeTab === labsIdx && (
+                  labsStore ? (
+                    <StandaloneLabsProvider store={labsStore} writeEnabled={writeEnabled}>
+                      <LabsTab formData={editedInfo} onChange={handleFieldChange} />
+                    </StandaloneLabsProvider>
+                  ) : (
+                    <LabsTab formData={editedInfo} onChange={handleFieldChange} />
+                  )
+                )}
                 {activeTab === genomicsIdx && <GenomicsTab formData={editedInfo} />}
                 {allergiesIdx >= 0 && activeTab === allergiesIdx && <AllergyList user={user ?? null} />}
                 {activeTab === behaviorIdx && <BehaviorTab formData={editedInfo} onChange={handleFieldChange} onRefresh={reloadPatientInfo} />}

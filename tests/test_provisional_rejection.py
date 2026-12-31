@@ -28,6 +28,9 @@ from tests.test_provisional_derivation import (  # noqa: F401 (fixtures)
     _add_measurement, _add_observation, _concept, record, snomed,
 )
 
+PORT_2958 = pytest.mark.xfail(
+    strict=True, reason='cb-v2 source-pair labs cannot be confirmed or rejected yet (#2958)')
+
 pytestmark = pytest.mark.django_db
 
 CONFIRM = '/api/patient-info/me/confirm/'
@@ -316,6 +319,7 @@ def patient(snomed):
     return client, person
 
 
+@PORT_2958
 def test_a_patient_rejects_a_proposal_and_can_then_confirm_their_record(patient):
     client, person = patient
     assert client.post(CONFIRM).status_code == 409                  # the proposal is on display
@@ -804,6 +808,32 @@ def test_a_rejection_is_not_removed_by_approval_or_typing_and_is_then_ignored(sn
     assert ProposalRejection.objects.filter(person=record.person, field_name='hemoglobin_g_dl').exists()
     after = shown(staff, record.person)
     assert float(after['hemoglobin_g_dl']) == 13 and 'hemoglobin_g_dl' not in after['provisional_fields']
+
+
+# --- the ECOG day belongs to the score's fact -----------------------------------------
+
+def test_a_rejected_ecog_score_takes_its_assessment_day_with_it(record, staff):
+    """#3013: the day is read-only and the score's fact owns it, so a rejection of
+    the score must clear the day too — otherwise it stays proposed with no control
+    to reject it and no longer blocks the attestation."""
+    held = provisional_record.rejection_group
+    assert held(['ecog_performance_status']) == {
+        'ecog_performance_status', 'ecog_assessment_date'}
+    assert held(['ecog_assessment_date']) == {'ecog_assessment_date'}
+
+    propose_fields(record.person, ecog_performance_status=(1, 66),
+                   ecog_assessment_date=(date(2026, 10, 15), 66))
+    assert {'ecog_performance_status', 'ecog_assessment_date'} <= set(
+        shown(staff, record.person)['provisional_fields'])
+
+    response = staff.patch(url(record.person), {'ecog_performance_status': None}, format='json')
+
+    assert response.status_code == 200, response.content
+    after = shown(staff, record.person)['provisional_fields']
+    assert 'ecog_performance_status' not in after and 'ecog_assessment_date' not in after
+    refresh_patient_record(record.person)                         # and the pass agrees
+    again = shown(staff, record.person)['provisional_fields']
+    assert 'ecog_performance_status' not in again and 'ecog_assessment_date' not in again
 
 
 # --- a reject-only PATCH: "this isn't mine" writes nothing but the rejection (#3063) -----

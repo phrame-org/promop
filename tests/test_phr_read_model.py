@@ -114,6 +114,23 @@ def test_about_omits_empty_fields_and_marks_patient_edits():
     }
 
 
+def test_about_shows_the_other_race_detail_only_for_other_race():
+    other = PatientRecordFactory(race='Other Race', race_other_detail='Anyvak')
+    fields = {
+        f['key']: f['value']
+        for f in signed_in(other).get('/api/v1/phr/about/').data['fields']
+    }
+    assert fields['race'] == 'Other Race'
+    assert fields['race_other_detail'] == 'Anyvak'
+
+    white = PatientRecordFactory(race='White', race_other_detail='Anyvak')
+    fields = {
+        f['key']: f['value']
+        for f in signed_in(white).get('/api/v1/phr/about/').data['fields']
+    }
+    assert 'race_other_detail' not in fields
+
+
 def test_about_shows_the_blood_type_from_the_newest_abo_rh_result_and_labs_leave_it_out():
     record = PatientRecordFactory(disease='', facility_name='Dana-Farber')
     abo_rh = ConceptFactory(concept_code='882-1', concept_name='ABO and Rh group [Type] in Blood')

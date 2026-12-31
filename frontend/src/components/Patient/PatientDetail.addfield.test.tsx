@@ -355,7 +355,7 @@ describe('PatientDetail — editing an added field', () => {
     // they were when the record was read.
     expect(patches()[0]).toEqual(['/patient-info/101/', {
       custom_fields: { m_protein_note: 'IgA lambda' },
-    }]);
+    }, { headers: expect.objectContaining({ 'X-Client-Timezone': expect.any(String) }) }]);
     expect(screen.getByDisplayValue('IgA lambda')).toBeInTheDocument();
 
     // A later save of something else does not send the added field again.

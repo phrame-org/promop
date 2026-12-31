@@ -31,6 +31,8 @@ from omop_core.models import (
     Concept,
     ConditionEra,
     ConditionOccurrence,
+    ConditionOccurrenceCoding,
+    ConditionProjection,
     Death,
     DoseEra,
     DrugEra,
@@ -67,6 +69,9 @@ from omop_core.models import (
     SupportiveTherapyCourse,
     TherapyRegimen,
     TherapyHistoryAttestation,
+    PreexistingConditionsAttestation,
+    ExplicitNegativeAnswer,
+    AffirmativeAnswerRetraction,
     TrialSearchPreferences,
     VisitDetail,
     VisitOccurrence,
@@ -141,6 +146,8 @@ PATIENT_TABLES: tuple[PatientTable, ...] = (
     PatientTable(VisitOccurrence, 'person_id'),
     PatientTable(VisitDetail, 'person_id'),
     PatientTable(ConditionOccurrence, 'person_id'),
+    PatientTable(ConditionOccurrenceCoding, 'condition_id__in', parent=ConditionOccurrence),
+    PatientTable(ConditionProjection, 'person_id'),
     PatientTable(DrugExposure, 'person_id'),
     PatientTable(ProcedureOccurrence, 'person_id'),
     PatientTable(ImageOccurrence, 'person_id'),
@@ -174,6 +181,9 @@ PATIENT_TABLES: tuple[PatientTable, ...] = (
     PatientTable(TrialSearchPreferences, 'person_id'),
     PatientTable(PatientRecord, 'person_id'),
     PatientTable(TherapyHistoryAttestation, 'person_id'),
+    PatientTable(PreexistingConditionsAttestation, 'person_id'),
+    PatientTable(ExplicitNegativeAnswer, 'person_id'),
+    PatientTable(AffirmativeAnswerRetraction, 'person_id'),
     PatientTable(ProposalRejection, 'person_id'),
     PatientTable(PatientStatement, 'person_id'),
     PatientTable(RecordRevision, 'patient_record__person_id'),
@@ -477,6 +487,10 @@ class _Copier:
         if model is ProposalRejection:
             # The rejecting account is the source instance's: the same Identity id is another person here.
             values['rejected_by'] = ''
+        if model is PatientRecord:
+            # Retry-onset metadata embeds source-instance revision/concept ids;
+            # it cannot be matched on the target instance.
+            values['pending_condition_onsets'] = {}
         if model is PatientStatement and row['subject'] == PatientStatement.SUBJECT_THERAPY_LINE:
             # A line is keyed by its Episode id, and Episodes are renumbered here.
             episode = self.ids.get(Episode, {}).get(int(row['subject_key'])) if row['subject_key'].isdigit() else None

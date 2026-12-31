@@ -16,13 +16,20 @@ from omop_core.services.mappings import (
     DERIVED_FIELD_TO_CODE,
     FIELD_COMMON_UNITS,
     STANDARD_UNIT_CHOICES,
+    physical_unit,
     SUGGESTED_FIELD_CODES,
+    SUGGESTED_FIELD_SHAPES,
 )
 from omop_core.services.patient_record_service import (
     LAB_FIELDS,
     PATIENT_RECORD_OMOP_MAPPED_FIELDS,
     _LAB_FIELD_ALIASES,
 )
+from omop_core.services import direct_bilirubin_units
+from omop_core.services.blood_count_source_pairs import PAIRS as COUNT_SOURCE_PAIRS
+from omop_core.services.chemistry_units import PAIRS as CHEMISTRY_SOURCE_PAIRS
+from omop_core.services.creatinine_units import PAIR_FIELD as CREATININE_PAIR
+from omop_core.services.hemoglobin_units import PAIR_FIELD as HEMOGLOBIN_PAIR
 from omop_core.services.provenance_registry import get_registry
 from omop_core.services.formula_evaluator import validate_formula
 
@@ -31,6 +38,7 @@ from omop_core.services.formula_evaluator import validate_formula
 _INTERNAL_FIELDS = frozenset({
     'id', 'person', 'organization', 'created_at', 'updated_at',
     'derivation_version', 'derived_at', 'user_edited_fields',
+    'pending_condition_onsets', 'legacy_preserved_fields',
     # Redundant generic therapy fields — duplicated by per-line fields.
     'therapy_intent', 'reason_for_discontinuation',
     # Renamed field — replaced by remission_duration.
@@ -39,7 +47,7 @@ _INTERNAL_FIELDS = frozenset({
 
 # Person/profile fields projected from Person model.
 _PERSON_FIELDS = frozenset({
-    'date_of_birth', 'gender', 'race', 'ethnicity', 'languages_skills',
+    'date_of_birth', 'gender', 'race', 'race_other_detail', 'ethnicity', 'languages_skills',
     'email', 'phone_number', 'facility_name', 'validated', 'validated_by',
     'validation_date', 'suppress_demographics_for_others', 'patient_age',
 })
@@ -70,9 +78,9 @@ _EDITABLE_TREATMENT_FIELDS = frozenset({
     'supportive_therapies', 'supportive_therapy_start_date',
     'supportive_therapy_end_date', 'supportive_therapy_intent',
     'supportive_therapy_date',
-    # Concomitant medication (editable; no_concomitant_medication_status is not)
+    # Concomitant medication, including the explicit tri-state answer.
     'concomitant_medication_date', 'concomitant_medications',
-    'concomitant_medication_details',
+    'concomitant_medication_details', 'no_concomitant_medication_status',
     # Other editable treatment fields
     'toxicity_grade', 'planned_therapies', 'concomitant_medication',
     'remission_duration',
@@ -90,8 +98,6 @@ _COMPUTED_THERAPY_FIELDS = frozenset({
     'treatment_refractory_status', 'relapse_count', 'refractory_status',
     'washout_period_duration', 'prior_therapy', 'line_of_therapy',
     'later_therapies', 'later_date',
-    # Negation field
-    'no_concomitant_medication_status',
 })
 
 # Every per-line projection is code-computed from the persisted Episode and
@@ -112,11 +118,12 @@ _COMPUTED_FIELDS = frozenset({
     'english_speak', 'english_read', 'english_write', 'english_understand',
     'spanish_speak', 'spanish_read', 'spanish_write', 'spanish_understand',
     'bmi', 'disease_slug', 'disease_slugs',
+    # The PCL flag is a diagnosis read from the record's conditions (#2739).
+    'plasma_cell_leukemia',
     'meets_crab', 'meets_slim', 'involved_uninvolved_ratio',
     'active_infection_status', 'active_malignancies',
-    'no_active_infection_status',
-    'no_other_active_malignancies',
-    'no_pre_existing_conditions', 'no_pregnancy_or_lactation_status',
+    'no_active_infection_status', 'no_other_active_malignancies',
+    'no_pregnancy_or_lactation_status',
     'no_mental_health_disorder_status',
     'no_tobacco_use_status', 'no_substance_use_status',
     'no_geographic_exposure_risk',
@@ -130,16 +137,13 @@ _UNIT_SUFFIX = '_units'
 # Specific explanations for computed therapy fields.
 _COMPUTED_THERAPY_EXPLANATIONS = {
     'therapy_lines_count': 'Count of therapy line Episode records',
-    'last_treatment': 'Latest therapy end date across all lines',
+    'last_treatment': 'End date of the latest completed therapy line; Unknown when ongoing or missing',
     'prior_therapy': 'Derived from therapy_lines_count',
     'treatment_refractory_status': 'Computed from therapy line outcomes',
     'relapse_count': 'Computed from therapy line outcomes',
     'refractory_status': 'Computed from therapy line outcomes',
     'washout_period_duration': 'Computed from last therapy received',
     'line_of_therapy': 'Derived from therapy line Episode records',
-    # Reserved for a computed negation; nothing derives it yet, so it is null
-    # (unknown) unless a row was written directly.
-    'no_concomitant_medication_status': 'Not derived in the current code; null unless written directly',
     'english_speak': 'Derived from PersonLanguageSkill rows for this language',
     'english_read': 'Derived from PersonLanguageSkill rows for this language',
     'english_write': 'Derived from PersonLanguageSkill rows for this language',
@@ -191,6 +195,17 @@ for aliases in _LAB_FIELD_ALIASES.values():
 # attributions from #596/#607). A field inventory, not a code route.
 _LOINC_EDITABLE_FIELDS = frozenset(LAB_FIELD_TO_LOINC.keys()) | LAB_FIELDS
 
+# The source half of a lab pair is a clinical INPUT the reader edits: the
+# normalised canonical is derived from it (#2318). The derivation alias map
+# also lists them, so classifying by that map alone called them `alias` and
+# dropped them from disease relevance — the placement work already counts
+# them as common clinical fields.
+_SOURCE_PAIR_INPUT_FIELDS = frozenset(
+    {HEMOGLOBIN_PAIR, CREATININE_PAIR, direct_bilirubin_units.PAIR_FIELD}
+    | set(COUNT_SOURCE_PAIRS)
+    | {spec['value'] for spec in CHEMISTRY_SOURCE_PAIRS.values()}
+)
+
 
 def _get_field_type_label(field) -> str:
     """Return a human-readable type label for a Django model field."""
@@ -218,7 +233,7 @@ def _get_field_type_label(field) -> str:
 # Maps each field to the clinical tab it appears on in the patient detail view.
 
 _TAB_GENERAL = frozenset({
-    'date_of_birth', 'gender', 'race', 'ethnicity', 'email', 'phone_number',
+    'date_of_birth', 'gender', 'race', 'race_other_detail', 'ethnicity', 'email', 'phone_number',
     'country', 'region', 'city', 'postal_code', 'latitude', 'longitude',
     'disease', 'stage', 'histologic_type',
     'ecog_performance_status', 'ecog_assessment_date', 'karnofsky_performance_score',
@@ -248,6 +263,8 @@ _TAB_DISEASE = frozenset({
     'tnbc_status', 'ki67_proliferation_index', 'pd_l1_tumor_cells',
     'oncotype_dx_score', 'test_methodology', 'test_date', 'test_specimen_type',
     'report_interpretation', 'genetic_mutations',
+    'breast_tumor_laterality', 'breast_tumor_location',
+    'distant_metastasis_sites', #3069
     # Lymphoma
     'tumor_grade', 'gelf_criteria_status', 'flipi_score', 'flipi_risk_category',
     'flipi_score_options', 'bulky_disease', 'b_symptoms',
@@ -257,6 +274,8 @@ _TAB_DISEASE = frozenset({
     'clonal_bone_marrow_b_lymphocytes',
     # Myeloma
     'myeloma_type', 'r_iss_stage', 'durie_salmon_stage', 'progression',
+    'mgus', 'smoldering_multiple_myeloma', 'waldenstrom_macroglobulinemia',
+    'igm_multiple_myeloma', 'al_amyloidosis', 'poems_syndrome',
     'measurable_disease_imwg', 'mrd_status', 'meets_crab', 'meets_slim',
     'stem_cell_transplant_history', 'sct_date', 'sct_eligibility',
     'monoclonal_protein_serum', 'monoclonal_protein_urine',
@@ -291,12 +310,14 @@ _TAB_TREATMENT = frozenset({
     'therapy_lines_count', 'relapse_count', 'refractory_status',
     'first_line_therapy', 'first_line_start_date', 'first_line_end_date',
     'first_line_intent', 'first_line_discontinuation_reason', 'first_line_outcome',
+    'first_line_mrd_status',
     'first_line_component_ids', 'first_line_therapy_type_ids',
     'second_line_therapy', 'second_line_start_date', 'second_line_end_date',
     'second_line_intent', 'second_line_discontinuation_reason', 'second_line_outcome',
+    'second_line_mrd_status',
     'second_line_component_ids', 'second_line_therapy_type_ids',
     'later_therapy', 'later_start_date', 'later_end_date',
-    'later_intent', 'later_discontinuation_reason', 'later_outcome',
+    'later_intent', 'later_discontinuation_reason', 'later_outcome', 'later_mrd_status',
     'later_therapies', 'later_component_ids', 'later_therapy_type_ids',
     'supportive_therapy_start_date', 'supportive_therapy_end_date',
     'supportive_therapies', 'supportive_therapy_intent',
@@ -343,6 +364,7 @@ _TAB_LABS = frozenset({
     'magnesium', 'phosphorus', 'albumin_level', 'total_protein',
     'liver_enzyme_levels_ast', 'liver_enzyme_levels_alt', 'liver_enzyme_levels_alp',
     'serum_bilirubin_level_total', 'serum_bilirubin_level_direct', 'albumin_g_dl',
+    'ionized_calcium_level', 'albumin_corrected_serum_calcium_level',
     'ldh', 'alkaline_phosphatase', 'c_reactive_protein', 'esr',
     'pulmonary_function_test_result', 'bone_imaging_result',
     # Additional laboratory and organ-function measurements.
@@ -350,7 +372,9 @@ _TAB_LABS = frozenset({
     'bun_mg_dl', 'creatinine_clearance_ml_min', 'creatinine_mg_dl',
     'egfr_ml_min_173m2', 'estimated_glomerular_filtration_rate',
     'lactate_dehydrogenase_level', 'renal_adequacy_status',
-    'serum_calcium_mg_dl', 'serum_creatinine_mg_dl',
+    'serum_calcium_mg_dl', 'ionized_calcium_mg_dl',
+    'albumin_corrected_serum_calcium_mg_dl',
+    'serum_creatinine_mg_dl',
     'liver_enzyme_levels',
 })
 
@@ -369,6 +393,7 @@ _TAB_BEHAVIOR = frozenset({
     # Reproductive results and wearable lifestyle summaries are best reviewed
     # alongside the other behavior and eligibility information.
     'pregnancy_test_result', 'no_pregnancy_or_lactation_status',
+    'pregnancy_status', 'breastfeeding_status',
     'no_tobacco_use_status', 'tobacco_use_details',
     'wearable_last_sync_at', 'wearable_coverage_ratio_30d',
     'median_daily_steps_30d', 'active_minutes_per_day_30d', 'activity_trend_30d',
@@ -446,6 +471,8 @@ def _classify_field(field_name: str) -> str:
         return 'location'
     if field_name in _LOINC_EDITABLE_FIELDS:
         return 'editable'
+    if field_name in _SOURCE_PAIR_INPUT_FIELDS:
+        return 'editable'
     if field_name in _ALL_ALIASES:
         return 'alias'
     if field_name.endswith(_UNIT_SUFFIX):
@@ -499,7 +526,9 @@ def _build_suggestion(name: str, prov_dict: dict | None) -> dict | None:
         return {
             'concept_code': code,
             'vocabulary_id': 'LOINC',
-            'unit': unit,
+            # A `{score}` here is "no unit", and the form now refuses to store
+            # it (#2605), so do not suggest it either.
+            'unit': physical_unit(unit),
             'omop_table': 'Measurement',
             'common_units': common_units,
         }
@@ -518,22 +547,30 @@ def _build_suggestion(name: str, prov_dict: dict | None) -> dict | None:
     if prov_dict and prov_dict.get('concept_codes'):
         codes = prov_dict['concept_codes']
         strategy = prov_dict.get('lookup_strategy', '')
+        # A reviewed destination shape wins over the provenance model name,
+        # which is not a mapping table (`ProcedureOccurrence`, #3066).
+        reviewed_shape = SUGGESTED_FIELD_SHAPES.get(name)
         return {
             'concept_code': codes[0],
             'vocabulary_id': strategy.upper() if strategy in ('loinc', 'snomed') else None,
             'unit': None,
-            'omop_table': prov_dict.get('omop_table', ''),
+            'omop_table': reviewed_shape[0] if reviewed_shape else prov_dict.get('omop_table', ''),
             'common_units': common_units,
         }
 
     # Curator-oriented suggestions — not used by derivation/write-through.
     if name in SUGGESTED_FIELD_CODES:
         code, vocab = SUGGESTED_FIELD_CODES[name]
-        omop_table = prov_dict.get('omop_table', 'Observation') if prov_dict else 'Observation'
+        reviewed_shape = SUGGESTED_FIELD_SHAPES.get(name)
+        if reviewed_shape is not None:
+            omop_table, unit = reviewed_shape
+        else:
+            omop_table = prov_dict.get('omop_table', 'Observation') if prov_dict else 'Observation'
+            unit = None
         return {
             'concept_code': code,
             'vocabulary_id': vocab,
-            'unit': None,
+            'unit': unit,
             'omop_table': omop_table,
             'common_units': common_units,
         }

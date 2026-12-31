@@ -32,8 +32,14 @@ const BEFORE = {
 const AFTER = { ...BEFORE, ecog_performance_status: 1, ecog_assessment_date: "2026-11-30" };
 
 const DESCRIPTORS = {
-  ecog_performance_status: { kind: "direct", writable: true, target: "patient_record", value_kind: "number" },
-  ecog_assessment_date: { kind: "direct", writable: true, target: "patient_record", value_kind: "date" },
+  ecog_performance_status: {
+    kind: "direct", writable: true, target: "patient_record", value_kind: "number",
+  },
+  // #3013: the day follows the score's fact, so the editor shows it read-only.
+  ecog_assessment_date: {
+    kind: "computed", writable: false, inputs: ["ecog_performance_status"],
+    reason: "Date of the ECOG result. Set it with the Result date when you save the score.",
+  },
 };
 
 let record = BEFORE;
@@ -52,7 +58,8 @@ beforeEach(() => {
     return Promise.resolve({ data: [] });
   });
   (api.patch as ReturnType<typeof vi.fn>).mockImplementation(() => {
-    record = AFTER;
+    // There is no follow-up GET on this save, and the GET above keeps returning
+    // the pre-save record: the editor must take the date from the PATCH response.
     return Promise.resolve({ data: AFTER });
   });
 });

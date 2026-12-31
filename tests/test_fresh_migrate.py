@@ -41,14 +41,18 @@ _MAPPING_COLUMNS = (
     'source_value', 'value_kind', 'type_concept_id', 'value_vocabulary',
     'multiple', 'status', 'reviewed_at', 'notes',
 )
-# Fixture keys 0240 resolves or derives rather than copying verbatim.
+# Fixture keys 0240 resolves or derives rather than copying verbatim, and the
+# one it leaves to ``resolve_field_concept_mappings``: an additional concept
+# needs its Concept row, which loads after the migrations (#3423).
 _RESOLVED_FIXTURE_KEYS = {
     'concept_id', 'concept_vocabulary_id', 'concept_code_resolved',
+    'additional_concepts',
 }
 
-seed = importlib.import_module(
+# cb-v2's 0240 seeds per table; the custom-field seeder is the branch under test.
+seed_custom_fields = importlib.import_module(
     'omop_core.migrations.0240_seed_field_curation_fixture',
-).seed
+)._seed_custom_fields
 
 
 def _server_url(database_url: str, name: str) -> str:
@@ -165,6 +169,71 @@ def test_migrate_builds_an_empty_database(empty_database):
     unhandled = fixture_keys - set(_MAPPING_COLUMNS) - _RESOLVED_FIXTURE_KEYS
     assert not unhandled, f'unhandled fixture keys: {sorted(unhandled)}'
 
+    # A data migration after 0240 must also land on a fresh install (#3125):
+    # the local PD-L1 assay concept, its approved mapping and the five answers.
+    with psycopg.connect(empty_database) as conn:
+        concept = conn.execute(
+            'SELECT concept_id, concept_name, domain_id FROM concept '
+            'WHERE vocabulary_id = %s AND concept_code = %s',
+            ('phrame-observation', 'hko:pd-l1-assay-clone-version'),
+        ).fetchone()
+        assert concept is not None, '0413 minted no PD-L1 assay concept'
+        assert concept[1:] == ('PD-L1 Assay (Clone/Version)', 'Observation')
+        mapping = conn.execute(
+            'SELECT concept_id, status, omop_table, value_kind '
+            'FROM field_concept_mapping WHERE field_name = %s',
+            ('pd_l1_assay',),
+        ).fetchone()
+        assert mapping == (concept[0], 'approved', 'observation', 'string')
+        answers = conn.execute(
+            'SELECT display, value, code, sort_order FROM field_choice '
+            'WHERE field_name = %s ORDER BY sort_order',
+            ('pd_l1_assay',),
+        ).fetchall()
+        assert answers == [
+            ('SP142', 'SP142', 'ventana_sp142', 0),
+            ('22C3', '22C3', 'dako_22c3_pharm_dx', 1),
+            ('SP263', 'SP263', 'sp263', 2),
+            ('28-8', '28-8', '28_8', 3),
+            ('Other', 'Other', 'other', 4),
+        ]
+
+        # #4459: the fixed local Other Chemotherapy class concept is minted by
+        # 0428 on a fresh non-test migrate as well.
+        other_chemo = conn.execute(
+            'SELECT concept_id, concept_name, domain_id, vocabulary_id, '
+            'concept_class_id, standard_concept, source FROM concept '
+            'WHERE vocabulary_id = %s AND concept_code = %s',
+            ('phrame-drug', 'hkd:other-chemotherapy'),
+        ).fetchone()
+        assert other_chemo == (
+            2100010000, 'Other Chemotherapy', 'Drug', 'phrame-drug',
+            'Component Class', None, 'HealthKey',
+        )
+
+        # #2864: ER/PR tiers and HER2-low are present on a fresh install.
+        er_titles = {
+            title for (title,) in conn.execute(
+                'SELECT title FROM vocabulary_estrogen_receptor_status')
+        }
+        assert {
+            'Positive', 'Positive with low expression', 'Positive with high expression',
+            'Negative', 'Equivocal', 'Unknown',
+        } <= er_titles
+        her2_titles = {
+            title for (title,) in conn.execute(
+                'SELECT title FROM vocabulary_her2_status')
+        }
+        assert {'Positive', 'Negative', 'HER2-low', 'Equivocal', 'Unknown'} <= her2_titles
+        receptor_choices = {
+            (field, display) for field, display in conn.execute(
+                "SELECT field_name, display FROM field_choice WHERE field_name IN "
+                "('estrogen_receptor_status', 'progesterone_receptor_status', 'her2_status')")
+        }
+        assert ('estrogen_receptor_status', 'Positive with low expression') in receptor_choices
+        assert ('progesterone_receptor_status', 'Positive with high expression') in receptor_choices
+        assert ('her2_status', 'HER2-low') in receptor_choices
+
 
 def test_a_hung_migrate_keeps_its_output(monkeypatch):
     """The timeout exists to report a *why*, so it must not discard stdout."""
@@ -180,7 +249,7 @@ def test_a_hung_migrate_keeps_its_output(monkeypatch):
 
 @pytest.mark.django_db
 def test_an_existing_custom_field_is_left_alone_and_an_orphan_is_skipped():
-    """The only new branch in 0240: existing custom fields are not overwritten."""
+    """0240's custom-field seeder leaves an existing field alone and skips an orphan."""
     mapping = FieldConceptMapping.objects.create(field_name='existing_mapping')
     created_field = CustomPatientField.objects.create(
         field_name='existing_field', display_name='Original',
@@ -188,25 +257,22 @@ def test_an_existing_custom_field_is_left_alone_and_an_orphan_is_skipped():
     )
     before = (created_field.display_name, created_field.tab,
               created_field.field_type, created_field.mode)
-    data = {
-        'tables': ['custom_fields'],
-        'custom_fields': [
-            {   # already exists: must keep its values
-                'field_name': 'existing_field',
-                'mapping_field_name': 'existing_mapping',
-                'display_name': 'Replaced', 'tab': 'labs',
-                'field_type': 'number', 'mode': 'computed',
-            },
-            {   # no mapping in this database: skipped, not created
-                'field_name': 'orphan_field',
-                'mapping_field_name': 'missing_mapping',
-                'display_name': 'Orphan', 'tab': 'labs',
-                'field_type': 'text', 'mode': 'editable',
-            },
-        ],
-    }
+    rows = [
+        {   # already exists: must keep its values
+            'field_name': 'existing_field',
+            'mapping_field_name': 'existing_mapping',
+            'display_name': 'Replaced', 'tab': 'labs',
+            'field_type': 'number', 'mode': 'computed',
+        },
+        {   # no mapping in this database: skipped, not created
+            'field_name': 'orphan_field',
+            'mapping_field_name': 'missing_mapping',
+            'display_name': 'Orphan', 'tab': 'labs',
+            'field_type': 'text', 'mode': 'editable',
+        },
+    ]
 
-    created = seed(apps, 'default', data)
+    created = seed_custom_fields(apps, rows)
 
     assert created == 0
     field = CustomPatientField.objects.get(field_name='existing_field')

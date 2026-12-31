@@ -58,6 +58,14 @@ RETIRED = (set(mig.RECODE) | {'48346-3', '33944-8', '33945-5', '9001003'}
 # (RECIST, IWCLL) whose curation pass is a follow-up; only measurable_disease_imwg moved.
 RETIRED.discard('711259004')
 
+# Retired spellings the derivation still reads, never emits: a presence-only
+# bone-lesion fact (#3121) and the three lifestyle answers an import may still
+# send under their old codes (#3070, cancerbot-org/cancerbot#5925).
+LEGACY_READ_CODES = {
+    'patient_record_service.py': {'24646-7', '75985-6', '75618-3', '74204-0'},
+    'provenance_registry.py': {'24646-7'},
+}
+
 
 def _run():
     run_data_migration(MIGRATION, 'forwards')
@@ -94,6 +102,7 @@ def test_no_retired_code_is_emitted_or_read(path):
     found = {code for code in RETIRED
              if re.search(r"""['"]""" + re.escape(code) + r"""['"]""", text)}
     found |= _quoted_codes(text) & RETIRED
+    found -= LEGACY_READ_CODES.get(path.name, set())
     # The migration module itself is the one place the old spellings belong.
     assert not found, f'{path.name} still carries retired code(s) {sorted(found)}'
 

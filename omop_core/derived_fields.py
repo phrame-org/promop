@@ -21,6 +21,8 @@ _OMOP_DERIVED_FIELDS = [
     # Disease / condition
     'disease', 'diagnosis_date', 'diagnosis_date_precision',
     'death_date', 'condition_clinical_status', 'disease_slug', 'disease_slugs',
+    # A diagnosis on the record, not a lab result (#2739).
+    'plasma_cell_leukemia',
     'active_infection_status', 'no_active_infection_status',
     'active_malignancies', 'no_other_active_malignancies',
     # Therapy lines
@@ -43,9 +45,9 @@ _OMOP_DERIVED_FIELDS = [
     # Treatment assertions and summaries. These are set from dated OMOP rows
     # below; clearing them prevents legacy PatientRecord patches surviving a
     # source deletion.
-    'first_line_outcome', 'first_line_intent', 'first_line_discontinuation_reason',
-    'second_line_outcome', 'second_line_intent', 'second_line_discontinuation_reason',
-    'later_outcome', 'later_intent', 'later_discontinuation_reason',
+    'first_line_outcome', 'first_line_mrd_status', 'first_line_intent', 'first_line_discontinuation_reason',
+    'second_line_outcome', 'second_line_mrd_status', 'second_line_intent', 'second_line_discontinuation_reason',
+    'later_outcome', 'later_mrd_status', 'later_intent', 'later_discontinuation_reason',
     'first_line_progression_date', 'second_line_progression_date', 'later_progression_date', 'pod24',
     'therapy_intent', 'reason_for_discontinuation', 'relapse_count',
     'treatment_refractory_status', 'washout_period_duration',
@@ -57,6 +59,8 @@ _OMOP_DERIVED_FIELDS = [
     'serum_creatinine_level', 'serum_creatinine_level_units',
     'platelet_count', 'platelet_count_units',
     'serum_calcium_level', 'serum_calcium_level_units',
+    'ionized_calcium_level', 'ionized_calcium_level_units',
+    'albumin_corrected_serum_calcium_level', 'albumin_corrected_serum_calcium_level_units',
     'serum_bilirubin_level_total', 'serum_bilirubin_level_total_units',
     'albumin_level', 'albumin_level_units',
     # CBC (LOINC-derived)
@@ -64,7 +68,9 @@ _OMOP_DERIVED_FIELDS = [
     'rbc_million_per_ul', 'platelet_count_thousand_per_ul',
     'anc_thousand_per_ul', 'alc_thousand_per_ul', 'amc_thousand_per_ul',
     # CMP (LOINC-derived)
-    'serum_calcium_mg_dl', 'serum_creatinine_mg_dl', 'creatinine_clearance_ml_min',
+    'serum_calcium_mg_dl', 'ionized_calcium_mg_dl',
+    'albumin_corrected_serum_calcium_mg_dl',
+    'serum_creatinine_mg_dl', 'creatinine_clearance_ml_min',
     'egfr_ml_min_173m2', 'bun_mg_dl', 'sodium_meq_l', 'potassium_meq_l', 'magnesium_mg_dl',
     # LFT / cardiac (LOINC-derived)
     'bilirubin_total_mg_dl', 'serum_bilirubin_level_direct', 'alt_u_l', 'ast_u_l', 'alkaline_phosphatase_u_l',
@@ -97,7 +103,8 @@ _OMOP_DERIVED_FIELDS = [
     'kappa_flc', 'lambda_flc', 'clonal_plasma_cells', 'kappa_lambda_ratio',
     'involved_uninvolved_ratio',
     # MM boolean/coded fields (derived by _get_mm_specific_data)
-    'plasma_cell_leukemia', 'bone_lesions', 'meets_crab', 'meets_slim',
+    'bone_lesions', 'bone_lesion_presence',
+    'crab_reference_bounds', 'meets_crab', 'meets_slim',
     # MM cytogenetics + SCT (derived by _get_sct_cytogenetic_data)
     'cytogenetic_markers', 'sct_date', 'sct_date_precision',
     'stem_cell_transplant_history', 'sct_eligibility',
@@ -120,6 +127,7 @@ _OMOP_DERIVED_FIELDS = [
     'biopsy_grade_depr',
     # Behavior / lifestyle
     'smoking_status', 'pack_years', 'alcohol_use', 'drinks_per_week',
+    'no_tobacco_use_status', 'tobacco_use_details',
     'exercise_frequency', 'exercise_minutes_per_week', 'diet_type',
     'sleep_hours_per_night', 'sleep_quality', 'stress_level', 'social_support',
     'employment_status', 'education_level', 'marital_status', 'insurance_type',
@@ -130,10 +138,14 @@ _OMOP_DERIVED_FIELDS = [
     'pregnancy_test_date', 'pregnancy_test_result_value',
     'contraceptive_use', 'consent_capability', 'caregiver_availability_status',
     'no_mental_health_disorder_status', 'no_substance_use_status',
+    'no_concomitant_medication_status',
     'no_geographic_exposure_risk',
     # Staging
     'stage', 'tumor_stage', 'nodes_stage', 'distant_metastasis_stage', 'staging_modalities',
     'metastatic_status', 'bone_only_metastasis_status',
+    # Bone imaging performed (#3066): True from a procedure in the SNOMED
+    # 1343575007 hierarchy; no procedure leaves it unknown, never No.
+    'bone_imaging_result',
     # Tumour measurements.  LOINC 21889-1 is tumour size; a lymph-node
     # measurement using that code is accepted only with an explicit OMOP
     # qualifier_source_value of ``lymph-node``.
@@ -149,6 +161,10 @@ _OMOP_DERIVED_FIELDS = [
     'serum_beta2_microglobulin_level',
     'binet_stage', 'tumor_burden', 'disease_activity',
     'bone_marrow_involvement', 'hepatomegaly', 'splenomegaly', 'lymphadenopathy',
+    # Reviewed tip distance (LOINC 32489-7, #3126). Derived so a refresh clears
+    # a value read from the legacy 44996-6 ultrasound diameter; a user's own
+    # answer survives as a pending edit.
+    'spleen_size',
     'btk_inhibitor_refractory', 'bcl2_inhibitor_refractory', 'lymphocyte_doubling_time',
     # Lymphoma
     'flipi_score', 'gelf_criteria_status', 'tumor_grade',

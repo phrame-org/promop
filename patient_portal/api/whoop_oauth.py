@@ -43,6 +43,7 @@ from omop_core.services.whoop_parser import (
     BASELINE_DAYS, samples_from_records, skin_temperature_deviations,
 )
 from patient_portal.consent import RECORD_OFF, record_permitted
+from patient_portal.locks import lock_patient_rows
 
 from .garmin_oauth import _derive, _fold_history
 from .permissions import is_interactive_session
@@ -377,10 +378,10 @@ def run_sync(person, uploaded_by, *, full=False, budget=None):
     label = f'WHOOP sync {today:%Y-%m}'
     result = {'samples_created': 0, 'duplicates_skipped': 0, 'replaced': 0}
     with transaction.atomic():
-        # One wearable write per patient at a time (NO KEY UPDATE, so a
-        # clinical insert for this person is not held up), and the record
-        # asked again: seconds have passed at WHOOP.
-        Person.objects.select_for_update(no_key=True).filter(pk=person.pk).first()
+        # One wearable write per patient at a time, the record first and then
+        # the person, the order every writer that takes both takes (#3027), and
+        # the record asked again: seconds have passed at WHOOP.
+        lock_patient_rows(person)
         if not record_permitted(person):
             return 403, {'error': RECORD_OFF}
         # The connection this read was made for, still: the patient may have

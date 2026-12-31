@@ -52,6 +52,8 @@ SEED_DISEASE_FIELDS: dict[str, frozenset[str]] = {
         'oncotype_dx_score', 'test_methodology', 'test_date', 'test_specimen_type',
         'report_interpretation', 'lymph_node_status', 'metastasis_status',
         'pd_l1_combined_positive_score', 'pd_l1_ic_percentage', 'pd_l1_assay',
+        'tnbc_status', 'breast_tumor_laterality', 'breast_tumor_location',
+        'distant_metastasis_sites',
     }),
     'FL': frozenset({
         'stage', 'tumor_grade', 'bulky_disease',
@@ -61,6 +63,8 @@ SEED_DISEASE_FIELDS: dict[str, frozenset[str]] = {
         'clonal_bone_marrow_b_lymphocytes', 'ldh_upper_limit_normal', 'number_of_nodal_sites',
     }),
     'MM': frozenset({
+        'mgus', 'smoldering_multiple_myeloma', 'waldenstrom_macroglobulinemia',
+        'igm_multiple_myeloma', 'al_amyloidosis', 'poems_syndrome', 'plasma_cell_leukemia',
         'myeloma_type', 'stage', 'progression', 'measurable_disease_imwg', 'mrd_status',
         'meets_crab', 'meets_slim', 'stem_cell_transplant_history', 'sct_date', 'sct_eligibility',
         'monoclonal_protein_serum', 'monoclonal_protein_urine', 'kappa_flc', 'lambda_flc',
@@ -87,20 +91,27 @@ class ScopeError(ValueError):
     """A scope a field cannot be given: an unknown category, or ``Other``."""
 
 
-def category_codes(using: str = 'default') -> set[str]:
-    """Every Disease Category code, from the managed table.
+def category_codes(using: str = 'default', include_unpublished: bool = False) -> set[str]:
+    """Every published Disease Category code, from the managed table.
 
-    The enum is the fallback for a database whose table is empty (a test
-    database built without migrations), as it is for the category endpoints.
+    ``include_unpublished`` is for internal copy/scope-preservation paths: a
+    reference copy must carry an answer scoped to a seeded-but-unpublished
+    category (for example Phase 2 PCD) instead of turning it global. The enum
+    is the fallback only when the table is empty (a test database built
+    without migrations), as it is for the category endpoints.
     """
     from omop_core.models import DiseaseCategory, DiseaseCategoryChoice
 
-    codes = set(DiseaseCategoryChoice.objects.using(using).values_list('code', flat=True))
-    return codes or {choice.value for choice in DiseaseCategory}
+    rows = list(
+        DiseaseCategoryChoice.objects.using(using).values_list('code', 'published')
+    )
+    if not rows:
+        return {choice.value for choice in DiseaseCategory}
+    return {code for code, published in rows if include_unpublished or published}
 
 
 def extension_codes() -> tuple[str, ...]:
-    """The categories that can have an extension: every one but ``Other``."""
+    """The published categories that can have an extension: every one but ``Other``."""
     return tuple(sorted(category_codes() - {OTHER}))
 
 
@@ -180,8 +191,10 @@ def resolver() -> Callable[[object], str | None]:
     The categories are read once and each answer is remembered, so resolving
     a batch costs no query for a code and one lookup per distinct name. In
     order: a category code exactly as stored; a category code in another
-    case; a name ``disease_code`` resolves; a name ``DiseaseCategoryMapping``
-    maps to ``Other``. Anything else is ``None``.
+    case; a name ``disease_code`` resolves through its reviewed per-name
+    target; a name ``DiseaseCategoryMapping`` maps to ``Other`` (the base
+    record, which is an answer, not a diagnostic promotion). Every other
+    name, including a context-only or unreviewed spelling, is ``None``.
     """
     from omop_core.models import DiseaseCategoryMapping
     from omop_core.services.genomics_catalog import disease_code
@@ -202,8 +215,9 @@ def resolver() -> Callable[[object], str | None]:
             if code is None:
                 # disease_code leaves a name mapped to Other unresolved; its
                 # profile is the base record, which is an answer, not an error.
-                code = (DiseaseCategoryMapping.objects.filter(disease_name__iexact=text)
-                        .values_list('category', flat=True).first())
+                mapped = (DiseaseCategoryMapping.objects.filter(disease_name__iexact=text)
+                          .values_list('category', flat=True).first())
+                code = OTHER if mapped == OTHER else None
             answers[text] = code if code in known else None
         return answers[text]
 

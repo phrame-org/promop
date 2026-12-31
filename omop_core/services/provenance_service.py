@@ -565,19 +565,25 @@ class _Derivation:
             prs._get_lymphoma_data, prs._get_mm_specific_data, prs._get_sct_cytogenetic_data,
         }
         lab_fields: set[str] = set()
+        performance_facts: dict[str, Any] = {}
         # In refresh_patient_record's order, so a later reader wins as it does there.
         for reader in prs._section_readers():
             if reader not in traced:
                 continue
             snapshot.trace.clear()
-            values = reader(person, snapshot)
+            if reader is prs._get_performance_data:
+                values = reader(person, snapshot, facts_out=performance_facts)
+            else:
+                values = reader(person, snapshot)
             if reader is prs._get_laboratory_data:
                 lab_fields = set(values)
             self._take(values)
 
         # Approved mappings override every extractor but the lab one.
         snapshot.trace.clear()
-        curated = curated_values_from_snapshot(snapshot)
+        # The refresh's own pairing: an older mapped ECOG score does not win.
+        curated = curated_values_from_snapshot(
+            snapshot, ecog_reference=performance_facts.get('ecog'), pair_ecog=True)
         selected: dict[str, tuple[str, int]] = {}
         clinical = values_from_snapshot(snapshot, selected_sources=selected)
         inputs = {row.pk: row for row in snapshot.clinical_input_observations}
