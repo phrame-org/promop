@@ -5587,7 +5587,8 @@ Run generator:
   or backend test results; code changes must pass the applicable application
   suites. `Security gates` remains a separate required check.
 - Root Markdown/reStructuredText/AsciiDoc, documentation under `docs/`, and
-  Markdown documentation under `.github/` qualify. Code, tests, configuration,
+  Markdown documentation under `.github/` qualify, as do `LICENSE`, `NOTICE` and
+  `CITATION.cff` (citation metadata). Code, tests, configuration,
   dependency files, and runtime data do not qualify, even when changed alongside
   docs. The three generated crossmap Markdown artifacts under `docs/` are runtime
   data and continue to require CI.
