@@ -89,9 +89,27 @@ def _line_outcome_aliases(disease, cache):
     return cache[key]
 
 
+def _line_disease_for_catalog(record, line_disease):
+    """The disease text an imported line's outcome validates against.
+
+    A line naming the stored primary slug (for example a directly edited
+    ``carcinoma-of-breast``) resolves to the record's own disease text; a
+    different subtype slug is left untouched so it cannot inherit a parent
+    catalog.
+    """
+    primary = record.disease if record is not None else ''
+    text = str(line_disease or '').strip()
+    if not text:
+        return primary
+    stored_slug = str(getattr(record, 'disease_slug', '') or '').strip().casefold()
+    if stored_slug and text.casefold() == stored_slug:
+        return primary
+    return text
+
+
 def _revalidate_outcomes(person: Person, lines: list[ImportLine]) -> None:
     """Recheck disease-specific outcome labels against the locked patient state."""
-    record = PatientRecord.objects.filter(person=person).only('disease').first()
+    record = PatientRecord.objects.filter(person=person).only('disease', 'disease_slug').first()
     primary = record.disease if record else ''
     record_keys = None
     aliases_cache = {}
@@ -99,7 +117,7 @@ def _revalidate_outcomes(person: Person, lines: list[ImportLine]) -> None:
         original = line.get('_outcome_input')
         if not original:
             continue
-        disease = line.get('disease') or primary
+        disease = _line_disease_for_catalog(record, line.get('disease'))
         aliases = _line_outcome_aliases(disease, aliases_cache)
         if not aliases:
             if record_keys is None and line.get('disease'):
@@ -234,7 +252,7 @@ class TherapyLineImportSerializer(serializers.Serializer):
             if line.get('outcome'):
                 line['_outcome_input'] = line['outcome']
                 aliases = _line_outcome_aliases(
-                    line.get('disease') or primary, aliases_cache)
+                    _line_disease_for_catalog(record, line.get('disease')), aliases_cache)
                 if not aliases:
                     if record_keys is None and line.get('disease'):
                         record_keys = disease_keys_on_record(person)

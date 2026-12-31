@@ -630,18 +630,6 @@ def patient_form_descriptors(descriptor=None, *, readable_fields=None, writable=
             entry.update(kind='computed', writable=False)
         if name == 'planned_therapies':
             entry.update(options_source='therapy_regimens', multiple=True)
-        if record is not None and name in (
-                'first_line_outcome', 'second_line_outcome', 'later_outcome'):
-            from omop_core.services.treatment_catalog import outcomes_for_disease
-            outcome_options = outcomes_for_disease(getattr(record, 'disease', '') or '')
-            entry['options'] = [
-                {'value': row['value'], 'label': row['label']}
-                for row in outcome_options
-            ]
-            entry['control'] = 'select'
-            if not outcome_options:
-                entry['options_note'] = (
-                    'No disease-specific outcome catalog is available for this diagnosis yet.')
         if name in COMPATIBILITY_GATES:
             entry['compatibility_reason'] = COMPATIBILITY_GATES[name]
             # The gate withholds permission to author the RESULT, not permission
@@ -691,7 +679,7 @@ def scope_outcome_options(entries, disease):
         name for name in (
             'first_line_outcome', 'second_line_outcome', 'later_outcome',
         )
-        if name in entries and 'options' in entries[name]
+        if name in entries
     ]
     if not outcome_fields:
         return entries
@@ -701,10 +689,16 @@ def scope_outcome_options(entries, disease):
         {'value': row['value'], 'label': row['label']}
         for row in outcomes_for_disease(disease or '')
     ]
-    return {
-        **entries,
-        **{name: {**entries[name], 'options': options} for name in outcome_fields},
-    }
+    updated = {}
+    for name in outcome_fields:
+        entry = {**entries[name], 'options': options, 'control': 'select'}
+        if options:
+            entry.pop('options_note', None)
+        else:
+            entry['options_note'] = (
+                'No disease-specific outcome catalog is available for this diagnosis yet.')
+        updated[name] = entry
+    return {**entries, **updated}
 
 
 def _pair_write_plan(direct, pair_pending, fact_dates, record):

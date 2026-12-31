@@ -608,6 +608,58 @@ def test_patch_cannot_use_a_spoofed_disease_outcome_catalog():
         observation_source_value='LOT-1-outcome').exists()
 
 
+def test_patch_keeps_a_secondary_subtype_outcome_scoped_to_its_own_cancer():
+    from omop_core.models import DiseaseCategoryMapping
+    from tests.factories import ConditionOccurrenceFactory, ConceptFactory
+
+    drugs = _concepts()
+    DiseaseCategoryMapping.objects.create(
+        disease_name='Plasma cell leukemia', category='MM')
+    record = PatientRecordFactory(disease='Breast Cancer')
+    with suppress_patient_record_refresh():
+        ConditionOccurrenceFactory(
+            person=record.person,
+            condition_concept=ConceptFactory(
+                concept_name='Plasma cell leukemia', concept_code='C-PCL'),
+            condition_source_value='Plasma cell leukemia',
+        )
+    line = author_therapy_line(
+        record.person, line_number=1, drugs=[_drug(drugs, 'bicalutamide')],
+        start_date=date(2019, 6, 1), disease='Plasma Cell Leukemia')
+    staff = get_user_model().objects.create_user(
+        email='lot-pcl-secondary@example.test', password='pw', is_staff=True)
+    client = APIClient()
+    client.force_authenticate(staff)
+
+    response = client.patch(
+        f'/api/v1/therapy-lines/{line.episode.episode_id}/',
+        {'outcome': 'MR'}, format='json')
+
+    assert response.status_code == 400, response.data
+    assert 'outcome' in response.data
+
+
+def test_patch_accepts_the_stored_primary_slug_as_a_disease_echo():
+    drugs = _concepts()
+    person = _patient()
+    PatientRecord.objects.filter(person=person).update(
+        disease='Carcinoma of breast', disease_slug='carcinoma-of-breast')
+    line = author_therapy_line(
+        person, line_number=1, drugs=[_drug(drugs, 'bicalutamide')],
+        start_date=date(2019, 6, 1))
+    staff = get_user_model().objects.create_user(
+        email='lot-slug-echo@example.test', password='pw', is_staff=True)
+    client = APIClient()
+    client.force_authenticate(staff)
+
+    response = client.patch(
+        f'/api/v1/therapy-lines/{line.episode.episode_id}/',
+        {'disease': 'carcinoma-of-breast', 'start_date': '2019-06-02'},
+        format='json')
+
+    assert response.status_code == 200, response.data
+
+
 def test_patch_uses_an_installed_secondary_cancers_outcome_catalog():
     from omop_core.models import (
         Disease, DiseaseCategoryChoice, DiseaseCategoryMapping, TherapyOutcome,

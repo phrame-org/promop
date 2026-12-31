@@ -173,6 +173,7 @@ export default function TherapyLineDialog({
 
   const regimenRequest = useRef(0);
   const previousDiseaseCode = useRef(diseaseCode);
+  const previousDiseaseUnsupported = useRef(!!diseaseUnsupported);
   const loadAvailableRegimens = useCallback(async (disease: string, r: string) => {
     const request = ++regimenRequest.current;
     // Only clear a previously-selected regimen when the round changes after
@@ -198,9 +199,11 @@ export default function TherapyLineDialog({
 
   useEffect(() => {
     (async () => {
-      const changed = previousDiseaseCode.current !== diseaseCode;
+      const changed = previousDiseaseCode.current !== diseaseCode
+        || previousDiseaseUnsupported.current !== !!diseaseUnsupported;
       previousDiseaseCode.current = diseaseCode;
-      if (changed || diseaseUnsupported) {
+      previousDiseaseUnsupported.current = !!diseaseUnsupported;
+      if (changed) {
         setSelectedRegimen(null);
         setAvailableRegimens([]);
       }
@@ -437,7 +440,7 @@ export default function TherapyLineDialog({
           <label className="text-sm">
             <span className="mb-1 block font-medium">Outcome</span>
             <select
-              disabled={loadingOutcomes || !!outcomeError}
+              disabled={loadingOutcomes || !!outcomeError || !!diseaseUnsupported}
               value={outcome} onChange={(e) => setOutcome(e.target.value)}
               className="w-full rounded-md border border-input px-2 py-1.5 text-sm"
             >
@@ -447,6 +450,11 @@ export default function TherapyLineDialog({
                 <option key={o.value} value={o.value}>{o.label}</option>
               ))}
             </select>
+            {diseaseUnsupported && (
+              <span className="mt-1 block text-xs text-muted-foreground">
+                No disease-specific outcomes are available for this diagnosis yet.
+              </span>
+            )}
           </label>
           <label className="text-sm">
             <span className="mb-1 block font-medium">MRD status</span>

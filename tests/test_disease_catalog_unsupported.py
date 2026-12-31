@@ -302,6 +302,16 @@ def test_relevance_by_patient_carries_person_id_and_an_empty_set(staff_api, cata
     assert response.data['unmapped_fields'] == {}
 
 
+def test_genomics_disease_code_hides_unpublished_taxonomy_categories():
+    from omop_core.models import DiseaseCategoryChoice
+    from omop_core.services import disease_taxonomy
+
+    disease_taxonomy.seed()
+    assert relevance_code('Smoldering Multiple Myeloma') is None
+    DiseaseCategoryChoice.objects.filter(code='PCD').update(published=True)
+    assert relevance_code('Smoldering Multiple Myeloma') == 'PCD'
+
+
 def test_relevance_keeps_an_installation_category(staff_api):
     from omop_core.models import DiseaseCategoryChoice
 

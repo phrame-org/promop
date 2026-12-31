@@ -333,6 +333,25 @@ def test_an_explicit_subtype_primary_slug_cannot_take_an_arbitrary_outcome(etl):
     assert not Episode.objects.filter(person=record.person).exists()
 
 
+def test_a_stored_primary_slug_uses_the_records_disease_catalog(etl):
+    """A directly edited alias keeps its catalog under its stored slug."""
+    _seed_episode_writer_concepts()
+    record = PatientRecordFactory(disease='Carcinoma of breast')
+    PatientRecord.objects.filter(pk=record.pk).update(
+        disease_slug='carcinoma-of-breast')
+    response = _post(etl, record.person, [
+        TICKET_LINES[0] | {
+            'disease': 'carcinoma-of-breast', 'outcome': 'Stable Disease',
+        }])
+
+    assert response.status_code == 200, response.data
+    assert response.data['created'] == 1
+    assert Observation.objects.get(
+        person=record.person,
+        observation_source_value='LOT-1-outcome',
+    ).value_as_string == 'Stable Disease'
+
+
 def test_a_line_the_writer_refuses_rolls_back_the_whole_batch(etl, person):
     response = _post(etl, person, [
         TICKET_LINES[0],

@@ -698,6 +698,37 @@ export default function PatientDetail({
         );
         const returned = (response.data as { fact_ids?: Record<string, number> } | undefined)?.fact_ids;
         if (returned) Object.assign(confirmedFactIdsRef.current, returned);
+        // A disease edit changes the server-resolved catalog code; the tab
+        // must adopt the acknowledged pair without waiting for a reload (#3098).
+        const returnedDisease = response.data as {
+          disease?: string | null;
+          disease_catalog_code?: string | null;
+          disease_catalog_for?: string | null;
+        } | undefined;
+        if ('disease' in patchFields && returnedDisease
+            && 'disease_catalog_code' in returnedDisease) {
+          const returnedFor = returnedDisease.disease_catalog_for ?? null;
+          const returnedCode = returnedDisease.disease_catalog_code ?? null;
+          const acknowledged = returnedFor ?? returnedDisease.disease ?? null;
+          const current = editedInfoRef.current.disease;
+          const matches = typeof current === 'string' && typeof acknowledged === 'string'
+            && current.trim().toLowerCase() === acknowledged.trim().toLowerCase();
+          if (matches) {
+            const adopt = (value: Record<string, unknown>) => ({
+              ...value,
+              disease_catalog_code: returnedCode,
+              disease_catalog_for: returnedFor,
+            });
+            if (patientInfoRef.current) {
+              patientInfoRef.current = adopt(patientInfoRef.current) as typeof patientInfoRef.current;
+            }
+            if (pendingDataRef.current?.info) {
+              pendingDataRef.current.info = adopt(pendingDataRef.current.info);
+            }
+            editedInfoRef.current = adopt(editedInfoRef.current) as typeof editedInfoRef.current;
+            setEditedInfo((previous) => adopt(previous) as typeof previous);
+          }
+        }
         // The score's fact dates the assessment on the server (#2988). The
         // date was not part of the PATCH, so take the value the response
         // carries instead of waiting for a reload that can fail.

@@ -405,6 +405,10 @@ describe('TherapyLineDialog', () => {
     expect(await screen.findByText(
       /No disease-specific regimens are available for this diagnosis yet/,
     )).toBeInTheDocument();
+    expect(screen.getByLabelText(/outcome/i)).toBeDisabled();
+    expect(screen.getByText(
+      'No disease-specific outcomes are available for this diagnosis yet.',
+    )).toBeInTheDocument();
     // No disease code means no parent catalog is requested.
     expect(mockGet.mock.calls.some(
       ([url]) => typeof url === 'string' && url.includes('therapy-regimens'),
@@ -557,6 +561,33 @@ describe('TherapyLineDialog', () => {
     );
 
     fireEvent.click(screen.getByText(/search all regimens/i));
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    fireEvent.change(screen.getByLabelText('Search regimens'), { target: { value: 'Rd' } });
+    await act(async () => { vi.advanceTimersByTime(400); });
+    vi.useRealTimers();
+    await waitFor(() => expect(screen.getByRole('button', { name: /Rd/ })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /Rd/ }));
+    await waitFor(() => expect(screen.getByLabelText('Clear regimen')).toBeInTheDocument());
+
+    fireEvent.change(screen.getByLabelText(/line number/i), { target: { value: '2' } });
+
+    expect(screen.getByLabelText('Clear regimen')).toBeInTheDocument();
+    expect(screen.getByText('Rd')).toBeInTheDocument();
+  });
+
+  it('keeps a searched regimen for an unsupported diagnosis on round change', async () => {
+    mockGet.mockResolvedValue({ data: [{ code: 'rd', title: 'Rd', concept_id: 35806112 }] });
+    render(
+      <TherapyLineDialog
+        personId={262}
+        defaultLineNumber={1}
+        diseaseUnsupported
+        onClose={onClose}
+        onAuthored={onAuthored}
+      />,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Search all regimens' }));
     vi.useFakeTimers({ shouldAdvanceTime: true });
     fireEvent.change(screen.getByLabelText('Search regimens'), { target: { value: 'Rd' } });
     await act(async () => { vi.advanceTimersByTime(400); });

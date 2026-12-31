@@ -218,9 +218,8 @@ class TherapyLineViewSet(viewsets.ViewSet):
             condition_names_on_record, disease_key, disease_slug,
             primary_disease_ids, primary_disease_slug, slug_of,
         )
-        from omop_core.services.patient_record_service import (
-            _canonicalize_disease, canonical_disease_names,
-        )
+        from omop_core.services.disease_taxonomy import installation_category
+        from omop_core.services.patient_record_service import _canonicalize_disease
         from omop_core.services.treatment_catalog import (
             catalog_supported, disease_row, outcomes_for_disease,
         )
@@ -239,24 +238,29 @@ class TherapyLineViewSet(viewsets.ViewSet):
                 concept_name = getattr(concept, 'concept_name', None)
                 if concept_name:
                     raw_candidates.append(concept_name)
-            all_names = set(names) | set(raw_candidates)
-            canonical = {}
-            with canonical_disease_names(all_names):
-                for name in all_names:
-                    canonical[name] = _canonicalize_disease(name)
-                parent_key = disease_key(parent_slug)
-                if parent_key:
-                    for name in sorted(names):
-                        if disease_key(disease_slug(name)) == parent_key:
-                            raw_candidates.append(name)
+            parent_key = disease_key(parent_slug)
+            if parent_key:
+                for name in sorted(names):
+                    if disease_key(disease_slug(name)) == parent_key:
+                        raw_candidates.append(name)
             ordered = []
             seen = set()
             for name in raw_candidates:
-                for candidate in (name, canonical.get(name, name)):
-                    text = str(candidate or '').strip()
-                    if text and text.casefold() not in seen:
-                        seen.add(text.casefold())
-                        ordered.append(text)
+                text = str(name or '').strip()
+                if text and text.casefold() not in seen:
+                    seen.add(text.casefold())
+                    ordered.append(text)
+            # Legacy installation-category spellings (for example a condition
+            # mapped to PC) may resolve to an installed Disease row through the
+            # curated category title. A reviewed split diagnosis must not be
+            # canonicalized into its parent here.
+            for name in list(ordered):
+                if not installation_category(name):
+                    continue
+                canonical = _canonicalize_disease(name)
+                if canonical and canonical.casefold() not in seen:
+                    seen.add(canonical.casefold())
+                    ordered.append(canonical)
             for candidate in ordered:
                 if disease_row(candidate) is not None and catalog_supported(candidate):
                     return candidate
@@ -267,6 +271,21 @@ class TherapyLineViewSet(viewsets.ViewSet):
                 return ordered[0]
         record = PatientRecord.objects.filter(person=episode.person).only('disease').first()
         return record.disease if record else ''
+
+    def _line_ownership_slug(self, episode):
+        """The stored Disease Episode key this line belongs to."""
+        from omop_core.services.disease_episodes import (
+            primary_disease_ids, primary_disease_slug, slug_of,
+        )
+        primary_slug = primary_disease_slug(episode.person)
+        primary_ids = primary_disease_ids(episode.person, primary_slug)
+        if episode.episode_parent_id is not None and episode.episode_parent_id not in primary_ids:
+            parent = (Episode.objects.filter(pk=episode.episode_parent_id)
+                      .only('episode_source_value').first())
+            slug = slug_of(parent) if parent is not None else ''
+            if slug:
+                return slug
+        return primary_slug
 
     def partial_update(self, request, pk=None):
         try:
@@ -308,8 +327,16 @@ class TherapyLineViewSet(viewsets.ViewSet):
             line_disease = self._line_disease_for_validation(episode)
         if has_requested:
             from omop_core.services.disease_episodes import disease_key, disease_slug
-            if (not line_disease or disease_key(disease_slug(requested))
-                    != disease_key(disease_slug(line_disease))):
+            from omop_core.services.patient_record_service import _disease_name_to_slug
+            line_keys = {
+                disease_key(self._line_ownership_slug(episode)),
+                disease_key(disease_slug(line_disease)),
+            }
+            requested_keys = {
+                disease_key(disease_slug(requested)),
+                disease_key(_disease_name_to_slug(str(requested).strip())),
+            }
+            if '' in line_keys or not (requested_keys & line_keys):
                 return Response(
                     {'disease': 'A therapy line cannot change its cancer.'},
                     status=status.HTTP_400_BAD_REQUEST)

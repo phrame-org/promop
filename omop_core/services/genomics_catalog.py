@@ -102,8 +102,9 @@ def disease_code(value):
         return target
     try:
         from omop_core.models import DiseaseCategoryChoice
-        return (DiseaseCategoryChoice.objects.filter(code__iexact=target)
-                .values_list('code', flat=True).first())
+        return (DiseaseCategoryChoice.objects.filter(
+            code__iexact=target, published=True,
+        ).values_list('code', flat=True).first())
     except DatabaseError:
         pass  # Table may not exist during early migrations
     return None
