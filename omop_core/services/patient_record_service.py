@@ -183,7 +183,7 @@ _CRAB_LAB_FIELDS = frozenset({
 _TEXT_BOUND = re.compile(r'^\s*=?([<>\u2264\u2265])=?\s*(\.?[0-9][0-9.]*)')
 #: A text that is a number and nothing else ("6.2", "=6,2", "6.2e0"), not "2nd
 #: sample".
-_TEXT_NUMBER = re.compile(r'^\s*=?\s*[+-]?[.,]?[0-9][0-9.,]*([eE][+-]?[0-9]+)?\s*$')
+_TEXT_NUMBER = re.compile(r'^\s*(?:=\s*)?[+-]?[.,]?[0-9][0-9.,]*([eE][+-]?[0-9]+)?\s*$')
 #: IMWG's filtration threshold, mL/min.
 _CRAB_FILTRATION_FLOOR = Decimal('40')
 
