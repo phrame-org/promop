@@ -37,7 +37,7 @@ import math
 import re
 import secrets
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone as dt_timezone
 from urllib.parse import urlencode
 
@@ -46,6 +46,7 @@ from django.core import signing
 from django.utils import timezone
 
 from omop_core.services.wearable_parsers import WearableSample, sleep_efficiency_pct
+from omop_core.services.workouts import from_garmin_push
 
 logger = logging.getLogger(__name__)
 
@@ -529,6 +530,7 @@ class Push:
     readings: dict           # user id -> {(metric, day): {summary: (sum, count)}}
     deregistered: set        # user ids whose registration Garmin removed
     permissions: dict        # user id -> sorted permission names
+    workouts: dict = field(default_factory=dict)   # user id -> [WorkoutDraft]: each activity
 
 
 def _number(value):
@@ -780,6 +782,11 @@ def read_push(payload, today=None):
                     readings[user_id][(metric_key, day)][_summary_key(entry)] = (total, count)
 
             reader(entry, keep, average)
+            # The day's minutes above; the session itself for the Workouts list.
+            if kind == 'activities':
+                session = from_garmin_push(entry)
+                if session is not None:
+                    push.workouts.setdefault(user_id, []).append(session)
 
     push.readings = {user_id: dict(days) for user_id, days in readings.items()}
     for user_id, values in found.items():

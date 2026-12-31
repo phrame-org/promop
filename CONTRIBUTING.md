@@ -34,7 +34,13 @@ invests time in code.
 
 ### 1. Fork and branch
 
+Some data files are stored with [Git LFS](https://git-lfs.com). Install it before cloning
+(`brew install git-lfs`, or `sudo apt install git-lfs` on Ubuntu). Without it those files are
+small text pointers and tests that read them fail. In an existing clone, run
+`git lfs install` and then `git lfs pull`.
+
 ```bash
+git lfs install
 git clone https://github.com/phrame-org/promop.git
 cd promop
 git checkout -b your-feature-branch

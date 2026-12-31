@@ -44,6 +44,11 @@ row. The refresh's own log lines are dropped while it runs. The backfill, which
 runs the same refresh for real, still logs them; since #2954 they carry no
 value and no unit source text.
 
+Only `patient_record` is previewed. The provisional pass is skipped, so a
+record with provisional data previews like any other, and what a backfill would
+change in `patient_record_provisional` and `patient_record_confidence` is not
+reported.
+
 It keeps nothing, but it is not read-only: each record runs the real
 `refresh_patient_record`, including its `UPDATE` of `patient_record`, inside a
 transaction that is always rolled back, while a guard refuses any SQL other

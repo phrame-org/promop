@@ -23,6 +23,7 @@ from patient_portal.models import Identity
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import connection
 from django.test import RequestFactory, TestCase, TransactionTestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from django.core.management import call_command
 from django.core.management.base import CommandError
@@ -1859,6 +1860,30 @@ class OmopClinicalPaginationTest(TestCase):
         self.assertTrue(appeared)
         self.assertEqual([r['measurement_id'] for r in resp.data['results']],
                          [889001, 889030, 889031, 889032])
+
+    def _page_order(self, route, table, **params):
+        with CaptureQueriesContext(connection) as queries:
+            resp = self.client.get(f'/api/v1/{route}/', {'page_size': 2, **params})
+        self.assertEqual(resp.status_code, status.HTTP_200_OK, resp.data)
+        sql = next(q['sql'] for q in queries.captured_queries
+                   if f'FROM "{table}"' in q['sql'] and 'LIMIT' in q['sql'])
+        return sql.split('ORDER BY ')[1].split(' LIMIT')[0]
+
+    def test_one_patients_pages_are_not_ordered_by_the_bare_primary_key(self):
+        # ORDER BY <pk> makes PostgreSQL walk the primary key for a small page.
+        for route, pk, _ in self.KEYSET_ROUTES:
+            table = pk.removesuffix('_id')
+            for extra in ({}, {f'{pk}__gt': 0}):
+                with self.subTest(route=route, extra=extra):
+                    order = self._page_order(
+                        route, table, person_id=self.person.person_id, **extra)
+                    self.assertEqual(order, f'("{table}"."{pk}" + 0) ASC')
+
+    def test_pages_of_no_one_patient_keep_the_primary_key_order(self):
+        for extra in ({}, {'measurement_id__gt': 0}):
+            with self.subTest(extra=extra):
+                order = self._page_order('measurements', 'measurement', **extra)
+                self.assertEqual(order, '"measurement"."measurement_id" ASC')
 
     def test_keyset_does_not_widen_the_reader_scope(self):
         other = Person.objects.create(person_id=88902, year_of_birth=1980)
@@ -36082,6 +36107,69 @@ class GarminOAuthEndpointTest(TestCase):
     def _steps(self, person=None, day=None):
         return self._values('steps', person=person, day=day)
 
+    # ── Activities: the Workouts list ───────────────────────────────────────
+
+    def _ride(self, **more):
+        from datetime import datetime, timezone as dt_timezone
+        start = datetime(self.day.year, self.day.month, self.day.day, 10, tzinfo=dt_timezone.utc)
+        return {'userId': self.GARMIN_USER, 'summaryId': '555-detail', 'activityId': 555,
+                'activityType': 'INDOOR_CYCLING', 'activityName': 'Indoor Cycling',
+                'startTimeInSeconds': int(start.timestamp()), 'startTimeOffsetInSeconds': 0,
+                'durationInSeconds': 3666, 'distanceInMeters': 25000.0, 'activeKilocalories': 540,
+                'averageHeartRateInBeatsPerMinute': 132, 'maxHeartRateInBeatsPerMinute': 165, **more}
+
+    def test_a_pushed_activity_is_listed_as_a_workout_and_sent_again_stays_one(self):
+        from omop_core.models import WearableWorkout
+        self._connect()
+        for name in ('Indoor Cycling', 'Morning ride'):
+            response, _ = self._push({'activities': [self._ride(activityName=name)]})
+            self.assertEqual(response.status_code, 200)
+        row = WearableWorkout.objects.get(person=self.person)
+        self.assertEqual((row.source, row.external_id, row.activity_type, row.title),
+                         ('Garmin', '555', 'indoor_cycling', 'Morning ride'))
+        self.assertEqual((float(row.duration_minutes), float(row.distance_km)), (61.1, 25.0))
+        self.assertEqual((float(row.avg_heart_rate), float(row.max_heart_rate)), (132, 165))
+
+    def test_a_multisport_activity_is_listed_once_without_its_legs(self):
+        from omop_core.models import WearableWorkout
+        self._connect()
+        parent = self._ride(activityType='MULTI_SPORT', isParent=True)
+        leg = self._ride(activityId=556, summaryId='556', parentSummaryId=parent['summaryId'])
+        self._push({'activities': [parent, leg]})
+        self.assertEqual([r.external_id for r in WearableWorkout.objects.filter(person=self.person)], ['555'])
+
+    def test_a_push_without_a_figure_keeps_the_one_already_stored(self):
+        from omop_core.models import WearableWorkout
+        self._connect()
+        self._push({'activities': [self._ride()]})
+        bare = self._ride()
+        del bare['activityName'], bare['maxHeartRateInBeatsPerMinute']
+        self._push({'activities': [bare]})
+        row = WearableWorkout.objects.get(person=self.person)
+        self.assertEqual((row.title, float(row.max_heart_rate)), ('Indoor Cycling', 165))
+
+    def test_a_figure_or_title_the_database_would_refuse_does_not_fail_the_push(self):
+        from omop_core.models import WearableWorkout
+        self._connect()
+        response, _ = self._push({'activities': [
+            self._ride(activityName='a\x00b\ud800', distanceInMeters=10 ** 400)]})
+        self.assertEqual(response.status_code, 200)
+        row = WearableWorkout.objects.get(person=self.person)
+        self.assertEqual((row.title, row.distance_km), ('ab', None))
+
+    def test_an_activity_the_key_sync_already_stored_is_not_listed_twice(self):
+        from omop_core.models import WearableWorkout
+        from omop_core.services import workouts
+        ride = self._ride()
+        from datetime import datetime, timezone as dt_timezone
+        started = datetime.fromtimestamp(ride['startTimeInSeconds'], tz=dt_timezone.utc)
+        workouts.store(self.person, workouts.from_garmin([{
+            'activityId': 555, 'activityType': {'typeKey': 'indoor_cycling'},
+            'startTimeGMT': f'{started:%Y-%m-%d %H:%M:%S}', 'duration': 3666}]))
+        self._connect()
+        self._push({'activities': [ride]})
+        self.assertEqual(WearableWorkout.objects.filter(person=self.person).count(), 1)
+
     # ── Backfill: asking Garmin for history ─────────────────────────────────
 
     BACKFILL = '/api/v1/garmin/backfill/'
@@ -36728,7 +36816,7 @@ class GarminOAuthEndpointTest(TestCase):
         self._connect(person=self.other_person, garmin_user='olgas-garmin')
         calls = []
 
-        def flaky(garmin_user_id, samples, readings):
+        def flaky(garmin_user_id, samples, readings, sessions):
             calls.append(garmin_user_id)
             if garmin_user_id == self.GARMIN_USER:
                 raise RuntimeError('database went away')
@@ -37071,6 +37159,37 @@ class OpenWearablesEndpointTest(TestCase):
         auth = {'HTTP_AUTHORIZATION': f'Bearer {tokens["access_token"]}'}
         with mock.patch('patient_portal.api.open_wearables.record_permitted', return_value=False):
             self.assertEqual(APIClient().get(url, **auth).status_code, 403)
+
+    def test_ai_consent_is_read_and_set_by_the_phone(self):
+        import uuid
+        from unittest import mock
+        tokens = self._connect()
+        url = f'/api/v1/sdk/users/{tokens["user_id"]}/ai-consent/'
+        auth = {'HTTP_AUTHORIZATION': f'Bearer {tokens["access_token"]}'}
+        notes_url = f'/api/v1/sdk/users/{tokens["user_id"]}/wearable-summaries/'
+        tips_url = f'/api/v1/sdk/users/{tokens["user_id"]}/workout-insights/'
+        with self.settings(ANTHROPIC_API_KEY='test-key'), \
+                mock.patch('omop_core.mapping.anthropic_client.anthropic_client') as client:
+            self.assertEqual(APIClient().get(url, **auth).json(), {'available': True, 'granted': False})
+            self.assertEqual(APIClient().get(notes_url, **auth).json(), {'available': False, 'sections': {}})
+            self.assertEqual(APIClient().get(tips_url, **auth).json(),
+                             {'available': False, 'pending': False, 'insights': None})
+            client.assert_not_called()
+            granted = APIClient().post(url, {'granted': True}, format='json', **auth)
+            self.assertEqual(granted.status_code, 200, granted.content)
+            self.assertEqual(granted.json(), {'available': True, 'granted': True})
+            self.assertEqual(granted['Cache-Control'], 'no-store')
+            self.assertEqual(APIClient().get(url.rstrip('/'), **auth).json(), granted.json())
+            self.assertEqual(APIClient().post(url, {'granted': 'yes'}, format='json', **auth).status_code, 400)
+            # A record that is off can still take the permission away, and nothing else.
+            with mock.patch('patient_portal.api.open_wearables.record_permitted', return_value=False):
+                self.assertEqual(APIClient().get(url, **auth).status_code, 403)
+                self.assertEqual(APIClient().post(url, {'granted': True}, format='json', **auth).status_code, 403)
+                off = APIClient().post(url, {'granted': False}, format='json', **auth)
+            self.assertEqual(off.json(), {'available': True, 'granted': False})
+        self.assertEqual(APIClient().get(url).status_code, 401)
+        other = f'/api/v1/sdk/users/{uuid.uuid4()}/ai-consent/'
+        self.assertEqual(APIClient().get(other, **auth).status_code, 403)
 
     def test_workout_insights_are_given_to_a_phone_by_its_own_token(self):
         from unittest import mock

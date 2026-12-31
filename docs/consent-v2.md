@@ -69,10 +69,11 @@ is a grant, and, for a gated purpose, the member's record country is listed.
 queries. `purpose_states(person, language)` gives the full picture for a
 screen.
 
-Nothing enforces through these yet: the HealthKit data-sharing switch and
-`/api/v1/consents/` still read the legacy `PatientConsent`. The first
-consumer is the branded app's screens; wiring the switch to a named purpose is
-a change of its own.
+One purpose is enforced in this codebase: `ai_insights`
+(`patient_portal/ai_consent.py`), without which the AI-written wearable notes
+and workout tips send nothing to Anthropic. The HealthKit data-sharing switch
+and `/api/v1/consents/` still read the legacy `PatientConsent`; wiring the
+switch to a named purpose is a change of its own.
 
 The country gate reads `PatientRecord.country` as the record holds it, which
 comes from the hospital `Location` on ingest or the patient-info location
