@@ -39,7 +39,13 @@ sudo -u postgres psql \
 
 ## 3. Clone and install Python dependencies
 
+Some data files are stored with [Git LFS](https://git-lfs.com). Install it before cloning
+(`brew install git-lfs`, or `sudo apt install git-lfs` on Ubuntu). Without it those files are
+small text pointers and tests that read them fail. In an existing clone, run
+`git lfs install` and then `git lfs pull`.
+
 ```bash
+git lfs install
 git clone https://github.com/phrame-org/promop.git
 cd promop
 python3.12 -m venv .venv
@@ -85,10 +91,12 @@ The API is available at `http://localhost:8000/api/v1/`.
 ```bash
 cd frontend
 npm ci
-npm run dev
+VITE_API_PROXY_TARGET=http://localhost:8000 npm run dev
 ```
 
-The UI is available at `http://localhost:5173`.
+The UI is available at `http://localhost:3000`. The dev server forwards `/api` and `/o` to
+`VITE_API_PROXY_TARGET`, which defaults to `http://localhost:9200`, so set it to the address
+of the backend you started above.
 
 ---
 
