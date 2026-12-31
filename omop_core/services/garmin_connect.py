@@ -70,6 +70,10 @@ _API_KEY = re.compile(r'[\x21-\x7e]+')
 KEY_REJECTED = ('Garmin did not accept this API key. Check that all of it was '
                 'copied and that it has not expired, or create a new key in '
                 'Garmin Connect.')
+# The token endpoint answers 404 to some keys, a replaced one among them as far
+# as can be told: a made-up key gets 401, and the address itself was right.
+KEY_NOT_RECOGNISED = ('Garmin did not recognise this API key. Create a new key in Garmin '
+                      'Connect and try again.')
 RATE_LIMITED = 'Garmin is limiting requests for this key. Try again later.'
 UNREACHABLE = 'Could not reach Garmin Connect. Try again later.'
 TOO_SLOW = 'Garmin Connect took too long to answer. Try again, or choose a shorter range.'
@@ -277,6 +281,10 @@ def _exchange_key(session, api_key, token_path, timeout, refuse):
         raise GarminSyncError(UNREACHABLE, 424) from None
     if response.status_code != 200:
         logger.warning('garmin_sync_token_refused status=%s', response.status_code)
+        if response.status_code == 404:
+            # Not a data call's 404. A saved key is kept (only a 401 removes
+            # it): this could also be Garmin moving the address.
+            raise GarminSyncError(KEY_NOT_RECOGNISED, 400, upstream=404)
         raise refuse(response.status_code)
     token = (response.text or '').strip()
     if not token or len(token) > 16384 or not _API_KEY.fullmatch(token):
