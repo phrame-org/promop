@@ -23,6 +23,7 @@ from patient_portal.models import Identity
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import connection
 from django.test import RequestFactory, TestCase, TransactionTestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from django.core.management import call_command
 from django.core.management.base import CommandError
@@ -1859,6 +1860,30 @@ class OmopClinicalPaginationTest(TestCase):
         self.assertTrue(appeared)
         self.assertEqual([r['measurement_id'] for r in resp.data['results']],
                          [889001, 889030, 889031, 889032])
+
+    def _page_order(self, route, table, **params):
+        with CaptureQueriesContext(connection) as queries:
+            resp = self.client.get(f'/api/v1/{route}/', {'page_size': 2, **params})
+        self.assertEqual(resp.status_code, status.HTTP_200_OK, resp.data)
+        sql = next(q['sql'] for q in queries.captured_queries
+                   if f'FROM "{table}"' in q['sql'] and 'LIMIT' in q['sql'])
+        return sql.split('ORDER BY ')[1].split(' LIMIT')[0]
+
+    def test_one_patients_pages_are_not_ordered_by_the_bare_primary_key(self):
+        # ORDER BY <pk> makes PostgreSQL walk the primary key for a small page.
+        for route, pk, _ in self.KEYSET_ROUTES:
+            table = pk.removesuffix('_id')
+            for extra in ({}, {f'{pk}__gt': 0}):
+                with self.subTest(route=route, extra=extra):
+                    order = self._page_order(
+                        route, table, person_id=self.person.person_id, **extra)
+                    self.assertEqual(order, f'("{table}"."{pk}" + 0) ASC')
+
+    def test_pages_of_no_one_patient_keep_the_primary_key_order(self):
+        for extra in ({}, {'measurement_id__gt': 0}):
+            with self.subTest(extra=extra):
+                order = self._page_order('measurements', 'measurement', **extra)
+                self.assertEqual(order, '"measurement"."measurement_id" ASC')
 
     def test_keyset_does_not_widen_the_reader_scope(self):
         other = Person.objects.create(person_id=88902, year_of_birth=1980)
