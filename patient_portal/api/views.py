@@ -13510,7 +13510,9 @@ def vocabulary_list(request, model_name):
         # `copy_reference_data` brings its row back from an older instance.
         entries = entries.exclude(code__in=_REMOVED_CATEGORY_CODES)
     if model.__name__ == 'Disease':
-        entries = entries.filter(Q(active=True) | Q(code__in=_LEGACY_DISEASE_CODES))
+        entries = entries.filter(
+            Q(active=True) | Q(taxonomy_code__isnull=True) | Q(code__in=_LEGACY_DISEASE_CODES)
+        )
     items = list(entries.values('code', 'title', 'source_name', 'source_url').order_by(order_field))
     return Response(items)
 
@@ -13965,14 +13967,14 @@ def disease_therapy_regimen_detail(request, pk):
 
 
 def _valid_category_codes() -> set[str]:
-    """Return valid category codes for curation, including seeded hidden ones.
+    """Return writable category codes: published only, falling back to the enum.
 
-    The mapping admin lists hidden Phase 2 categories so curators can edit
-    them; validation uses the same set, falling back to the enum on errors.
+    The mapping list stays complete for curators, but a write to an unpublished
+    Phase 2 category would change live patient classification before Phase 6.
     """
     from omop_core.services import disease_profiles
     try:
-        return disease_profiles.category_codes(include_unpublished=True)
+        return disease_profiles.category_codes()
     except Exception:
         return {c.value for c in DiseaseCategory}
 

@@ -57,6 +57,16 @@ def seed(apps, schema_editor):
     Alias = apps.get_model('omop_core', 'DiseaseAlias')
 
     reviewed_codes = {meta['code'] for meta in DISEASES}
+    # `source_name` on the legacy rows survives a 0435 column rollback and is
+    # the ownership marker that distinguishes migration remnants from a fresh
+    # installation row.
+    seed_provenance = any(
+        Disease.objects.using(db_alias).filter(
+            code=meta['code'], source_name=meta['source_name'],
+        ).exists()
+        for meta in DISEASES
+        if meta['code'] in {'C2987', 'C4872', 'C5105'}
+    )
     taxonomy_to_code = {
         meta['taxonomy_code']: meta['code']
         for meta in DISEASES if meta.get('taxonomy_code')
@@ -106,7 +116,8 @@ def seed(apps, schema_editor):
             exact = row.code == code and row.title == title
             verified_existing = exact and meta['existing']
             provenance_replay = (
-                exact
+                seed_provenance
+                and exact
                 and not meta['existing']
                 and meta.get('taxonomy_code')
                 and (row.source_name or '') == (meta['source_name'] or '')
@@ -125,14 +136,12 @@ def seed(apps, schema_editor):
                 )
 
     # Category identity gate: a pre-existing category with a reviewed code
-    # must carry the reviewed label and visibility. A visible remnant of a
-    # rollback is accepted only when all four reviewed categories are present
-    # and no installation rows depend on it; a pre-existing installation
-    # category is never silently hidden or attached to the taxonomy.
+    # must carry the reviewed label. Only a migration remnant (seed provenance
+    # already present, e.g. after a schema rollback) may be re-hidden; a fresh
+    # installation's own category is never silently hidden or attached.
     installed_categories = {
         row.code: row for row in Category.objects.using(db_alias).all()
     }
-    all_reviewed_categories = all(code in installed_categories for code in CATEGORIES)
     for code, meta in CATEGORIES.items():
         existing_category = installed_categories.get(code)
         if existing_category is None:
@@ -142,17 +151,10 @@ def seed(apps, schema_editor):
                 'Disease taxonomy pre-flight category collision: %s is %r, reviewed %r'
                 % (code, existing_category.label, meta['label'])
             )
-        flags_match = (
-            existing_category.selectable == meta['selectable']
-            and existing_category.published == meta['published']
-        )
-        if not flags_match and (
-            not all_reviewed_categories
-            or _category_has_external_refs(apps, db_alias, existing_category, reviewed_codes)
-        ):
+        if not seed_provenance:
             raise RuntimeError(
-                'Disease taxonomy pre-flight category collision: %s is already '
-                'installed with different visibility' % code
+                'Disease taxonomy pre-flight category collision: %s already exists '
+                'outside a previous seed' % code
             )
 
     # Four new categories are seeded hidden. Pre-existing rows (BC/MM/FL/CLL/

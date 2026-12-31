@@ -402,8 +402,11 @@ def test_migration_rejects_diagnosis_alias_identity_collision(taxonomy):
         migration.seed(django_apps, _DummySchemaEditor())
 
 
-def test_migration_rejects_hiding_installation_category_with_refs(taxonomy):
+def test_migration_rejects_pre_existing_installation_category(taxonomy):
     migration = _migration_module()
+    Disease.objects.filter(code__in=['C2987', 'C4872', 'C5105']).update(
+        source_name='NCI Thesaurus (NCIt)',
+    )
     DiseaseCategoryChoice.objects.filter(code='PCD').update(selectable=True, published=True)
     DiseaseCategoryMapping.objects.create(disease_name='Installation PCD mapping', category='PCD')
     with pytest.raises(RuntimeError, match='category collision'):
@@ -456,6 +459,26 @@ def test_migration_rollback_reapply_keeps_referenced_disease(taxonomy):
     for code in frozen.CATEGORIES:
         category = DiseaseCategoryChoice.objects.get(code=code)
         assert not category.selectable and not category.published
+
+
+def test_migration_rollback_reapply_keeps_referenced_category(taxonomy):
+    migration = _migration_module()
+    mapping = DiseaseCategoryMapping.objects.create(
+        disease_name='Installation PCD mapping', category='PCD',
+    )
+    migration.unseed(django_apps, _DummySchemaEditor())
+    assert DiseaseCategoryChoice.objects.filter(code='PCD').exists()
+    assert not DiseaseCategoryChoice.objects.filter(
+        code__in=['BN', 'BCL', 'CLLR'],
+    ).exists()
+    Disease.objects.filter(taxonomy_code__isnull=False).update(taxonomy_code=None)
+    Disease.objects.update(category=None, acronym='')
+    DiseaseCategoryChoice.objects.filter(code='PCD').update(selectable=True, published=True)
+
+    migration.seed(django_apps, _DummySchemaEditor())
+    pcd = DiseaseCategoryChoice.objects.get(code='PCD')
+    assert not pcd.selectable and not pcd.published
+    assert DiseaseCategoryMapping.objects.filter(pk=mapping.pk, category='PCD').exists()
 
 
 def test_migration_rejects_category_label_collision(taxonomy):
@@ -560,16 +583,18 @@ def test_hidden_new_categories_are_not_exposed_to_existing_readers(taxonomy):
         {'disease_name': 'Hidden PCD API mapping', 'category': 'PCD'},
         format='json',
     )
-    assert response.status_code == 201
+    assert response.status_code == 400
 
 
 def test_legacy_vocabulary_hides_inactive_taxonomy_rows(taxonomy):
+    Disease.objects.create(code='INSTALL-DX', title='Installation Disease')
     user = Identity.objects.create_user(email='taxonomy-vocab@example.test', is_staff=True)
     OrganizationFactory()
     client = APIClient()
     client.force_authenticate(user=user)
     expected = {
         'C9335', 'C3242', 'C3209', 'C2987', 'MCL', 'DLBCL', 'C4872', 'C5105', 'other',
+        'INSTALL-DX',
     }
     for url in ('/api/vocabularies/disease/', '/api/v1/vocabularies/disease/'):
         response = client.get(url)
