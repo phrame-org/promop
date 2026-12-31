@@ -85,6 +85,7 @@ beforeEach(() => {
         return Promise.resolve({ data: { results: [], next_cursor: null, legacy_summary: null } });
       }
       if (url.endsWith('/genomics/')) return Promise.resolve({ data: [FINDING] });
+      if (url.includes('ai-consent')) return Promise.resolve({ data: { available: true, granted: false } });
       if (url.includes('wearable-uploads')) return Promise.resolve({ data: [UPLOAD] });
       return Promise.resolve({ data: [] });
     }),

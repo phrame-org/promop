@@ -608,7 +608,7 @@ export default function WearableTab({ formData, onRefresh, readOnly = false, can
         </p>
       </div>
 
-      {ownRecord && <AiConsentCard onChange={onAiChoice} />}
+      {ownRecord && <AiConsentCard onChange={onAiChoice} readOnly={readOnly} />}
 
       <KeyMetricsStrip values={formData as Record<string, unknown> | undefined} />
 
