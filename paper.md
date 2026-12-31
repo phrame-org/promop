@@ -183,9 +183,10 @@ OAuth2 / SMART on FHIR authorization [@Mandel2016].
 
 PRomop runs in production in two separately operated deployments: the HealthTree Foundation,
 which publicly reports that over 14,000 patients contribute data to its HealthTree Cure Hub
-portal [@HealthTreeCureHub2025], and CancerBot, a service founded and led by the author, with
-approximately 3,500 patients. The CancerBot figure is the author's own count, and neither figure
-has been independently audited. Together they support clinical trial matching against
+portal [@HealthTreeCureHub2025], and CancerBot, a service founded and led by the author, which
+states that it is built on PRomop and serves over 3,500 cancer patients [@CancerBotAbout].
+Both figures are reported by the organizations themselves and have not been independently
+audited. Together they support clinical trial matching against
 19,500 actively recruiting trials across five cancer types (multiple myeloma,
 follicular lymphoma, chronic lymphocytic leukemia, breast cancer, and mantle cell
 lymphoma). No data from either deployment appears in this paper or in the repository; every
