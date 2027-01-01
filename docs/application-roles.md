@@ -48,7 +48,7 @@ operation's validation, authentication, and scope requirements.
 | Use **Upload → FHIR or CSV**, including creating patients by import | Yes | Yes, into an active administered org | No | No | No |
 | View the administrative **OMOP** tab | Yes | Accessible patients, with admin authority | No | No | No |
 | Use administrative patient deletion (`admin-delete`) | Yes | Only if all owning orgs are administered | No | No | No; separate self-service deletion exists |
-| Edit organization settings, including patient self-signup policy | Any org | Administered orgs | No | No | No |
+| Edit organization settings, including patient self-signup policy | Any org | Administered orgs; only staff turn on public demo access | No | No | No |
 | Invite org users; list/revoke org invitations and access grants; manage org trusts | Any org | Administered orgs | No | No | No |
 | Create/delete organizations or change their active status | Yes | No | No | No | No |
 | View the mapping pages (hub, Code Mapping, field mappings, therapy and disease-category reference, relevance signals, source systems) | Yes | Yes | Yes, read-only | Yes | No |
@@ -197,9 +197,8 @@ Both trust types intentionally grant **org_admin** authority in the
   expires.
 - If Hospital A trusts an email domain, a verified matching address receives
   org-admin access to A when it holds an active `org_admin` or `doctor` grant
-  anywhere, or has never held a grant (a federated login or a trusted-domain
-  self-signup, which is granted `doctor` on verification). An address whose
-  grants are all analyst or patient, expired or revoked, receives nothing.
+  anywhere, or has never held a grant (a federated login). A self-signup
+  holds a patient grant, so it receives nothing. An address whose grants are all analyst or patient, expired or revoked, receives nothing.
 
 Trusts do not confer staff or superuser status. Inheritance is one hop; it does
 not recursively expand through a chain of trusts. Existing patient-only
