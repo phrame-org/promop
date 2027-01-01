@@ -152,13 +152,15 @@ def _app_location(frames) -> str | None:
     """``file:line in function`` of the innermost frame of promop's own code.
 
     Not a library frame (psycopg's cursor is where every database error is
-    raised) and not this module's guard or re-raise. Installed as a package, as
-    CancerBot installs it, promop's own frames are under site-packages too, and
-    still count (#2954).
+    raised), not this module's guard or re-raise, and not the wrapper every
+    write passes through on its way to the database (``_WRITE_WRAPPER``).
+    Installed as a package, as CancerBot installs it, promop's own frames are
+    under site-packages too, and still count (#2954).
     """
     for frame in reversed(frames):
         path = os.path.abspath(frame.filename)
-        if path == _THIS_FILE:
+        if path == _THIS_FILE or (path.endswith(_WRITE_WRAPPER[0])
+                                  and frame.name == _WRITE_WRAPPER[1]):
             continue
         if not path.startswith(_OWN_PACKAGES) and (
                 'site-packages' in path or path.startswith(_STDLIB)):
@@ -167,6 +169,8 @@ def _app_location(frames) -> str | None:
     return None
 
 
+# patient_portal.setting_changes.add_context, which says who is behind a write.
+_WRITE_WRAPPER = (os.path.join('patient_portal', 'setting_changes.py'), 'add_context')
 _STDLIB = sysconfig.get_paths()['stdlib']
 _THIS_FILE = os.path.abspath(__file__)
 # The packages pyproject.toml installs, wherever they are installed.
