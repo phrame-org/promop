@@ -118,6 +118,21 @@ class Organization(models.Model):
     def __str__(self):
         return self.name
 
+    #: Why ``has_patients`` stops ``allows_patient_signup`` being turned on.
+    DEMO_REFUSED_HAS_PATIENTS = (
+        'This organization already has patients, so public demo access cannot be turned on: '
+        'it would show them to every professional here. '
+        'Use a separate organization for a public demo.'
+    )
+
+    def has_patients(self) -> bool:
+        """Whether any patient record belongs to this organization.
+
+        Checked by everything that turns ``allows_patient_signup`` on for an
+        existing organization (#3486); a new writer of the setting must too.
+        """
+        return PatientRecord.objects.filter(organization=self).exists()
+
 
 class OrgTrust(models.Model):
     """Grants access to an org via a domain or an org-to-org trust."""

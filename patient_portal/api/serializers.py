@@ -238,6 +238,11 @@ class OrganizationSerializer(serializers.ModelSerializer):
             user = getattr(self.context.get('request'), 'user', None)
             if not getattr(user, 'is_staff', False):
                 raise PermissionDenied('Only staff can turn on public demo access.')
+            # Staff included: a demo is an organization of its own, its
+            # patients added once it is one (#3486).
+            if self.instance is not None and self.instance.has_patients():
+                raise serializers.ValidationError(
+                    {'allows_patient_signup': Organization.DEMO_REFUSED_HAS_PATIENTS})
         return attrs
 
 
