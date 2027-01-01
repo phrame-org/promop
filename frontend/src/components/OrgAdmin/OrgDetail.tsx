@@ -246,6 +246,7 @@ export default function OrgDetail({ slug, isStaff, onBack }: OrgDetailProps) {
   const handlePatientSignupToggle = async (checked: boolean) => {
     // The two sign-up settings are mutually exclusive on the server.
     const turnsOffOther = checked && allowsPatientOnlySignup;
+    setSettingsError(null);
     setAllowsPatientSignup(checked);
     if (turnsOffOther) setAllowsPatientOnlySignup(false);
     try {
@@ -255,9 +256,13 @@ export default function OrgDetail({ slug, isStaff, onBack }: OrgDetailProps) {
           ? { allows_patient_signup: true, allows_patient_only_signup: false }
           : { allows_patient_signup: checked },
       );
-    } catch {
+    } catch (err: unknown) {
       setAllowsPatientSignup(!checked);
       if (turnsOffOther) setAllowsPatientOnlySignup(true);
+      // The server says why, such as an organization that already has patients.
+      const reason = (err as { response?: { data?: { allows_patient_signup?: string[] } } })
+        ?.response?.data?.allows_patient_signup?.[0];
+      setSettingsError(reason ?? 'Failed to change public demo access.');
     }
   };
 
