@@ -350,7 +350,11 @@ class OrgDetailView(APIView):
 
     def get(self, request, slug):
         org = _get_org(slug)
-        return Response(OrganizationSerializer(org, context={'request': request}).data)
+        data = OrganizationSerializer(org, context={'request': request}).data
+        # What the page says before public demo access changes: with patients it
+        # can't be turned on, nor on again. Here only, so a list costs no query
+        # per organization.
+        return Response({**data, 'has_patients': org.has_patients()})
 
     def patch(self, request, slug):
         org = _get_org(slug)

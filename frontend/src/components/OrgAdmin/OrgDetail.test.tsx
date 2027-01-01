@@ -26,6 +26,7 @@ const ORG_DATA = {
   allows_patient_signup: false,
   allows_patient_only_signup: false,
   can_manage_access: true,
+  has_patients: false as boolean | undefined,
   created_at: "2024-01-01T00:00:00Z",
 };
 
@@ -115,6 +116,16 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
+const TURN_ON = "Turn on public demo access";
+const TURN_OFF = "Turn off public demo access";
+
+/** The dialog's confirm button, once it has read whether there are patients. */
+async function confirmButton(name: string) {
+  const button = await screen.findByRole("button", { name });
+  await waitFor(() => expect(button).toBeEnabled());
+  return button;
+}
+
 describe("OrgDetail — Settings", () => {
   it("renders allows_patient_signup toggle", async () => {
     setupMocks({ allows_patient_signup: true });
@@ -144,6 +155,9 @@ describe("OrgDetail — Settings", () => {
       expect(screen.getByText("Acme Clinic")).toBeInTheDocument();
     });
     fireEvent.click(screen.getByLabelText("Allow public demo access"));
+    const confirm = await confirmButton(TURN_ON);
+    expect(mockPatch).not.toHaveBeenCalled();
+    fireEvent.click(confirm);
     await waitFor(() => {
       expect(mockPatch).toHaveBeenCalledWith("/orgs/acme/", { allows_patient_signup: true });
     });
@@ -157,6 +171,7 @@ describe("OrgDetail — Settings", () => {
       response: { status: 400, data: { allows_patient_signup: ["This organization already has patients."] } },
     });
     fireEvent.click(screen.getByLabelText("Allow public demo access"));
+    fireEvent.click(await confirmButton(TURN_ON));
     expect(await screen.findByText("This organization already has patients.")).toBeInTheDocument();
     expect(screen.getByLabelText("Allow public demo access")).not.toBeChecked();
     expect(screen.getByLabelText("Allow patient sign-up (own record only)")).toBeChecked();
@@ -175,6 +190,7 @@ describe("OrgDetail — Settings", () => {
     renderOrgDetail({ isStaff: false });
     await screen.findByText("Acme Clinic");
     fireEvent.click(screen.getByLabelText(/Allow public demo access/));
+    fireEvent.click(await confirmButton(TURN_OFF));
     await waitFor(() => {
       expect(mockPatch).toHaveBeenCalledWith("/orgs/acme/", { allows_patient_signup: false });
     });
@@ -210,12 +226,71 @@ describe("OrgDetail — Settings", () => {
       expect(screen.getByText("Acme Clinic")).toBeInTheDocument();
     });
     fireEvent.click(screen.getByLabelText("Allow patient sign-up (own record only)"));
+    const confirm = await confirmButton(TURN_OFF);
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("the two can't both be on");
+    expect(mockPatch).not.toHaveBeenCalled();
+    fireEvent.click(confirm);
     await waitFor(() => {
       expect(mockPatch).toHaveBeenCalledWith("/orgs/acme/", {
         allows_patient_only_signup: true,
         allows_patient_signup: false,
       });
     });
+  });
+
+  it("changes nothing when the question is cancelled or dismissed", async () => {
+    setupMocks({ allows_patient_signup: true });
+    renderOrgDetail();
+    await screen.findByText("Acme Clinic");
+    for (const label of ["Allow public demo access", "Allow patient sign-up (own record only)"]) {
+      fireEvent.click(screen.getByLabelText(label));
+      await confirmButton(TURN_OFF);
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+      fireEvent.click(screen.getByLabelText(label));
+      await confirmButton(TURN_OFF);
+      fireEvent.keyDown(document, { key: "Escape" });
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    }
+    expect(mockPatch).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Allow public demo access")).toBeChecked();
+    expect(screen.getByLabelText("Allow patient sign-up (own record only)")).not.toBeChecked();
+  });
+
+  it("explains what turning public demo access on does", async () => {
+    setupMocks({ allows_patient_only_signup: true });
+    renderOrgDetail();
+    await screen.findByText("Acme Clinic");
+    fireEvent.click(screen.getByLabelText("Allow public demo access"));
+    await confirmButton(TURN_ON);
+    const dialog = screen.getByRole("alertdialog");
+    expect(dialog).toHaveTextContent("Anyone on the internet will be able to create a patient account");
+    expect(dialog).toHaveTextContent("list and download all of its patients");
+    expect(dialog).toHaveTextContent('"Allow patient sign-up (own record only)" will be turned off');
+  });
+
+  it("offers no way to turn it on for an organization with patients", async () => {
+    setupMocks({ has_patients: true });
+    renderOrgDetail();
+    await screen.findByText("Acme Clinic");
+    fireEvent.click(screen.getByLabelText("Allow public demo access"));
+    expect(await screen.findByText("Public demo access can't be turned on")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: TURN_ON })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(mockPatch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [true, "This can't be undone. Acme Clinic has patients"],
+    [undefined, "If Acme Clinic has patients, this can't be undone"],
+    [false, "Only staff can turn it on again"],
+  ])("says whether turning it off is for good (has_patients %s)", async (hasPatients, text) => {
+    setupMocks({ allows_patient_signup: true, has_patients: hasPatients });
+    renderOrgDetail();
+    await screen.findByText("Acme Clinic");
+    fireEvent.click(screen.getByLabelText("Allow public demo access"));
+    await confirmButton(TURN_OFF);
+    expect(screen.getByRole("alertdialog")).toHaveTextContent(text);
   });
 });
 

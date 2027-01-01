@@ -4,6 +4,7 @@ import { ArrowLeft, Trash2, X } from 'lucide-react';
 import api from '@/api/axios';
 import { Link } from 'react-router-dom';
 import RoleHint from '@/components/Roles/RoleHint';
+import PublicDemoDialog, { type PublicDemoChange } from './PublicDemoDialog';
 import { ROLE_LABELS, ROLES_PAGE_PATH } from '@/utils/roleDescriptions';
 
 const DEFAULT_ANALYST_REDIRECT_URL = 'https://analytics.healthkey.ai';
@@ -141,6 +142,8 @@ export default function OrgDetail({ slug, isStaff, onBack }: OrgDetailProps) {
   const [allowsPublicData, setAllowsPublicData] = useState(false);
   const [allowsPatientSignup, setAllowsPatientSignup] = useState(false);
   const [allowsPatientOnlySignup, setAllowsPatientOnlySignup] = useState(false);
+  // The change to public demo access waiting for "Are you sure?".
+  const [demoChange, setDemoChange] = useState<PublicDemoChange | null>(null);
   const [settingsSaved, setSettingsSaved] = useState(false);
   const [settingsError, setSettingsError] = useState<string | null>(null);
 
@@ -268,6 +271,7 @@ export default function OrgDetail({ slug, isStaff, onBack }: OrgDetailProps) {
 
   const handlePatientOnlySignupToggle = async (checked: boolean) => {
     const turnsOffOther = checked && allowsPatientSignup;
+    setSettingsError(null);
     setAllowsPatientOnlySignup(checked);
     if (turnsOffOther) setAllowsPatientSignup(false);
     try {
@@ -280,7 +284,16 @@ export default function OrgDetail({ slug, isStaff, onBack }: OrgDetailProps) {
     } catch {
       setAllowsPatientOnlySignup(!checked);
       if (turnsOffOther) setAllowsPatientSignup(true);
+      setSettingsError('Failed to change patient sign-up.');
     }
+  };
+
+  // Nothing about public demo access changes until the dialog is confirmed.
+  const confirmDemoChange = () => {
+    const change = demoChange;
+    setDemoChange(null);
+    if (change === 'patient-only') handlePatientOnlySignupToggle(true);
+    else if (change) handlePatientSignupToggle(change === 'on');
   };
 
   const handlePatientSearch = (query: string) => {
@@ -520,6 +533,16 @@ export default function OrgDetail({ slug, isStaff, onBack }: OrgDetailProps) {
       </div>
 
       {/* Settings */}
+      {demoChange && (
+        <PublicDemoDialog
+          slug={slug}
+          orgName={org.name}
+          change={demoChange}
+          patientSignupOn={allowsPatientOnlySignup}
+          onCancel={() => setDemoChange(null)}
+          onConfirm={confirmDemoChange}
+        />
+      )}
       {activeSection === 'settings' && (
         <div className="max-w-sm space-y-3">
           {settingsError && <p className="text-sm text-red-500">{settingsError}</p>}
@@ -551,7 +574,7 @@ export default function OrgDetail({ slug, isStaff, onBack }: OrgDetailProps) {
               // Only staff turn it on (the server refuses anyone else); an
               // org admin may turn it off.
               disabled={!isStaff && !allowsPatientSignup}
-              onChange={(e) => handlePatientSignupToggle(e.target.checked)}
+              onChange={(e) => setDemoChange(e.target.checked ? 'on' : 'off')}
               className="h-4 w-4 rounded border-gray-300 text-blue-600"
             />
             <span className="text-sm text-gray-700">Allow public demo access</span>
@@ -561,7 +584,11 @@ export default function OrgDetail({ slug, isStaff, onBack }: OrgDetailProps) {
             <input
               type="checkbox"
               checked={allowsPatientOnlySignup}
-              onChange={(e) => handlePatientOnlySignupToggle(e.target.checked)}
+              onChange={(e) => {
+                // Ticking this switches the public demo off, so it asks too.
+                if (e.target.checked && allowsPatientSignup) setDemoChange('patient-only');
+                else handlePatientOnlySignupToggle(e.target.checked);
+              }}
               className="h-4 w-4 rounded border-gray-300 text-blue-600"
             />
             <span className="text-sm text-gray-700">Allow patient sign-up (own record only)</span>
