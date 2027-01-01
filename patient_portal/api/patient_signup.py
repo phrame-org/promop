@@ -75,7 +75,9 @@ class PatientSignupView(APIView):
         if actor_iss and actor_sub:
             identity, created = Identity.objects.get_or_create(
                 issuer=actor_iss, sub=actor_sub,
-                defaults={'uid': f'{actor_iss}:{actor_sub}', 'email': email, 'name': name},
+                defaults={'uid': f'{actor_iss}:{actor_sub}', 'email': email, 'name': name,
+                          # A patient's account: a domain trust must never make it an admin.
+                          'has_held_role': True},
             )
             if created:
                 identity.set_unusable_password()  # OIDC-authenticated; no local password
@@ -94,7 +96,9 @@ class PatientSignupView(APIView):
                 Identity.objects.filter(issuer='urn:local', email__iexact=email).order_by('id').first()
             )
             if identity is None:
-                identity = Identity.objects.create_user(email=email, password=password)
+                identity = Identity.objects.create_user(
+                    email=email, password=password, has_held_role=True,
+                )
                 from patient_portal.services import record_password
                 record_password(identity)
             # If a local account already exists for this email we reuse it as-is
