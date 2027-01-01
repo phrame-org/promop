@@ -6,7 +6,8 @@ from django.db.models.functions import Lower
 
 def mark_accounts_that_held_a_role(apps, schema_editor):
     """Every account with a grant now, and every one whose invitation was accepted
-    (accepting one always made a grant, which may have been removed since).
+    (accepting one makes a grant, which may have been removed since). A patient
+    invitation is accepted by a local account, so only those are matched by it.
 
     An account whose directly given role was removed before this migration left
     no trace to find it by and is not marked.
@@ -17,11 +18,18 @@ def mark_accounts_that_held_a_role(apps, schema_editor):
     Identity.objects.filter(
         pk__in=GroupAccess.objects.values('identity_id'),
     ).update(has_held_role=True)
+    PatientInvitation = apps.get_model('patient_portal', 'PatientInvitation')
     accepted = OrgInvitation.objects.filter(
         confirmed_at__isnull=False,
     ).annotate(address=Lower('email')).values('address')
     Identity.objects.annotate(address=Lower('email')).filter(
         address__in=accepted, has_held_role=False,
+    ).update(has_held_role=True)
+    accepted = PatientInvitation.objects.filter(
+        accepted_at__isnull=False,
+    ).annotate(address=Lower('email')).values('address')
+    Identity.objects.annotate(address=Lower('email')).filter(
+        address__in=accepted, has_held_role=False, issuer='urn:local',
     ).update(has_held_role=True)
 
 

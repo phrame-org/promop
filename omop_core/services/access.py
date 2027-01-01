@@ -1,3 +1,4 @@
+from django.contrib.auth import get_user_model
 from django.db.models import Q, QuerySet
 from django.utils import timezone
 
@@ -147,7 +148,7 @@ def get_visible_orgs(user) -> QuerySet:
 
 
 def _has_held_role(user) -> bool:
-    return type(user).objects.filter(pk=user.pk, has_held_role=True).exists()
+    return get_user_model().objects.filter(pk=user.pk, has_held_role=True).exists()
 
 
 def get_admin_access_paths(user):

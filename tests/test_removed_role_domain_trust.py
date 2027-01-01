@@ -9,8 +9,8 @@ from rest_framework.test import APIClient
 
 from omop_core.models import GroupAccess, OrgInvitation, OrgTrust, PatientGroup
 from omop_core.services.access import get_admin_orgs
-from patient_portal.models import Identity
-from tests.factories import OrganizationFactory
+from patient_portal.models import Identity, PatientInvitation
+from tests.factories import OrganizationFactory, PersonFactory
 
 pytestmark = pytest.mark.django_db
 
@@ -86,12 +86,36 @@ def test_a_trusted_app_patient_sign_up_is_never_an_admin(trusting, body):
 
 
 def test_the_migration_marks_grant_holders_and_accepted_invitations():
-    holder, invited, pending, none = (account(f'{n}@example.test') for n in ('a', 'b', 'c', 'd'))
+    holder, invited, _pending, _none = (account(f'{n}@example.test') for n in ('a', 'b', 'c', 'd'))
     org, now = OrganizationFactory(), timezone.now()
     GroupAccess.objects.bulk_create([GroupAccess(identity=holder, org=org, role='patient')])
     OrgInvitation.objects.create(org=org, email='B@example.test', token='t1', confirmed_at=now, expires_at=now)
     OrgInvitation.objects.create(org=org, email='c@example.test', token='t2', expires_at=now + timedelta(days=1))
+    patient, _unaccepted = account('e@example.test'), account('f@example.test')
+    Identity.objects.create(issuer='https://idp.example.test', sub='e', email='e@example.test')
+    for n, (address, accepted) in enumerate([('E@example.test', now), ('f@example.test', None)]):
+        PatientInvitation.objects.create(
+            person=PersonFactory(), email=address, token=f'p{n}', accepted_at=accepted, expires_at=now)
     Identity.objects.update(has_held_role=False)
     migration = importlib.import_module('patient_portal.migrations.0035_identity_has_held_role')
     migration.mark_accounts_that_held_a_role(apps, None)
-    assert set(Identity.objects.filter(has_held_role=True)) == {holder, invited}
+    assert set(Identity.objects.filter(has_held_role=True)) == {holder, invited, patient}
+
+
+@pytest.mark.parametrize('held', [False, True])
+def test_an_account_signed_in_by_session_can_open_its_pages(trusting, held):
+    """A session's request.user is a SimpleLazyObject, which force_authenticate never passes."""
+    actor = account()
+    actor.set_password('Str0ng-Passphrase-77')
+    actor.save()
+    if held:
+        GroupAccess.objects.create(identity=actor, org=OrganizationFactory(), role='patient').delete()
+    client = APIClient()
+    login = client.post('/api/v1/auth/login/', {'username': actor.email, 'password': 'Str0ng-Passphrase-77'}, format='json')
+    assert login.status_code == 200, login.content
+    for path in ('user', 'patient-records'):
+        assert client.get(f'/api/v1/{path}/').status_code == 200, path
+    # The organization list is for administrators.
+    assert client.get('/api/v1/orgs/').status_code == (403 if held else 200)
+    opened = client.get(f'/api/v1/orgs/{trusting.slug}/').status_code
+    assert opened in {403, 404} if held else opened == 200
