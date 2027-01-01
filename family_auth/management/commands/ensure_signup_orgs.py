@@ -7,7 +7,9 @@ and allow patient sign-up. FAMILY_AUTH_SIGNUP_ORGS lists them as
 so a fresh database gets them and a later toggle-off is put back.
 
 Idempotent: a missing org is created with its name; an existing one keeps
-its name and settings, except that patient sign-up is switched on. A
+its name and settings, except that patient sign-up is switched on -- unless
+it is off and the org already has patients, which public demo access would
+show to every professional there (#3486): that is reported and left off. A
 deactivated org is reported, not reactivated: that's an operator's call.
 Unset or empty, it does nothing.
 """
@@ -52,7 +54,11 @@ class Command(BaseCommand):
             if created:
                 self.stdout.write(f"Created sign-up organization {slug}.")
                 continue
-            if not org.allows_patient_signup:
+            if not org.allows_patient_signup and org.has_patients():
+                self.stderr.write(
+                    f"Organization {slug} already has patients: public demo access stays off, "
+                    "so it takes no public sign-ups through that setting.")
+            elif not org.allows_patient_signup:
                 org.allows_patient_signup = True
                 org.save(update_fields=["allows_patient_signup"])
                 self.stdout.write(f"Turned on patient sign-up for {slug}.")

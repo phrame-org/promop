@@ -149,6 +149,19 @@ describe("OrgDetail — Settings", () => {
     });
   });
 
+  it("says why public demo access was refused and leaves it off", async () => {
+    setupMocks({ allows_patient_signup: false, allows_patient_only_signup: true });
+    renderOrgDetail();
+    await screen.findByText("Acme Clinic");
+    mockPatch.mockRejectedValueOnce({
+      response: { status: 400, data: { allows_patient_signup: ["This organization already has patients."] } },
+    });
+    fireEvent.click(screen.getByLabelText("Allow public demo access"));
+    expect(await screen.findByText("This organization already has patients.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Allow public demo access")).not.toBeChecked();
+    expect(screen.getByLabelText("Allow patient sign-up (own record only)")).toBeChecked();
+  });
+
   it("does not let an org admin turn public demo access on", async () => {
     setupMocks({ allows_patient_signup: false });
     renderOrgDetail({ isStaff: false });

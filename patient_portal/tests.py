@@ -16850,6 +16850,44 @@ class OrganizationSerializerTest(TestCase):
         resp = self.client.patch('/api/orgs/ser-org/', {'allows_patient_only_signup': True}, format='json')
         self.assertEqual(resp.status_code, 200, resp.data)
 
+    def test_an_org_with_patients_cannot_become_a_public_demo(self):
+        PatientRecord.objects.create(person=Person.objects.create(person_id=150233), organization=self.org)
+        for prefix in ('/api/orgs/', '/api/v1/orgs/'):
+            for body in ({'allows_patient_signup': True},
+                         {'allows_patient_signup': True, 'allows_patient_only_signup': False}):
+                resp = self.client.patch(f'{prefix}ser-org/', body, format='json')
+                self.assertEqual(resp.status_code, 400, (prefix, resp.data))
+                self.assertIn('already has patients', str(resp.data['allows_patient_signup']))
+        self.org.refresh_from_db()
+        self.assertFalse(self.org.allows_patient_signup)
+        # Somebody who may not turn it on is told that, not whether it has patients.
+        admin = _make_user('ser-admin@test.com')
+        GroupAccess.objects.create(identity=admin, org=self.org, role='org_admin')
+        self.client.force_authenticate(user=admin)
+        resp = self.client.patch('/api/orgs/ser-org/', {'allows_patient_signup': True}, format='json')
+        self.assertEqual(resp.status_code, 403)
+        # The setting for an organization with patients is unaffected.
+        resp = self.client.patch('/api/orgs/ser-org/', {'allows_patient_only_signup': True}, format='json')
+        self.assertEqual(resp.status_code, 200, resp.data)
+
+    def test_another_orgs_patients_do_not_stop_a_public_demo(self):
+        PatientRecord.objects.create(person=Person.objects.create(person_id=150234),
+                                     organization=_make_org('Elsewhere', 'elsewhere'))
+        PatientRecord.objects.create(person=Person.objects.create(person_id=150235))
+        resp = self.client.patch('/api/orgs/ser-org/', {'allows_patient_signup': True}, format='json')
+        self.assertEqual(resp.status_code, 200, resp.data)
+
+    def test_a_public_demo_with_patients_keeps_working_until_turned_off(self):
+        Organization.objects.filter(pk=self.org.pk).update(allows_patient_signup=True)
+        PatientRecord.objects.create(person=Person.objects.create(person_id=150236), organization=self.org)
+        resp = self.client.patch('/api/orgs/ser-org/',
+                                 {'name': 'Renamed', 'allows_patient_signup': True}, format='json')
+        self.assertEqual(resp.status_code, 200, resp.data)
+        resp = self.client.patch('/api/orgs/ser-org/', {'allows_patient_signup': False}, format='json')
+        self.assertEqual(resp.status_code, 200, resp.data)
+        resp = self.client.patch('/api/orgs/ser-org/', {'allows_patient_signup': True}, format='json')
+        self.assertEqual(resp.status_code, 400)
+
     def test_an_org_admin_may_turn_public_demo_access_off(self):
         Organization.objects.filter(pk=self.org.pk).update(allows_patient_signup=True)
         admin = _make_user('ser-admin@test.com')

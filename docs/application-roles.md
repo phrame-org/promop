@@ -48,7 +48,7 @@ operation's validation, authentication, and scope requirements.
 | Use **Upload → FHIR or CSV**, including creating patients by import | Yes | Yes, into an active administered org | No | No | No |
 | View the administrative **OMOP** tab | Yes | Accessible patients, with admin authority | No | No | No |
 | Use administrative patient deletion (`admin-delete`) | Yes | Only if all owning orgs are administered | No | No | No; separate self-service deletion exists |
-| Edit organization settings, including patient self-signup policy | Any org | Administered orgs; only staff turn on public demo access | No | No | No |
+| Edit organization settings, including patient self-signup policy | Any org | Administered orgs; only staff turn on public demo access, and never for an organization that has patients | No | No | No |
 | Invite org users; list/revoke org invitations and access grants; manage org trusts | Any org | Administered orgs | No | No | No |
 | Create/delete organizations or change their active status | Yes | No | No | No | No |
 | View the mapping pages (hub, Code Mapping, field mappings, therapy and disease-category reference, relevance signals, source systems) | Yes | Yes | Yes, read-only | Yes | No |
