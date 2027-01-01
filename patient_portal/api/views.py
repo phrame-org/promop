@@ -1480,15 +1480,16 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
             # Org-admin access includes trust-derived admin orgs.
             admin_org_ids = list(get_admin_orgs(self.request.user).values_list('id', flat=True))
 
-            # Public demo orgs: every grant there, whatever its role, lists
-            # the org's sample patients (#1392). A public demo org hands out
-            # no individual access, so its role restrictions do not matter:
-            # a self-signed-up patient and an analyst browse it alike
-            # (#2416). Only direct org grants are checked -- no trust
-            # expansion, no admin powers, no mapping curation access. This
-            # is the one place an analyst grant reaches a patient list.
+            # Public demo orgs: every professional grant there, an analyst's
+            # included, lists the org's sample patients (#1392, #2416). A
+            # patient grant does not: public sign-up hands it to anyone, and
+            # a patient reaches their own record only. Only direct org
+            # grants are checked -- no trust expansion, no admin powers, no
+            # mapping curation access. This is the one place an analyst
+            # grant reaches a patient list.
             demo_org_ids = list(
                 active_grants.filter(
+                    role__in=PROFESSIONAL_ROLES,
                     org__isnull=False,
                     org__allows_patient_signup=True,
                 ).values_list('org_id', flat=True)
@@ -1667,9 +1668,9 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
     def _withholds_identifiers(self, request) -> bool:
         """A session reader with no curation access sees no demographics (#2460).
 
-        The demo-org browse lists sample patients to an analyst or a
-        patient-role grant (#1392), neither of which may read a patient's
-        data: the list and the CSV export carry their rows de-identified.
+        The demo-org browse lists sample patients to an analyst (#1392), who
+        may not read a patient's data: the list and the CSV export carry
+        their rows de-identified.
         Machine credentials and org-scoped tokens are not readers here.
         """
         if is_service_token(request) or get_request_org(request) is not None:

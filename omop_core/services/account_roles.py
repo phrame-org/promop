@@ -69,10 +69,10 @@ def other_roles_by_person(viewer, person_ids) -> dict:
     grants = GroupAccess.objects.filter(
         identity_id__in=person_by_identity, role__in=PROFESSIONAL_ROLES,
     ).filter(Q(expires_at__isnull=True) | Q(expires_at__gt=timezone.now()))
-    # A grant at a public demo org is not a role somebody was given: every
-    # self-signup there gets ``doctor`` (or, before #2416, ``analyst``) to
-    # browse the sample patients, with a record of its own, so counting it
-    # would mark every such record.
+    # A grant at a public demo org is not a role somebody was given: until
+    # public sign-up was limited to the patient role, every self-signup there
+    # got ``doctor`` (or, before #2416, ``analyst``) with a record of its own,
+    # so counting it would mark every such record.
     if is_staff:
         grants = grants.filter(
             Q(org__is_active=True, org__allows_patient_signup=False)

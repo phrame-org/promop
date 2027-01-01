@@ -167,8 +167,9 @@ def get_admin_access_paths(user):
         if grant.role == 'org_admin':
             paths.append({'org': grant.org, 'source': 'org_grant',
                           'expires_at': grant.expires_at})
-        # A self-signup grant at a public demo org is a sandbox credential:
-        # no other org inherits an admin from it (#2416).
+        # A professional grant at a public demo org is a sandbox credential
+        # (sign-up used to hand out 'doctor' there): no other org inherits an
+        # admin from it (#2416).
         if grant.role in CURATION_ROLES and not grant.org.allows_patient_signup:
             trust_expanding[grant.org_id] = grant
     for trust in OrgTrust.objects.filter(
@@ -183,12 +184,11 @@ def get_admin_access_paths(user):
         })
     # A domain trust makes a verified address at the domain an admin of the
     # granting org, for an account with a curation-role grant anywhere (the
-    # address is the credential here, so a demo-org signup counts -- that is
-    # the #1454 path) or with no grant at all (a federated login, or a
-    # trusted-domain self-signup once verified, which #1454 promotes to
-    # doctor). An account whose grants are all patient or analyst gets
-    # nothing from it: neither role reads patients, and a domain is not a
-    # reason to start (#2416). "No grant" means never held one: an analyst
+    # address is the credential here, so one at a demo org counts) or with no
+    # grant at all (a federated login). An account whose grants are all
+    # patient or analyst gets nothing from it: neither role reads patients,
+    # and a domain is not a reason to start (#2416). That includes every
+    # self-signup, which is a patient. "No grant" means never held one: an analyst
     # grant that expired or was revoked must not turn into admin authority.
     # Verified only -- see get_accessible_orgs.
     domain = getattr(user, 'verified_email_domain', '')

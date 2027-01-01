@@ -15742,11 +15742,11 @@ class OrgPatientSignupTest(TestCase):
         self.assertFalse(identity.is_staff)
         self.assertFalse(identity.is_superuser)
         self.assertTrue(PatientUser.objects.filter(identity=identity).exists())
-        self.assertTrue(
-            GroupAccess.objects.filter(
-                identity=identity, org=self.org, role='doctor',
-                pending_email_verification=True,
-            ).exists()
+        # A public demo org gives the patient role like any other (never doctor).
+        self.assertEqual(
+            list(GroupAccess.objects.filter(identity=identity)
+                 .values_list('org_id', 'role', 'pending_email_verification')),
+            [(self.org.id, 'patient', True)],
         )
 
     def _private_org_with_patients(self):
@@ -15761,10 +15761,9 @@ class OrgPatientSignupTest(TestCase):
             )
         return private_org
 
-    def test_signup_trusted_domain_gets_doctor_role_once_the_email_is_verified(self):
-        """#1454 + email verification: a trusted domain earns doctor (the role that
-        reads the trusting org's patients, since an analyst reads none -- #2416),
-        but only for an address the account has proved it owns."""
+    def test_signup_at_a_trusted_domain_stays_a_patient_once_the_email_is_verified(self):
+        """Public sign-up creates patients only: proving an address at a domain
+        the org trusts does not raise the role or open the org's patients."""
         import re
         from django.core import mail
         from omop_core.models import OrgTrust
@@ -15804,22 +15803,50 @@ class OrgPatientSignupTest(TestCase):
         verified = APIClient().post('/api/v1/auth/verify-email/', {'token': token})
         self.assertEqual(verified.status_code, 200)
 
-        self.assertEqual(roles(), ['doctor'])
+        self.assertEqual(roles(), ['patient'])
+        self.assertFalse(GroupAccess.objects.filter(
+            identity=identity, pending_email_verification=True).exists())
         # Re-authenticate with a fresh identity — force_authenticate caches the
         # model instance, so the stale one still has email_verified_at=None.
         identity.refresh_from_db()
         client.force_authenticate(user=identity)
         user = client.get('/api/v1/user/').data['user']
-        self.assertFalse(user['is_patient'])
+        self.assertTrue(user['is_patient'])
+        self.assertFalse(user['is_org_admin'])
         self.assertTrue(user['email_verified'])
-        self.assertEqual(client.get('/api/v1/patient-records/77801/').status_code, 200)
+        self.assertEqual(client.get('/api/v1/patient-records/77801/').status_code, 404)
 
-    def test_verification_after_a_doctor_invitation_drops_the_pending_row(self):
-        """Signup at a trusted-domain org, accept a doctor invitation there, then
-        follow the verification link: the pending patient row has nothing to
-        become (the doctor row exists), so it is dropped, not duplicated (#2416)."""
+    def test_password_reset_does_not_raise_a_trusted_domain_signup(self):
+        """The other way to prove the address, with the same outcome."""
+        from django.contrib.auth.tokens import default_token_generator
+        from django.utils.encoding import force_bytes
+        from django.utils.http import urlsafe_base64_encode
         from omop_core.models import OrgTrust
-        from patient_portal.api.email_verification import promote_trusted_domain_grants
+        private_org = self._private_org_with_patients()
+        OrgTrust.objects.create(granting_org=private_org, trusted_domain='private-clinic.com')
+        resp = APIClient().post('/api/v1/orgs/private-clinic/patient-signup/', {
+            'email': 'reset@private-clinic.com', 'password': 'Str0ng!Pass99',
+        })
+        self.assertEqual(resp.status_code, 201)
+        identity = Identity.objects.get(email='reset@private-clinic.com')
+        resp = APIClient().post('/api/v1/auth/reset-password/', {
+            'uid': urlsafe_base64_encode(force_bytes(identity.pk)),
+            'token': default_token_generator.make_token(identity),
+            'new_password': 'An0ther!Pass77',
+        })
+        self.assertEqual(resp.status_code, 200, resp.data)
+        identity.refresh_from_db()
+        self.assertTrue(identity.has_verified_email)
+        self.assertEqual(
+            list(GroupAccess.objects.filter(identity=identity).values_list('role', flat=True)),
+            ['patient'],
+        )
+
+    def test_a_doctor_invitation_adds_its_role_beside_the_signup_one(self):
+        """Signup at a trusted-domain org, then accept a doctor invitation
+        there: the professional role comes from the invitation, and the
+        signup's own row stays 'patient' with its gate cleared (#2416)."""
+        from omop_core.models import OrgTrust
         private_org = self._private_org_with_patients()
         OrgTrust.objects.create(granting_org=private_org, trusted_domain='private-clinic.com')
         resp = APIClient().post('/api/v1/orgs/private-clinic/patient-signup/', {
@@ -15838,12 +15865,10 @@ class OrgPatientSignupTest(TestCase):
         identity.refresh_from_db()
         self.assertTrue(identity.has_verified_email)
         self.assertEqual(
-            list(GroupAccess.objects.filter(identity=identity, org=private_org).values_list('role', flat=True)),
-            ['doctor'],
+            set(GroupAccess.objects.filter(identity=identity, org=private_org).values_list('role', flat=True)),
+            {'patient', 'doctor'},
         )
         self.assertFalse(GroupAccess.objects.filter(identity=identity, pending_email_verification=True).exists())
-        # A later promotion (the signup's own link, a password reset) is a no-op.
-        self.assertEqual(promote_trusted_domain_grants(identity), 0)
 
     def test_signup_invitation_only_gets_patient_role(self):
         """An invitation alone does not make a self-signup an analyst.
@@ -15877,36 +15902,53 @@ class OrgPatientSignupTest(TestCase):
             client.get('/api/v1/patient-records/77801/').status_code, 404,
         )
 
-    def test_demo_signup_user_sees_all_org_patients(self):
-        """User who signs up to a public demo org can see all org patients."""
-        # Create an existing patient in the demo org
-        person_existing = Person.objects.create(person_id=77701)
-        existing_record = PatientRecord.objects.create(
-            person=person_existing, organization=self.org,
+    def test_demo_signup_reaches_only_its_own_record(self):
+        """Signing up at a public demo org opens nobody else's record: not in
+        either list, not by id, not in the clinical rows, not in the export,
+        and not to write, before or after the address is verified."""
+        import csv
+        import io
+        from patient_portal.models import PatientUser
+        other = PatientRecord.objects.create(
+            person=Person.objects.create(person_id=77701), organization=self.org,
         )
-
-        # Sign up a new user
-        client = APIClient()
-        resp = client.post('/api/v1/orgs/signup-org/patient-signup/', {
+        resp = APIClient().post('/api/v1/orgs/signup-org/patient-signup/', {
             'email': 'demo-viewer@test.com',
             'password': 'Str0ng!Pass99',
             'given_name': 'Demo',
             'family_name': 'Viewer',
         })
         self.assertEqual(resp.status_code, 201)
-
-        # The signed-up user should see both their own record and existing ones
         identity = Identity.objects.get(email='demo-viewer@test.com')
-        client.force_authenticate(user=identity)
-        list_resp = client.get('/api/patient-info/')
-        self.assertEqual(list_resp.status_code, 200)
-        results = (
-            list_resp.data.get('results', list_resp.data)
-            if isinstance(list_resp.data, dict) else list_resp.data
-        )
-        visible_ids = {r['id'] for r in results}
-        self.assertIn(existing_record.id, visible_ids)
-        self.assertGreaterEqual(len(visible_ids), 2)
+        own = PatientUser.objects.get(identity=identity).person_id
+        client = APIClient()
+
+        def check():
+            client.force_authenticate(user=identity)
+            for prefix in ('/api/patient-info/', '/api/v1/patient-records/'):
+                listed = client.get(prefix)
+                self.assertEqual(listed.status_code, 200)
+                rows = listed.data['results'] if isinstance(listed.data, dict) else listed.data
+                self.assertEqual([r['person_id'] for r in rows], [own], prefix)
+                self.assertEqual(client.get(f'{prefix}{own}/').status_code, 200, prefix)
+                self.assertEqual(client.get(f'{prefix}{other.person_id}/').status_code, 404, prefix)
+            self.assertIn(client.patch(f'/api/v1/patient-records/{other.person_id}/',
+                                       {'city': 'X'}, format='json').status_code, (403, 404, 405))
+            self.assertIn(client.get(f'/api/v1/patient-records/{other.person_id}/export-fhir/').status_code,
+                          (403, 404))
+            rows = client.get('/api/v1/measurements/', {'person_id': other.person_id}).data
+            self.assertEqual(rows['results'] if isinstance(rows, dict) else rows, [])
+            for params in ({}, {'person_ids': f'{own},{other.person_id}'}):
+                export = client.get('/api/v1/patient-records/export-csv/', params)
+                self.assertEqual(export.status_code, 200)
+                self.assertEqual(
+                    [r['person_id'] for r in csv.DictReader(io.StringIO(export.content.decode('utf-8')))],
+                    [str(own)], params)
+
+        check()
+        identity.mark_email_verified()
+        identity.refresh_from_db()
+        check()
 
     def test_patient_only_signup_gets_patient_role_and_own_record_only(self):
         from patient_portal.models import PatientUser
@@ -15945,7 +15987,7 @@ class OrgPatientSignupTest(TestCase):
         self.assertEqual(client.get(f'/api/patient-info/{other.id}/').status_code, 404)
 
     def test_patient_only_signup_stays_patient_after_email_verification(self):
-        from patient_portal.api.email_verification import promote_trusted_domain_grants
+        from patient_portal.api.email_verification import make_verification_link
         org = Organization.objects.create(
             name='Real Org', slug='real-org', allows_patient_only_signup=True,
         )
@@ -15953,11 +15995,13 @@ class OrgPatientSignupTest(TestCase):
             'email': 'verify-me@test.com', 'password': 'Str0ng!Pass99',
         })
         identity = Identity.objects.get(email='verify-me@test.com')
-        self.assertEqual(promote_trusted_domain_grants(identity), 0)
-        self.assertTrue(GroupAccess.objects.filter(
-            identity=identity, org=org, role='patient').exists())
+        token = make_verification_link(identity).split('token=')[1]
+        self.assertEqual(APIClient().post('/api/v1/auth/verify-email/', {'token': token}).status_code, 200)
+        self.assertEqual(
+            list(GroupAccess.objects.filter(identity=identity).values_list('org_id', 'role')),
+            [(org.id, 'patient')])
 
-    def test_patient_only_flag_wins_over_demo_flag_at_signup(self):
+    def test_both_signup_flags_still_give_the_patient_role(self):
         # The serializer refuses both together; a row set directly still
         # gets 'patient'.
         Organization.objects.create(
@@ -16271,8 +16315,9 @@ class SelfSignupEmailTrustTest(TestCase):
         self.assertFalse(user['email_verified'])
         self.assertNotIn('private-clinic', {a['org_slug'] for a in user['org_accesses']})
 
-    def test_verified_address_at_a_trusted_domain_is_trusted(self):
-        """The legitimate user is not locked out: the link restores the trust."""
+    def test_verifying_a_trusted_domain_address_opens_no_patients(self):
+        """A self-signup is a patient, so a proved address at a trusted domain
+        does not make it an admin of the trusting org either."""
         from omop_core.models import OrgTrust
         OrgTrust.objects.create(granting_org=self.private, trusted_domain='trusted.org')
         _, _ = self._signup('real@trusted.org')
@@ -16285,7 +16330,8 @@ class SelfSignupEmailTrustTest(TestCase):
         # Refresh identity after verification changed the DB.
         identity.refresh_from_db()
         client.force_authenticate(identity)
-        self.assertEqual(self._reads_private_patient(client), 200)
+        self.assertEqual(self._reads_private_patient(client), 404)
+        self.assertFalse(client.get('/api/v1/user/').data['user']['is_org_admin'])
 
     def test_invitation_acceptance_and_federated_logins_count_as_verified(self):
         local = Identity.objects.create_user(email='typed@trusted.org', password=self.PASSWORD)
@@ -16788,6 +16834,37 @@ class OrganizationSerializerTest(TestCase):
         self.assertEqual(resp.status_code, 200)
         self.org.refresh_from_db()
         self.assertTrue(self.org.allows_patient_signup)
+
+    def test_only_staff_turn_public_demo_access_on(self):
+        admin = _make_user('ser-admin@test.com')
+        GroupAccess.objects.create(identity=admin, org=self.org, role='org_admin')
+        self.client.force_authenticate(user=admin)
+        for prefix in ('/api/orgs/', '/api/v1/orgs/'):
+            for body in ({'allows_patient_signup': True},
+                         {'allows_patient_signup': True, 'allows_patient_only_signup': False}):
+                resp = self.client.patch(f'{prefix}ser-org/', body, format='json')
+                self.assertEqual(resp.status_code, 403, (prefix, resp.data))
+        self.org.refresh_from_db()
+        self.assertFalse(self.org.allows_patient_signup)
+        # The patient-only setting stays the org admin's own.
+        resp = self.client.patch('/api/orgs/ser-org/', {'allows_patient_only_signup': True}, format='json')
+        self.assertEqual(resp.status_code, 200, resp.data)
+
+    def test_an_org_admin_may_turn_public_demo_access_off(self):
+        Organization.objects.filter(pk=self.org.pk).update(allows_patient_signup=True)
+        admin = _make_user('ser-admin@test.com')
+        GroupAccess.objects.create(identity=admin, org=self.org, role='org_admin')
+        self.client.force_authenticate(user=admin)
+        # Saving the org while it is on turns nothing on.
+        resp = self.client.patch('/api/orgs/ser-org/',
+                                 {'name': 'Renamed', 'allows_patient_signup': True}, format='json')
+        self.assertEqual(resp.status_code, 200, resp.data)
+        resp = self.client.patch('/api/orgs/ser-org/', {'allows_patient_signup': False}, format='json')
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.org.refresh_from_db()
+        self.assertFalse(self.org.allows_patient_signup)
+        resp = self.client.patch('/api/orgs/ser-org/', {'allows_patient_signup': True}, format='json')
+        self.assertEqual(resp.status_code, 403)
 
     def test_clinical_unit_system_defaults_and_is_patchable(self):
         response = self.client.get('/api/orgs/ser-org/')
@@ -35363,17 +35440,17 @@ class AnalystRoleScopeTest(TestCase):
         row = next(r for r in self._rows(self.client.get('/api/v1/patient-records/')) if r['person_id'] == 9952)
         self.assertEqual(row['patient_name'], 'Sam Sample')
         self.assertNotIn('demographics_redacted', row)
-        self.assertEqual(row['age'], 56)
+        self.assertEqual(row['age'], timezone.localdate().year - 1970)  # born on 1 January
         self.client.force_authenticate(user=self.analyst)
         resp = self.client.get('/api/v1/patient-records/export-csv/',
                                {'person_ids': str(self.person.person_id)})
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertEqual(list(_csv.DictReader(io.StringIO(resp.content.decode('utf-8')))), [])
 
-    def test_a_patient_at_a_public_demo_org_keeps_only_their_own_demographics(self):
-        """The other reader without curation access: a patient-role grant at
-        the demo org browses the sample patients de-identified, while their
-        own row keeps its name in the list and the export (#2460)."""
+    def test_a_patient_at_a_public_demo_org_sees_only_their_own_row(self):
+        """A patient-role grant at the demo org is what public sign-up gives to
+        anyone, so it lists and exports the patient's own record alone, with
+        its demographics, and none of the sample patients."""
         demo_org = Organization.objects.create(
             name='Public Demo', slug='public-demo', allows_patient_signup=True,
         )
@@ -35387,11 +35464,9 @@ class AnalystRoleScopeTest(TestCase):
         self.client.force_authenticate(user=patient)
         rows = {r['person_id']: r for r in
                 self.client.get('/api/v1/patient-records/', {'page': 1, 'page_size': 10}).data['results']}
-        self.assertEqual(set(rows), {9954, 9955})
+        self.assertEqual(set(rows), {9954})
         self.assertEqual(rows[9954]['patient_name'], 'Pat Portal')
         self.assertNotIn('demographics_redacted', rows[9954])
-        self.assertIsNone(rows[9955]['patient_name'])
-        self.assertTrue(rows[9955]['demographics_redacted'])
         self.assertEqual([r['person_id'] for r in self._rows(self.client.get('/api/v1/patient-records/', {'search': 'Pat'}))],
                          [9954])
         self.assertEqual(self._rows(self.client.get('/api/v1/patient-records/', {'search': 'Sam'})), [])
@@ -35399,9 +35474,8 @@ class AnalystRoleScopeTest(TestCase):
         import io
         exported = {r['person_id']: r for r in _csv.DictReader(io.StringIO(
             self.client.get('/api/v1/patient-records/export-csv/').content.decode('utf-8')))}
+        self.assertEqual(set(exported), {'9954'})
         self.assertEqual(exported['9954']['email'], 'pat@example.com')
-        self.assertEqual(exported['9955']['email'], '')
-        self.assertEqual(exported['9955']['patient_name'], '')
         self.assertTrue(
             self.client.get('/api/user/').data['user']['org_accesses'][-1]['org_allows_patient_signup'],
         )

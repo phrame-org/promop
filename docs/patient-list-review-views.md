@@ -20,8 +20,7 @@ recorded histology/myeloma subtype and receptor results.
   Contact information being recorded does not assert permission to contact the
   patient. The location and contact filters appear with these columns.
 - Organization is added once the list spans more than one organization.
-- A reader with no curation access (an analyst or a patient-role grant browsing
-  a public demo org, #2460) sees no Name column and no row link, and the
+- A reader with no curation access (an analyst browsing a public demo org, #2460) sees no Name column and no row link, and the
   server withholds every demographic column.
 
 ## Meaning of the summaries

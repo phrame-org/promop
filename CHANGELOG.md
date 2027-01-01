@@ -6,6 +6,15 @@ All notable changes to PRomop are documented here.
 
 ## [Unreleased]
 
+### Security
+
+- **Public sign-up creates patient accounts only** — signing up at an organization with public demo
+  access on gave the `doctor` role, and so did verifying an address at a trusted email domain. Both now
+  give `patient`, and verification never raises the role. A `patient` grant at a public demo
+  organization no longer lists or exports that organization's patients; professional grants there
+  still do. Existing grants are not changed: review `doctor` grants held by self-signed-up accounts.
+- **Only staff can turn on public demo access** — an organization's own admins can still turn it off.
+
 ### Changed
 
 - **AI-written wearable notes and workout tips are now opt-in, off by default** — nothing about
