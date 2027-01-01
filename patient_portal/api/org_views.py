@@ -590,13 +590,10 @@ def confirm_invitation(request):
         grant = grants[0]
 
         # The token proved the address, so the invitee's own signup rows no
-        # longer wait on verification: a trusted-domain signup is promoted (or,
-        # now that the invited role exists beside it, dropped -- #2416), and
-        # any remaining gate is cleared, as verify_email does.
-        from patient_portal.api.email_verification import promote_trusted_domain_grants
+        # longer wait on verification, as in verify_email. Their role stays
+        # 'patient'; the invited role is the row added above.
         for target in grant_targets:
             if target.has_verified_email:
-                promote_trusted_domain_grants(target)
                 GroupAccess.objects.filter(
                     identity=target, pending_email_verification=True,
                 ).update(pending_email_verification=False)
@@ -1055,33 +1052,15 @@ class OrgPatientSignupView(APIView):
                 from omop_core.services.patient_record_service import refresh_patient_record
                 refresh_patient_record(person)
 
-                # Grant access to this org.  A public demo org gives 'doctor' so
-                # the user can browse its sample patients; that depends on the
-                # org's policy, not on who the user says they are. It used to
-                # give 'analyst', but that role no longer reads any patient
-                # (#2416); accounts granted it before keep it.
-                #
-                # An org that trusts the email domain should give 'doctor' too
-                # (#1454) -- but at this moment the address is only something the
-                # user typed. So it starts as 'patient' (self-access only) and
-                # verify_email promotes it once the address is proved. Invitation-
-                # only signups stay 'patient'; the invited role is claimed with
-                # the invitation token through accept-invite.
-                #
-                # allows_patient_only_signup (a real org opened to its
-                # patients, e.g. the mobile apps) wins over the demo flag: its
-                # signups are ALWAYS 'patient'. The two flags are mutually
-                # exclusive (OrganizationSerializer refuses both), so this is
-                # only a belt-and-braces ordering. verify_email promotes only
-                # trusted-domain grants, so it never touches this role.
-                if org.allows_patient_only_signup:
-                    signup_role = 'patient'
-                else:
-                    signup_role = 'doctor' if org.allows_patient_signup else 'patient'
+                # Public sign-up creates patients and nothing else, whatever
+                # opened the org to it: a sign-up flag, an email domain trust
+                # or an invitation. The account reaches its own record only.
+                # Every professional role is given by somebody: an invitation
+                # claimed with its token, or a grant from an org admin.
                 GroupAccess.objects.get_or_create(
                     identity=identity,
                     org=org,
-                    role=signup_role,
+                    role='patient',
                     defaults={'pending_email_verification': True},
                 )
         except Exception:

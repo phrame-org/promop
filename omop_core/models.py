@@ -79,6 +79,8 @@ class Organization(models.Model):
                   "available for analysis in PRism Analytics to any signed-up user. "
                   "Does not grant access to individual patient records in PRomop.",
     )
+    # The public demo setting. Sign-up creates only the 'patient' role, here as
+    # everywhere; the demo's sample patients are listed to professional grants.
     allows_patient_signup = models.BooleanField(
         default=False,
         help_text="When true, patients may self-register via the org's public page.",

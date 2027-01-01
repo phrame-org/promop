@@ -99,40 +99,6 @@ def send_verification_email(identity, own_app: bool = False) -> bool:
         return False
 
 
-def promote_trusted_domain_grants(identity) -> int:
-    """Give a newly verified account what its signup was holding back.
-
-    Signing up at a private organization that trusts the email domain records a
-    self-access ('patient') grant, because at that moment the address is only a
-    claim. Once it is proved, that grant becomes 'doctor' -- what a trusted
-    domain signup is meant to receive: the trusting org's patients (#1454). It
-    was 'analyst' until that role stopped reading patients (#2416); grants
-    promoted earlier are left as they are. Returns the number promoted.
-    """
-    from omop_core.models import GroupAccess, OrgTrust
-    domain = identity.verified_email_domain
-    if not domain:
-        return 0
-    trusting = list(OrgTrust.objects.filter(
-        trusted_domain__iexact=domain, granting_org__is_active=True,
-    ).values_list('granting_org_id', flat=True))
-    pending = GroupAccess.objects.filter(
-        identity=identity, role='patient', pending_email_verification=True,
-        org_id__in=trusting,
-    )
-    # Roles are one row each (#2416). Where the account already holds a
-    # doctor row at the org -- it accepted a doctor invitation before
-    # following the link -- the pending row has nothing to become, so it is
-    # dropped rather than updated into a duplicate.
-    already_doctor = set(GroupAccess.objects.filter(
-        identity=identity, role='doctor', org_id__in=trusting,
-    ).values_list('org_id', flat=True))
-    pending.filter(org_id__in=already_doctor).delete()
-    return pending.exclude(org_id__in=already_doctor).update(
-        role='doctor', pending_email_verification=False,
-    )
-
-
 @csrf_exempt
 @api_view(['POST'])
 @authentication_classes([])
@@ -156,9 +122,8 @@ def verify_email(request):
             if (identity.email or '').lower() != payload.get('email'):
                 return invalid
             identity.mark_email_verified()
-            promote_trusted_domain_grants(identity)
-            # Clear the verification gate on any remaining grants (public-org
-            # signups that promote_trusted_domain_grants does not cover).
+            # Clear the verification gate. The role is left as it is: proving
+            # an address never makes a self-signup more than a patient.
             from omop_core.models import GroupAccess
             GroupAccess.objects.filter(
                 identity=identity, pending_email_verification=True,

@@ -543,10 +543,14 @@ export default function OrgDetail({ slug, isStaff, onBack }: OrgDetailProps) {
             <input
               type="checkbox"
               checked={allowsPatientSignup}
+              // Only staff turn it on (the server refuses anyone else); an
+              // org admin may turn it off.
+              disabled={!isStaff && !allowsPatientSignup}
               onChange={(e) => handlePatientSignupToggle(e.target.checked)}
               className="h-4 w-4 rounded border-gray-300 text-blue-600"
             />
             <span className="text-sm text-gray-700">Allow public demo access</span>
+            {!isStaff && <span className="text-xs text-gray-500">Only staff can turn this on.</span>}
           </label>
           <label className="flex items-center gap-2 cursor-pointer">
             <input

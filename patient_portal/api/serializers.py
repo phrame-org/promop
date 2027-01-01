@@ -1,6 +1,7 @@
 from typing import Any
 
 from rest_framework import serializers
+from rest_framework.exceptions import PermissionDenied
 
 from .public_errors import public_errors
 from patient_portal.models import Identity, PatientConsent, PatientMessage
@@ -164,9 +165,9 @@ class UserSerializer(serializers.ModelSerializer):
                 'org_name': org.name, 'org_slug': org.slug, 'role': grant.role,
                 'expires_at': grant.expires_at, 'access_via': ['explicit_grant'],
                 'group_name': grant.group.name if grant.group_id else None,
-                # A public demo org lists its patients to any grant there,
-                # an analyst's included (#1392, #2416); the UI opens the
-                # patient list for such a grant.
+                # A public demo org lists its patients to any professional
+                # grant there, an analyst's included (#1392, #2416); the UI
+                # opens the patient list for such a grant.
                 'org_allows_patient_signup': org.allows_patient_signup,
             })
         if obj.has_verified_email:
@@ -219,8 +220,8 @@ class OrganizationSerializer(serializers.ModelSerializer):
         read_only_fields = ['id', 'created_at']
 
     def validate(self, attrs):
-        # A public demo org gives every signup the doctor role; the
-        # patient-only setting must never share an org with it.
+        # A public demo org lists its patients to every professional grant
+        # there; a real org open to its patients must never be one.
         demo = attrs.get('allows_patient_signup',
                          getattr(self.instance, 'allows_patient_signup', False))
         only = attrs.get('allows_patient_only_signup',
@@ -229,6 +230,14 @@ class OrganizationSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 'Public demo access and patient-only sign-up cannot both be on.'
             )
+        # Turning a demo on lists the org's patients to every professional
+        # grant there and opens it to sign-up, so it is staff's to decide, not
+        # the org's own admins'. They may turn it off, and may save the org
+        # while it is on. No request means no known caller: refused.
+        if demo and not getattr(self.instance, 'allows_patient_signup', False):
+            user = getattr(self.context.get('request'), 'user', None)
+            if not getattr(user, 'is_staff', False):
+                raise PermissionDenied('Only staff can turn on public demo access.')
         return attrs
 
 
@@ -1708,7 +1717,6 @@ class FieldConceptMappingSerializer(serializers.ModelSerializer):
         request = self.context.get('request')
         user = getattr(request, 'user', None)
         if request is not None and not (getattr(user, 'is_staff', False) or has_org_admin_access(user)):
-            from rest_framework.exceptions import PermissionDenied
             raise PermissionDenied(
                 'Only org admins and staff can change which Disease Categories a field belongs to.')
         return _clean_field_diseases(value)
