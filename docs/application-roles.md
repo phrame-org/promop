@@ -198,7 +198,9 @@ Both trust types intentionally grant **org_admin** authority in the
 - If Hospital A trusts an email domain, a verified matching address receives
   org-admin access to A when it holds an active `org_admin` or `doctor` grant
   anywhere, or has never held a grant (a federated login). A self-signup
-  holds a patient grant, so it receives nothing. An address whose grants are all analyst or patient, expired or revoked, receives nothing.
+  holds a patient grant, so it receives nothing. Removing a grant deletes its
+  row, so `Identity.has_held_role` records that the account held one; it is never
+  cleared. An address whose grants are all analyst or patient, expired or revoked, receives nothing.
 
 Trusts do not confer staff or superuser status. Inheritance is one hop; it does
 not recursively expand through a chain of trusts. Existing patient-only

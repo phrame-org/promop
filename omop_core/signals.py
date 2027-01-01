@@ -23,11 +23,12 @@ import threading
 from contextlib import contextmanager
 
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.db.models.signals import post_init, post_save, post_delete, pre_save
 from django.dispatch import receiver
 
 from .models import (
-    ConditionOccurrence, DrugExposure, FieldConceptMapping, Measurement,
+    ConditionOccurrence, DrugExposure, FieldConceptMapping, GroupAccess, Measurement,
     Observation, ProcedureOccurrence,
     PersonLanguageSkill, SourceCodeConceptMapping,
 )
@@ -258,3 +259,16 @@ def source_code_mapping_saved(sender, instance, **kwargs):
     """
     from omop_core.services.provisional_sweep import mapping_saved
     mapping_saved(sender, instance, **kwargs)
+
+
+@receiver(post_save, sender=GroupAccess)
+@receiver(post_delete, sender=GroupAccess)
+def remember_role_was_held(sender, instance, **kwargs):
+    """Record on the account that it has held a role, which outlives the row.
+
+    Also on delete: a row written by the previous release during a deploy, or
+    by ``bulk_create``, was not recorded when it was made.
+    """
+    get_user_model().objects.filter(
+        pk=instance.identity_id, has_held_role=False,
+    ).update(has_held_role=True)

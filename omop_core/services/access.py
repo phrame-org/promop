@@ -1,3 +1,4 @@
+from django.contrib.auth import get_user_model
 from django.db.models import Q, QuerySet
 from django.utils import timezone
 
@@ -146,6 +147,10 @@ def get_visible_orgs(user) -> QuerySet:
     return Organization.objects.filter(id__in=all_ids)
 
 
+def _has_held_role(user) -> bool:
+    return get_user_model().objects.filter(pk=user.pk, has_held_role=True).exists()
+
+
 def get_admin_access_paths(user):
     """Explain each explicit or trust-derived organization-admin grant.
 
@@ -188,12 +193,14 @@ def get_admin_access_paths(user):
     # grant at all (a federated login). An account whose grants are all
     # patient or analyst gets nothing from it: neither role reads patients,
     # and a domain is not a reason to start (#2416). That includes every
-    # self-signup, which is a patient. "No grant" means never held one: an analyst
+    # self-signup, which is a patient. "No grant" means never held one: a
     # grant that expired or was revoked must not turn into admin authority.
+    # Revoking deletes the row, so that is read from Identity.has_held_role,
+    # and from the database: the caller's copy may predate the grant.
     # Verified only -- see get_accessible_orgs.
     domain = getattr(user, 'verified_email_domain', '')
     curation_grant = any(grant.role in CURATION_ROLES for grant in active)
-    if domain and (curation_grant or not held):
+    if domain and (curation_grant or not (held or _has_held_role(user))):
         for trust in OrgTrust.objects.filter(
             trusted_domain__iexact=domain, granting_org__is_active=True,
         ).select_related('granting_org').order_by('id'):
