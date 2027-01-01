@@ -75,8 +75,8 @@ If a claim does not hold, that is a vulnerability report. Send it.
 
 ## Independent assessment
 
-PRomop has not yet had an independent penetration test. One is planned once the CancerBot
-deployment on PRomop is ready. PRomop holds no security certification today.
+PRomop has not yet had an independent penetration test. One is planned. PRomop holds no
+security certification today.
 
 The findings of an August 2026 security audit, and their remediation status, are in
 [docs/promop-security-soc2-remediation-plan.md](docs/promop-security-soc2-remediation-plan.md).
