@@ -23,10 +23,20 @@ def _tracked(update_fields):
     return update_fields is None or bool(_TRACKED & set(update_fields))
 
 
+def mapping_loaded(sender, instance, **kwargs):
+    """Note the proposer the row was loaded with, without reading a deferred column."""
+    instance._proposer_loaded = instance.__dict__.get('proposed_by_id')
+
+
+def _nobody_proposed(instance):
+    """Most saves are imports and machine runs on rows no person proposed: no queries for those."""
+    return instance.proposed_by_id is None and getattr(instance, '_proposer_loaded', None) is None
+
+
 def mapping_pre_save(sender, instance, update_fields=None, raw=False, **kwargs):
     """Remember what the mapping said before this save."""
     instance._proposal_before = None
-    if raw or not instance.pk or not _tracked(update_fields):
+    if raw or not instance.pk or not _tracked(update_fields) or _nobody_proposed(instance):
         return
     instance._proposal_before = sender.objects.filter(pk=instance.pk).values(
         'status', 'target_concept_id', 'proposed_by_id').first()
@@ -35,6 +45,9 @@ def mapping_pre_save(sender, instance, update_fields=None, raw=False, **kwargs):
 def mapping_saved(sender, instance, created=False, update_fields=None, raw=False, **kwargs):
     if raw or not _tracked(update_fields):
         return
+    if _nobody_proposed(instance):
+        return
+    instance._proposer_loaded = instance.proposed_by_id
     before = None if created else getattr(instance, '_proposal_before', None)
     after = {
         'status': instance.status,

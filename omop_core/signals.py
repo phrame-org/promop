@@ -260,6 +260,12 @@ def source_code_mapping_saved(sender, instance, **kwargs):
     mapping_saved(sender, instance, **kwargs)
 
 
+@receiver(post_init, sender=SourceCodeConceptMapping)
+def source_code_mapping_proposal_loaded(sender, instance, **kwargs):
+    from omop_core.services.work_tracking import mapping_loaded
+    mapping_loaded(sender, instance, **kwargs)
+
+
 @receiver(pre_save, sender=SourceCodeConceptMapping)
 def source_code_mapping_proposal_pre_save(sender, instance, **kwargs):
     """Remember the proposal on the row, for the history ProMap's Work Tracking reads."""
