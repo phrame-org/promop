@@ -149,6 +149,25 @@ describe("OrgDetail — Settings", () => {
     });
   });
 
+  it("does not let an org admin turn public demo access on", async () => {
+    setupMocks({ allows_patient_signup: false });
+    renderOrgDetail({ isStaff: false });
+    await screen.findByText("Acme Clinic");
+    expect(screen.getByLabelText(/Allow public demo access/)).toBeDisabled();
+    expect(screen.getByText("Only staff can turn this on.")).toBeInTheDocument();
+  });
+
+  it("lets an org admin turn public demo access off", async () => {
+    setupMocks({ allows_patient_signup: true });
+    renderOrgDetail({ isStaff: false });
+    await screen.findByText("Acme Clinic");
+    fireEvent.click(screen.getByLabelText(/Allow public demo access/));
+    await waitFor(() => {
+      expect(mockPatch).toHaveBeenCalledWith("/orgs/acme/", { allows_patient_signup: false });
+    });
+    expect(screen.getByLabelText(/Allow public demo access/)).toBeDisabled();
+  });
+
   it("renders the patient-only sign-up toggle", async () => {
     setupMocks({ allows_patient_only_signup: true });
     renderOrgDetail();

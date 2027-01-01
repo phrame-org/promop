@@ -763,7 +763,7 @@ row removes that role. The helpers in `omop_core/services/access.py` and
 |---|---|
 | `org_admin` (a grant, or an admin path through an org or domain trust) | everything for its orgs: writes and approves mappings, administers access, uploads |
 | `doctor` | patients, read and write (`can_access_patient`, `can_write_patient`, `get_visible_orgs`, `has_curation_access`), and **every mapping page read-only** (`has_mapping_read_access`, `_can_view_mappings`): the hub, Code Mapping, field mappings, therapy and disease-category reference, relevance signals, source systems |
-| `analyst` | every mapping page, **and writing them** (`has_mapping_write_access`, `_can_manage_mappings`): creating, editing, proposing and uploading code and field mappings and synonyms, adding and reordering a field's answers and proposing their concepts, Suggest, Lock, Done, priority, axis variants, LOINC axes, SNOMED attributes, concept minting, source-system facility review, rejecting relevance signals -- and PRism analytics, a separate app that shares the identity table. **No individual patient's data**: the patient list is empty, a detail is 404, clinical rows and a patient's source codes are out of reach, aggregated org stats show no org (#2398, #2416). The one exception is a public demo org (`allows_patient_signup`) the grant sits at: its sample patients are listed and CSV-exported to every grant there, whatever the role, a patient's included (#1392), but de-identified for a reader without curation access -- names, age and location withheld on the server as if each patient had opted in (`withhold_identifiers`, #2460) -- and the detail stays 404 as it does for a patient there; the UI shows such a reader no Name column and no row link. |
+| `analyst` | every mapping page, **and writing them** (`has_mapping_write_access`, `_can_manage_mappings`): creating, editing, proposing and uploading code and field mappings and synonyms, adding and reordering a field's answers and proposing their concepts, Suggest, Lock, Done, priority, axis variants, LOINC axes, SNOMED attributes, concept minting, source-system facility review, rejecting relevance signals -- and PRism analytics, a separate app that shares the identity table. **No individual patient's data**: the patient list is empty, a detail is 404, clinical rows and a patient's source codes are out of reach, aggregated org stats show no org (#2398, #2416). The one exception is a public demo org (`allows_patient_signup`) the grant sits at: its sample patients are listed and CSV-exported to every professional grant there, an analyst's included (#1392) but never a patient's, which public sign-up gives to anyone; they are de-identified for a reader without curation access -- names, age and location withheld on the server as if each patient had opted in (`withhold_identifiers`, #2460) -- and the detail stays 404; the UI shows such a reader no Name column and no row link. |
 | `patient` | their own record; never another patient's (see `PatientRecordIsolationTest`) |
 
 So a doctor sees every mapping but creates or changes one only when also
@@ -775,15 +775,18 @@ Code Mapping and hides the patient pages. Therapy and disease-category
 reference writes stay org_admin-only (`_require_mapping_admin`), as before.
 A trust of either kind makes a `doctor` or `org_admin` at the trusted
 org or domain an admin of the granting org, and still does so for a verified
-account that has never held a grant (a federated login, or a trusted-domain
-self-signup once verified); it gives an account whose grants are all `analyst`
+account that has never held a grant (a federated login); it gives an account whose grants are all `analyst`
 or `patient`, or have expired or been revoked, nothing. A grant at a public demo
 org (`allows_patient_signup`) is a sandbox credential that expands no
 **organization** trust; a **domain** trust is about the verified address and
-still applies to it (`get_admin_access_paths`). A self-signup at a public demo org, and a verified
-trusted-domain self-signup (#1454), are granted `doctor` rather than the former
-`analyst`, because that signup exists to browse patients; grants made before
-#2416 are left as they are. Approval stays with
+still applies to it (`get_admin_access_paths`). **Public sign-up creates only the
+`patient` role**, whatever opened the org to it (`allows_patient_signup`,
+`allows_patient_only_signup`, an email domain trust, an invitation), and
+verifying the address never raises it: a professional role is always given by
+somebody, through an invitation or a grant. Sign-up gave `doctor` at a public
+demo org and, once verified, at a trusted domain until this rule; grants made
+then are left as they are. Only staff (`is_staff`) can turn `allows_patient_signup` on,
+enforced in `OrganizationSerializer`; an org admin can turn it off. Approval stays with
 staff and org_admin (`_can_approve_mappings`) for every role, and never for the
 curator who proposed that destination (see
 [the approver cannot be the proposer](#code-mapping--the-approver-cannot-be-the-proposer)). Gate a new
@@ -828,7 +831,7 @@ org admin of the organization a role is granted at (`get_access_admin_orgs`,
 the rule behind `IsStaffOrAccessAdmin`), never to a trust-derived admin, a
 doctor, an analyst, a patient, a machine credential or the de-identified
 reader, and never on a row whose demographics are withheld. A grant at a
-public demo org is not counted: every self-signup there has one. `person_id`
+public demo org is not counted: self-signups there used to be given one. `person_id`
 is set only for a record the reader can open (`accessible_person_ids`, the
 batched `can_access_patient`) and whose demographics they are shown. Neither
 adds a query per row. The rule covers these two fields only: the record

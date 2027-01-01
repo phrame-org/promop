@@ -10,7 +10,7 @@ interface OrgAccess {
   pending_role?: string;
   group_name?: string | null;
   /** The org is a public demo org: it lists its sample patients to any
-   *  grant there, an analyst's included (#1392, #2416). */
+   *  professional grant there, an analyst's included (#1392, #2416). */
   org_allows_patient_signup?: boolean;
 }
 

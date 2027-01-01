@@ -10,8 +10,10 @@ org-scoped routes, and land directly on their own patient record.
 
 ## Backend Model
 
-`Organization.allows_patient_signup` controls whether public patient self-registration is
-enabled for an org.
+`Organization.allows_patient_signup` ("Allow public demo access") opens a public demo org to
+self-registration. The org's sample patients are listed to every professional grant there,
+an analyst's included, and never to a patient grant. Only staff can turn it on
+(`OrganizationSerializer` answers anyone else 403); an org admin can turn it off.
 
 `Organization.allows_patient_only_signup` opens a real org to public self-registration
 that yields **only** the `patient` role (own record, never the org's other patients). The
@@ -46,17 +48,18 @@ GET  /api/v1/orgs/{slug}/public/
 POST /api/orgs/{slug}/invite/      role=patient
 ```
 
-The role a self-signup receives depends on why the org was offered to that visitor:
+**A self-signup always receives the `patient` role**, whichever of these opened the org to
+that visitor, and verifying the address never raises it:
 
-| Org is reachable because | `GroupAccess` role |
-|---|---|
-| `allows_patient_signup` (public demo org) | `doctor` (#2416; `analyst` before) |
-| `allows_patient_only_signup` (real org open to its own patients, e.g. the mobile apps) | `patient` only, never promoted by email verification |
-| it trusts the email domain (`OrgTrust.trusted_domain`) | `patient`, promoted to `doctor` when the address is verified (#2416; `analyst` before) |
-| a pending `OrgInvitation` only | `patient` |
+- `allows_patient_signup` (public demo org);
+- `allows_patient_only_signup` (real org open to its own patients, e.g. the mobile apps);
+- the org trusts the email domain (`OrgTrust.trusted_domain`);
+- a pending `OrgInvitation`.
 
-A public org's role comes from that org's policy. The other two depend on who the
-visitor says they are, and signup does not know that yet — see below.
+A professional role is always given by somebody: an invitation claimed with its emailed
+token, or a grant from an org admin. Staff of an organization that trusts their email domain
+are invited too. Before this rule a public demo org gave `doctor` at sign-up, and a trusted
+domain gave it on verification; accounts created then keep the grant until it is revoked.
 
 ### A typed address is a claim
 
@@ -83,8 +86,8 @@ from unverified password accounts. Other local accounts confirm through the
 banner's resend action or password reset. Existing federated accounts establish
 verification on their next login with a verified claim.
 
-Only signup grants marked `pending_email_verification` are promoted; ordinary
-patient memberships retain their role.
+A signup grant is marked `pending_email_verification`, which blocks login until the address
+is verified. Verification clears the mark and leaves the role as it is.
 
 The link is a signed value bound to the account *and* the address, valid 3 days;
 nothing is stored. A mail failure never fails a signup.

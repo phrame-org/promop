@@ -15,7 +15,7 @@ import type { User } from '@/hooks/useAuth';
  * - analyst: every mapping page, writing (create, edit, propose, Suggest,
  *   Lock, Done, priority, upload) and PRism analytics. No patient data,
  *   except the sample patients of a public demo org it holds a grant at: a
- *   demo org lists them to every grant there, whatever its role (#1392).
+ *   demo org lists them to every professional grant there (#1392).
  */
 const PATIENT_ROLES = ['org_admin', 'doctor'];
 const MAPPING_WRITE_ROLES = ['analyst'];
@@ -32,7 +32,8 @@ export function isStaffOrOrgAdmin(user: User | null | undefined): boolean {
 }
 
 /** Holds a professional grant at a public demo org, which lists its sample
- *  patients to any role (`PatientRecordViewSet.get_queryset`). */
+ *  patients to those and never to a patient grant
+ *  (`PatientRecordViewSet.get_queryset`). */
 const hasDemoOrgGrant = (user: User | null | undefined): boolean =>
   !!user?.org_accesses?.some(
     (a) => a.org_allows_patient_signup && PROFESSIONAL_ROLES.includes(a.role ?? ''),
@@ -46,7 +47,7 @@ export function canOpenPatients(user: User | null | undefined): boolean {
 }
 
 /** Reaches the patient list: anyone who opens patients, or any professional
- *  grant at a public demo org, whose list every grant there sees. A reader
+ *  grant at a public demo org, whose list they all see. A reader
  *  who cannot open patients gets the rows de-identified (#2460). */
 export function canReadPatients(user: User | null | undefined): boolean {
   return canOpenPatients(user) || hasDemoOrgGrant(user);

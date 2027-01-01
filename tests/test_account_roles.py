@@ -155,7 +155,7 @@ def test_a_grant_at_an_inactive_organization_is_not_a_role(home, elsewhere, peop
 
 
 def test_a_public_demo_orgs_signup_grant_is_not_a_role():
-    """Every self-signup at a demo org gets a record and a ``doctor`` grant
+    """Self-signups at a demo org used to get a record and a ``doctor`` grant
     to browse the samples: a sandbox credential, not somebody who works there."""
     demo = OrganizationFactory(name='Demo', slug='demo', allows_patient_signup=True)
     signup = patient(demo, 'signup@example.test', roles=['doctor', 'analyst'])
@@ -228,13 +228,11 @@ def test_an_analyst_and_a_patient_are_told_nothing(home, people):
 def test_the_de_identified_demo_listing_carries_no_marker():
     demo = OrganizationFactory(name='Demo', slug='demo', allows_patient_signup=True)
     sample = patient(demo, 'demo-doctor-patient@example.test', roles=['doctor'])
-    for role in ('analyst', 'patient'):
-        reader = account(f'demo-{role}@example.test')
-        grant(reader, demo, role)
-        response = signed_in(reader).get(LIST)
-        row = rows(response)[sample.person_id]
-        assert row['demographics_redacted'] is True
-        assert marked(response) == {}, role
+    reader = account('demo-analyst@example.test')
+    grant(reader, demo, 'analyst')
+    response = signed_in(reader).get(LIST)
+    assert rows(response)[sample.person_id]['demographics_redacted'] is True
+    assert marked(response) == {}
 
 
 def test_a_record_whose_demographics_are_withheld_is_not_marked(home, people):
