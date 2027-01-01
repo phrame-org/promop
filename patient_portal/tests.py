@@ -35558,7 +35558,7 @@ class AnalystRoleScopeTest(TestCase):
         row = next(r for r in self._rows(self.client.get('/api/v1/patient-records/')) if r['person_id'] == 9952)
         self.assertEqual(row['patient_name'], 'Sam Sample')
         self.assertNotIn('demographics_redacted', row)
-        self.assertEqual(row['age'], 56)
+        self.assertEqual(row['age'], date.today().year - 1970)  # born 1 January 1970
         self.client.force_authenticate(user=self.analyst)
         resp = self.client.get('/api/v1/patient-records/export-csv/',
                                {'person_ids': str(self.person.person_id)})
