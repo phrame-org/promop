@@ -591,7 +591,8 @@ class SettingChange(models.Model):
     actor_email = models.TextField(null=True)
     client_id = models.TextField(null=True)
     source = models.TextField(null=True, help_text="The request, command or task. Empty: made outside promop.")
-    ip_address = models.TextField(null=True)
+    ip_address = models.TextField(
+        null=True, help_text="X-Forwarded-For as received, then the connecting address. The client can forge the start.")
     runtime = models.TextField(null=True)
     # What the database itself knows, whatever made the change.
     database_user = models.TextField(null=True)

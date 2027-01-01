@@ -4,7 +4,7 @@ import json
 import pytest
 from django.contrib.auth.models import AnonymousUser
 from django.core.management import call_command
-from django.db import DatabaseError, connection, transaction
+from django.db import DatabaseError, OperationalError, connection, transaction
 from django.test import Client, RequestFactory
 from django.urls import reverse
 from rest_framework.test import APIClient
@@ -240,3 +240,54 @@ def test_the_admin_shows_the_log_and_edits_nothing(org):
     assert client.get(url).status_code == 200
     assert client.post(url, {'actor_email': 'x'}).status_code == 403
     assert client.get(reverse('admin:patient_portal_settingchange_add')).status_code == 403
+
+
+def test_every_address_is_kept_since_the_first_can_be_forged(org, staff, mark):
+    client = APIClient(REMOTE_ADDR='10.0.0.1', HTTP_X_FORWARDED_FOR='6.6.6.6, 203.0.113.9')
+    client.force_login(staff)
+    client.patch(f'/api/v1/orgs/{org.slug}/', {'is_active': False}, format='json')
+    assert [c.ip_address for c in mark()] == ['6.6.6.6, 203.0.113.9, 10.0.0.1']
+
+
+@pytest.mark.parametrize('sent, kept', [(r'\u0000', r'\u0000'), ('a\0b', 'ab'), ('a\ud800b', 'a?b')])
+def test_text_json_cannot_hold_does_not_refuse_the_change(org, staff, mark, sent, kept):
+    client = APIClient(REMOTE_ADDR='', HTTP_X_FORWARDED_FOR=sent)
+    client.force_login(staff)
+    url = f'/api/v1/orgs/{org.slug}/'
+    assert client.patch(url, {'is_active': False}, format='json').status_code == 200
+    assert [c.ip_address for c in mark()] == [kept]
+
+
+def test_a_failure_to_say_who_is_djangos_own_error(org):
+    with pytest.raises(DatabaseError), transaction.atomic():
+        raw_cursor = connection.connection.cursor()
+        try:
+            raw_cursor.execute('SELECT 1/0')
+        except Exception:
+            pass
+        Organization.objects.filter(pk=org.pk).update(name='Other')
+    with transaction.atomic():
+        transaction.set_rollback(True)
+        with pytest.raises(transaction.TransactionManagementError):
+            Organization.objects.filter(pk=org.pk).update(name='Other')
+
+
+def test_installing_does_not_wait_long_behind_an_open_transaction(monkeypatch):
+    connection.ensure_connection()
+    found = ['trigger setting_change_row on org_trust']
+    monkeypatch.setattr(setting_changes, 'problems', lambda _connection: found)
+    monkeypatch.setattr(setting_changes, 'INSTALL_LOCK_TIMEOUT', '50ms')
+    monkeypatch.setattr(setting_changes, 'INSTALL_ATTEMPTS', 2)
+    other = connection.copy()
+    try:
+        other.set_autocommit(False)
+        with other.cursor() as cursor:
+            cursor.execute('LOCK TABLE org_trust IN ROW EXCLUSIVE MODE')
+        monkeypatch.setattr(setting_changes.time, 'sleep', lambda _seconds: None)
+        with pytest.raises(OperationalError):
+            setting_changes.install()
+        # The transaction in the way ends between two attempts.
+        monkeypatch.setattr(setting_changes.time, 'sleep', lambda _seconds: other.rollback())
+        assert setting_changes.install() == found
+    finally:
+        other.close()

@@ -150,13 +150,6 @@ def _get_client_id(request):
     return _bounded_text(token, _AUDIT_CLIENT_ID_MAX_LENGTH)
 
 
-def _get_client_ip(request):
-    return (
-        request.META.get('HTTP_X_FORWARDED_FOR', '').split(',')[0].strip()
-        or request.META.get('REMOTE_ADDR')
-    )
-
-
 def _detail_person(request):
     detail = getattr(request, 'audit_detail', None)
     person_id = detail.get('person_id') if isinstance(detail, dict) else None
@@ -260,7 +253,10 @@ class AuditLogMiddleware:
                 # The URL's id, or the person a view names in its note (the
                 # member's own export has no id in its URL).
                 'resource_id': _get_resource_id(request) or _detail_person(request),
-                'ip_address': _get_client_ip(request),
+                'ip_address': (
+                    request.META.get('HTTP_X_FORWARDED_FOR', '').split(',')[0].strip()
+                    or request.META.get('REMOTE_ADDR')
+                ),
                 'duration_ms': round((time.monotonic() - start) * 1000),
                 # A view may mark its request (``request.audit_detail``, a small
                 # JSON object) so the row says more than method and path: the

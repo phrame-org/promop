@@ -21,10 +21,11 @@ import os
 import re
 import socket
 import sys
+import time
 from contextlib import nullcontext
 from contextvars import ContextVar
 
-from django.db import connections, transaction
+from django.db import OperationalError, connections, transaction
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +57,23 @@ def _task() -> str | None:
     return task.name if task else None
 
 
+def _addresses(request) -> str:
+    """Every address the request claims, then the one that connected to promop.
+
+    Whole, because a client can type the start of ``X-Forwarded-For``: each proxy
+    adds on the right, so the end is what can be believed, and is kept if cut.
+    """
+    claimed = request.META.get('HTTP_X_FORWARDED_FOR', '').strip()
+    return ', '.join(filter(None, (claimed, request.META.get('REMOTE_ADDR'))))[-600:]
+
+
+def _storable(value):
+    """Text jsonb accepts: no NUL and no lone surrogate."""
+    if not isinstance(value, str):
+        return value
+    return value.replace('\0', '').encode('utf-8', 'replace').decode('utf-8')
+
+
 def _context() -> dict:
     context = {
         # Cloud Run's job execution or revision, else the machine.
@@ -67,7 +85,7 @@ def _context() -> dict:
         task = _task()
         return context | {'source': f'task {task}' if task else _process()}
 
-    from patient_portal.api.middleware import _get_client_id, _get_client_ip
+    from patient_portal.api.middleware import _get_client_id
     from promop.sentry import redact_secret_segments
 
     user = getattr(request, 'user', None)
@@ -77,7 +95,7 @@ def _context() -> dict:
         'actor_id': str(user.pk) if signed_in else None,
         'actor_email': (getattr(user, 'email', '') or None) if signed_in else None,
         'client_id': _get_client_id(request),
-        'ip_address': _get_client_ip(request),
+        'ip_address': _addresses(request),
     }
 
 
@@ -86,13 +104,16 @@ def add_context(execute, sql, params, many, context):
     connection = context['connection']
     if not isinstance(sql, str) or not _WRITE.search(sql):
         return execute(sql, params, many, context)
-    described = json.dumps(_context()).replace('\\u0000', '')
+    # As Django's own execute would, before anything reaches a broken transaction.
+    connection.validate_no_broken_transaction()
+    described = json.dumps({key: _storable(value) for key, value in _context().items()})
     # The setting lasts until the transaction ends, so a pooled connection never
     # carries one request's account into the next.
     with nullcontext() if connection.in_atomic_block else transaction.atomic(using=connection.alias):
         # On the driver's own cursor: not a query of the caller's to count or log.
-        context['cursor'].cursor.execute(
-            "SELECT set_config('promop.change_context', %s, true)", [described])
+        with connection.wrap_database_errors:
+            context['cursor'].cursor.execute(
+                "SELECT set_config('promop.change_context', %s, true)", [described])
         return execute(sql, params, many, context)
 
 
@@ -229,6 +250,11 @@ def problems(connection) -> list[str]:
     return found
 
 
+INSTALL_LOCK_TIMEOUT = '2s'
+INSTALL_ATTEMPTS = 15
+INSTALL_PAUSE_SECONDS = 2
+
+
 def install(using: str = 'default') -> list[str]:
     """Create or repair the triggers; returns what had to be put right."""
     connection = connections[using]
@@ -239,7 +265,22 @@ def install(using: str = 'default') -> list[str]:
         return []
     if not problems(connection):
         return []
-    with transaction.atomic(using=using), connection.cursor() as cursor:
+    for attempt in range(1, INSTALL_ATTEMPTS + 1):
+        try:
+            return _install(connection)
+        except OperationalError:
+            # Not skipped: a deploy that cannot log settings should not go on.
+            if attempt == INSTALL_ATTEMPTS:
+                raise
+            logger.warning('Setting-change logging not installed yet (attempt %s): a table is in use', attempt)
+            time.sleep(INSTALL_PAUSE_SECONDS)
+
+
+def _install(connection) -> list[str]:
+    with transaction.atomic(using=connection.alias), connection.cursor() as cursor:
+        # A trigger waits for open writes to its table, and new writes wait behind
+        # it: give up soon and try again, rather than hold the application up.
+        cursor.execute("SELECT set_config('lock_timeout', %s, true)", [INSTALL_LOCK_TIMEOUT])
         # Several instances may boot at once.
         cursor.execute("SELECT pg_advisory_xact_lock(hashtext('setting_change_install'))")
         found = problems(connection)

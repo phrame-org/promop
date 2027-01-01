@@ -74,7 +74,13 @@ class Migration(migrations.Migration):
                         null=True,
                     ),
                 ),
-                ("ip_address", models.TextField(null=True)),
+                (
+                    "ip_address",
+                    models.TextField(
+                        help_text="X-Forwarded-For as received, then the connecting address. The client can forge the start.",
+                        null=True,
+                    ),
+                ),
                 ("runtime", models.TextField(null=True)),
                 ("database_user", models.TextField(null=True)),
                 ("database_application", models.TextField(null=True)),

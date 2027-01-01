@@ -32,23 +32,33 @@ command in a setting that lasts until the transaction ends, and the trigger read
 
 | Route | Recorded as |
 |---|---|
-| API and web pages | the account, its address, the API client, method and path, IP address |
+| API and web pages | the account, its address, the API client, method and path, and the addresses (below) |
 | Django admin | the same |
 | Management commands, deploy steps (`ensure_signup_orgs`, `setup_admin`), migrations, data loads | the command (`manage.py ensure_signup_orgs`), never its arguments, and the job execution, revision or host. Not the person who ran it |
 | Background tasks | the task's name |
 | Another application, or SQL run directly on the database | the change, with `source` empty: the database login, client name and network address. Not the person, where a login is shared |
+
+`ip_address` is the whole `X-Forwarded-For` header followed by the address that
+connected to promop. Each proxy adds on the right, and a client can type anything at
+the start, so read it from the right: the last entries are the deployment's own
+proxies, and the one before them is the client. (`audit_event` keeps only the first
+entry, which can be forged.)
 
 `granted_by_id` in a grant's or trust's values names who gave it where the
 application knows, such as an invitation accepted by somebody not yet signed in.
 
 ## What it does not cover
 
-- **Somebody with the database owner's password** can switch a trigger off, edit the
-  log, or claim to be another account. Editing a row by mistake is refused,
+- **Somebody with the database owner's password** can switch a trigger off or edit the
+  log. Editing a row by mistake is refused,
   `TRUNCATE` leaves a row of its own, and a trigger switched off is put back by the
   next deploy with a `logging_repaired` row. That row says logging was broken, not
   what changed meanwhile. Only the database server's own audit log (pgAudit, Cloud
   SQL audit logs), kept where that person cannot reach it, closes this.
+- **A false name.** Any login that can write these tables can set
+  `promop.change_context` itself and so claim an account, request or command. What
+  it cannot choose is `database_user`, and `database_address` is the server's own
+  reading: compare them with the application's usual ones.
 - **Changes before it was installed.** It starts at the `logging_started` row.
 - **A restore.** Restoring a dump brings the dump's settings and the dump's log.
 - **During the first deploy** the earlier release may still be serving: its changes
@@ -63,6 +73,10 @@ pytest suite, which skips migrations, has them. To change what is logged, edit
 `setting_changes.py`; the next `migrate` replaces the functions. They are
 `ENABLE ALWAYS`, so a session in replica mode is logged too, and `SECURITY DEFINER`,
 so another application's login needs no right on the log.
+
+Installing needs a short lock on each table. It waits two seconds for one, so writes
+are never held up for long behind an open transaction, and tries again for about a
+minute. If it still cannot, `migrate` fails, and the deploy with it.
 
 ## Reading and keeping it
 
