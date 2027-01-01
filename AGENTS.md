@@ -878,6 +878,17 @@ password in the admin. See [docs/staff-sign-in.md](docs/staff-sign-in.md).
 
 ---
 
+## Work Tracking — Proposal History
+
+ProMap's Work Tracking page measures each mapper from `MappingProposal` and
+`MappingWorkTime` (`omop_core/services/work_tracking.py`). The history follows
+every `save()` of a `SourceCodeConceptMapping` through signals, so a curator
+write that goes through `update()` or `bulk_update()` is missed. A proposal a
+second person rejected or changed before approval is an error. PRomop stores
+the data and shows none of it.
+
+---
+
 ## Rule: Tests for Every New Feature
 
 **Every new feature must have tests written and run before the work is considered complete.**

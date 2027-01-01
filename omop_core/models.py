@@ -7137,3 +7137,117 @@ class MappingVote(models.Model):
 
     def __str__(self):
         return f'vote {self.pk} on mapping {self.mapping_id}'
+
+
+class MappingProposal(models.Model):
+    """One curator's proposed destination for a code, and what became of it.
+
+    ``SourceCodeConceptMapping`` holds only the current state: a second curator
+    who changes the destination replaces ``proposed_by``. These rows keep the
+    earlier proposal, so ProMap can measure each mapper's accuracy. Written by
+    ``services/work_tracking.py`` as mappings are saved.
+    """
+    PENDING = 'pending'
+    APPROVED = 'approved'
+    REJECTED = 'rejected'
+    CHANGED = 'changed'
+    WITHDRAWN = 'withdrawn'
+    SUPERSEDED = 'superseded'
+    OUTCOME_CHOICES = [
+        (PENDING, 'Awaiting review'),
+        (APPROVED, 'Approved'),
+        (REJECTED, 'Rejected by a second person'),
+        (CHANGED, 'Changed by a second person'),
+        (WITHDRAWN, 'Withdrawn by its proposer'),
+        (SUPERSEDED, 'Replaced by an automated run'),
+    ]
+    ERROR_OUTCOMES = (REJECTED, CHANGED)
+
+    mapping = models.ForeignKey(
+        SourceCodeConceptMapping, on_delete=models.SET_NULL, null=True,
+        related_name='proposals',
+    )
+    # Another organization's local codes are left out of an organization's figures.
+    organization = models.ForeignKey(
+        Organization, on_delete=models.CASCADE, null=True, blank=True, related_name='+',
+    )
+    proposer = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='+',
+    )
+    reviewer = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='+',
+    )
+    concept_id = models.BigIntegerField(null=True)
+    outcome = models.CharField(max_length=10, choices=OUTCOME_CHOICES, default=PENDING)
+    proposed_at = models.DateTimeField(default=timezone.now)
+    decided_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'mapping_proposal'
+        indexes = [models.Index(fields=['proposer', 'outcome'], name='ix_mapping_proposal_who')]
+
+
+class MappingWorkTime(models.Model):
+    """Active time one person spent on a mapping, as reported by ProMap.
+
+    ``proposal`` is the proposal of theirs the time went into, or null for time
+    that led to none (reviewing someone else's, say).
+    """
+    identity = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='+',
+    )
+    mapping = models.ForeignKey(
+        SourceCodeConceptMapping, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='work_time',
+    )
+    proposal = models.ForeignKey(
+        MappingProposal, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='work_time',
+    )
+    seconds = models.PositiveIntegerField()
+    recorded_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'mapping_work_time'
+
+
+class MapperRate(models.Model):
+    """What an organization pays a mapper per hour."""
+    organization = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name='+')
+    identity = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='+',
+    )
+    hourly_rate = models.DecimalField(max_digits=9, decimal_places=2)
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='+',
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'mapper_rate'
+        constraints = [models.UniqueConstraint(
+            fields=['organization', 'identity'], name='uq_mapper_rate_org_identity',
+        )]
+
+
+class WorkTrackingSettings(models.Model):
+    """An organization's Work Tracking settings."""
+    DEFAULT_ERROR_TIME_FACTOR = 5
+
+    organization = models.OneToOneField(
+        Organization, on_delete=models.CASCADE, related_name='+',
+    )
+    error_time_factor = models.DecimalField(
+        max_digits=5, decimal_places=2, default=DEFAULT_ERROR_TIME_FACTOR,
+        help_text='How many times over the time spent on a proposal that was not approved counts.',
+    )
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='+',
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'work_tracking_settings'

@@ -58,6 +58,9 @@ SYSTEM: frozenset[str] = frozenset({
     'omop_core.InterchangeAgreement', 'omop_core.OrgInvitation', 'omop_core.OrgTrust',
     'omop_core.Organization', 'omop_core.PatientGroup',
     'omop_core.PatientGroupMembership', 'omop_core.PersonalRepresentative',
+    # ProMap's Work Tracking: who proposed what here, their time and pay rates.
+    'omop_core.MappingProposal', 'omop_core.MappingWorkTime',
+    'omop_core.MapperRate', 'omop_core.WorkTrackingSettings',
     'omop_core.FhirConnection', 'omop_core.FhirOauthState',
     # A patient's link to this deployment's Garmin app registration (#2802).
     'omop_core.GarminConnection',
