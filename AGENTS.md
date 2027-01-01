@@ -787,7 +787,9 @@ verifying the address never raises it: a professional role is always given by
 somebody, through an invitation or a grant. Sign-up gave `doctor` at a public
 demo org and, once verified, at a trusted domain until this rule; grants made
 then are left as they are. Only staff (`is_staff`) can turn `allows_patient_signup` on,
-enforced in `OrganizationSerializer`; an org admin can turn it off. Approval stays with
+enforced in `OrganizationSerializer`; an org admin can turn it off. **Nobody, staff included, can turn it on for
+an organization that has a patient** (`Organization.has_patients`, a 400, #3486; `ensure_signup_orgs` reports
+and skips one): turn it on first, then load the sample patients. An organization that already has both is left alone. Approval stays with
 staff and org_admin (`_can_approve_mappings`) for every role, and never for the
 curator who proposed that destination (see
 [the approver cannot be the proposer](#code-mapping--the-approver-cannot-be-the-proposer)). Gate a new

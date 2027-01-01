@@ -303,6 +303,23 @@ def test_ensure_signup_orgs_is_idempotent_and_puts_sign_up_back(settings):
     assert Organization.objects.filter(slug="phr").count() == 1
 
 
+def test_ensure_signup_orgs_leaves_an_org_with_patients_off_and_carries_on(settings):
+    from omop_core.models import Organization, PatientRecord
+    from tests.factories import PersonFactory
+
+    clinic = OrganizationFactory(slug="clinic", name="A clinic")
+    PatientRecord.objects.create(person=PersonFactory(), organization=clinic)
+    out = _ensure(settings, ["clinic:A clinic", "phr:HealthKey PHR"])
+    assert "Organization clinic already has patients" in out
+    assert "Created sign-up organization phr" in out
+    clinic.refresh_from_db()
+    assert clinic.allows_patient_signup is False
+    # One that is already on is left on, patients or not.
+    PatientRecord.objects.create(person=PersonFactory(), organization=Organization.objects.get(slug="phr"))
+    assert "Sign-up organization phr is in place" in _ensure(settings, ["phr:HealthKey PHR"])
+    assert Organization.objects.get(slug="phr").allows_patient_signup is True
+
+
 def test_ensure_signup_orgs_reports_a_deactivated_org_without_reactivating_it(settings):
     from omop_core.models import Organization
 
