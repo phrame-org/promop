@@ -106,6 +106,16 @@ class Identity(AbstractBaseUser, PermissionsMixin):
         ),
     )
 
+    has_held_role = models.BooleanField(
+        default=False, db_default=False, editable=False,
+        help_text=(
+            "This account has been given a role (a GroupAccess row), or was created by a patient "
+            "sign-up. Set once and never cleared: removing a role deletes its row, and an account "
+            "left with none must not read as one that never had any, which a domain trust makes an "
+            "org admin (omop_core.services.access.get_admin_access_paths)."
+        ),
+    )
+
     objects = IdentityManager()
 
     def get_full_name(self) -> str:

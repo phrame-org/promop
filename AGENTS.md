@@ -775,7 +775,8 @@ Code Mapping and hides the patient pages. Therapy and disease-category
 reference writes stay org_admin-only (`_require_mapping_admin`), as before.
 A trust of either kind makes a `doctor` or `org_admin` at the trusted
 org or domain an admin of the granting org, and still does so for a verified
-account that has never held a grant (a federated login); it gives an account whose grants are all `analyst`
+account that has never held a grant (a federated login; `Identity.has_held_role` remembers
+one after its row is deleted, and is set on a trusted-app patient sign-up); it gives an account whose grants are all `analyst`
 or `patient`, or have expired or been revoked, nothing. A grant at a public demo
 org (`allows_patient_signup`) is a sandbox credential that expands no
 **organization** trust; a **domain** trust is about the verified address and
