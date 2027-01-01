@@ -150,6 +150,13 @@ def _get_client_id(request):
     return _bounded_text(token, _AUDIT_CLIENT_ID_MAX_LENGTH)
 
 
+def _get_client_ip(request):
+    return (
+        request.META.get('HTTP_X_FORWARDED_FOR', '').split(',')[0].strip()
+        or request.META.get('REMOTE_ADDR')
+    )
+
+
 def _detail_person(request):
     detail = getattr(request, 'audit_detail', None)
     person_id = detail.get('person_id') if isinstance(detail, dict) else None
@@ -197,6 +204,24 @@ def _should_audit(request):
     return request.path.startswith(_AUDITED_PREFIXES)
 
 
+class SettingChangeContextMiddleware:
+    """Lets the setting-change log name the request behind a change
+    (patient_portal.setting_changes). The account is read when a change is made,
+    not here: a token's account is known only once the view has authenticated it."""
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        from patient_portal.setting_changes import current_request
+
+        token = current_request.set(request)
+        try:
+            return self.get_response(request)
+        finally:
+            current_request.reset(token)
+
+
 class AuditLogMiddleware:
     """
     Persists an audit-trail entry (HL7 PHR-S FM TI.2) for every audited API
@@ -235,10 +260,7 @@ class AuditLogMiddleware:
                 # The URL's id, or the person a view names in its note (the
                 # member's own export has no id in its URL).
                 'resource_id': _get_resource_id(request) or _detail_person(request),
-                'ip_address': (
-                    request.META.get('HTTP_X_FORWARDED_FOR', '').split(',')[0].strip()
-                    or request.META.get('REMOTE_ADDR')
-                ),
+                'ip_address': _get_client_ip(request),
                 'duration_ms': round((time.monotonic() - start) * 1000),
                 # A view may mark its request (``request.audit_detail``, a small
                 # JSON object) so the row says more than method and path: the

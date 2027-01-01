@@ -563,6 +563,49 @@ class AuditEvent(models.Model):
         return f"{self.timestamp:%Y-%m-%d %H:%M:%S} {self.event_type} {self.method} {self.path}"
 
 
+class SettingChange(models.Model):
+    """One change to an organization's settings or to who has access to it.
+
+    Written by database triggers, never by this model, so a change made outside
+    the application is here too (patient_portal.setting_changes). The database
+    refuses to update or delete a row. No foreign keys: a row outlives the
+    organization and accounts it names.
+    """
+    ACTIONS = [
+        ('added', 'Added'), ('changed', 'Changed'), ('removed', 'Removed'),
+        ('emptied', 'Table emptied'),
+        ('logging_started', 'Logging started'), ('logging_repaired', 'Logging repaired'),
+    ]
+    changed_at = models.DateTimeField(db_index=True)
+    action = models.CharField(max_length=20, choices=ACTIONS)
+    table_name = models.CharField(max_length=63)
+    row_id = models.BigIntegerField(null=True)
+    organization_id = models.BigIntegerField(null=True, db_index=True)
+    organization_slug = models.TextField(null=True)
+    account_id = models.BigIntegerField(null=True, help_text="The account whose access changed.")
+    account_email = models.TextField(null=True)
+    old_values = models.JSONField(null=True)
+    new_values = models.JSONField(null=True)
+    # What the application said. All empty for a change made outside it.
+    actor_id = models.TextField(null=True, help_text="The signed-in account that made the change.")
+    actor_email = models.TextField(null=True)
+    client_id = models.TextField(null=True)
+    source = models.TextField(null=True, help_text="The request, command or task. Empty: made outside promop.")
+    ip_address = models.TextField(null=True)
+    runtime = models.TextField(null=True)
+    # What the database itself knows, whatever made the change.
+    database_user = models.TextField(null=True)
+    database_application = models.TextField(null=True)
+    database_address = models.TextField(null=True)
+
+    class Meta:
+        db_table = 'setting_change'
+        ordering = ['-id']
+
+    def __str__(self):
+        return f"{self.changed_at:%Y-%m-%d %H:%M:%S} {self.table_name} {self.action}"
+
+
 class BreakGlassGrant(models.Model):
     """A time-boxed emergency-access ("break-glass") authorization (PHR-S FM
     TI.2.3#04). Grants the requesting identity emergency visibility of a specific

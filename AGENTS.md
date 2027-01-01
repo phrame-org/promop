@@ -872,6 +872,14 @@ counts). Every reader of created fields uses `CustomPatientField.objects.active(
 one must too. `DELETE field-mappings/<id>/` of a created field's mapping is a 409 naming the
 action, never a 500. Details: [field_concept_mapping_architecture.md](docs/field_concept_mapping_architecture.md#removing-a-created-field-retire-restore-delete).
 
+**Every change to an organization's settings or access is logged** in `setting_change`, with old and
+new values and who made it (#3489): `organization`, `org_trust`, `application_organization`, professional
+`group_access` rows, and staff and superuser accounts. Database triggers write it, so no writer has to
+remember to, and SQL run outside the application is recorded too. They are installed after every `migrate`
+by `patient_portal/setting_changes.py`, not by a migration. A new column on `organization` is logged by
+itself; a new **table** that decides who can reach an organization goes in `TABLES` there. Rows cannot be
+updated or deleted. See [the architecture](docs/setting-change-log_architecture.md).
+
 **Staff in the admin** are a separate axis from `GroupAccess`: Django groups a
 deployment names in `STAFF_ROLES`, with `support_member_accounts` and
 `manage_staff` on `Identity`, and staff sign-in through the deployment's

@@ -24,7 +24,7 @@ SYSTEM: frozenset[str] = frozenset({
     'family_auth.RefreshToken',
     # The audit trail of answer mappings; it belongs to the instance it happened on.
     'omop_core.FieldValueConceptMappingRevision',
-    'patient_portal.AuditEvent', 'patient_portal.BreakGlassGrant',
+    'patient_portal.AuditEvent', 'patient_portal.BreakGlassGrant', 'patient_portal.SettingChange',
     'patient_portal.Identity', 'patient_portal.Identity_groups',
     'patient_portal.Identity_user_permissions', 'patient_portal.PasswordHistory',
     # Invitations to become staff here, by this deployment's sign-in providers.
