@@ -305,6 +305,26 @@ describe('PatientDetail — leaving during autosave', () => {
     }));
   });
 
+  it('starts no "saved" timer when the save finishes after unmount', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let finish!: (response: unknown) => void;
+    (api.patch as ReturnType<typeof vi.fn>)
+      .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const view = await renderAt('101');
+    edit('Rome', 'Milan');
+    await flushAutosave();
+    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1));
+
+    view.unmount();
+    const setTimer = vi.spyOn(globalThis, 'setTimeout');
+    await act(async () => { finish({ data: {} }); });
+    // The badge's delay: a timer left running here fires into a page that is gone.
+    const badgeTimers = setTimer.mock.calls.filter(([, delay]) => delay === 1200);
+    setTimer.mockRestore();
+
+    expect(badgeTimers).toEqual([]);
+  });
+
   it('sends a flushed edit after an earlier PATCH, not concurrently with it', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let finishFirst!: (response: unknown) => void;
