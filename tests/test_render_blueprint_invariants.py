@@ -61,14 +61,19 @@ def test_every_broker_stays_closed_to_the_public_internet(blueprint):
         assert broker.get('ipAllowList') == [], broker.get('name')
 
 
-def test_no_database_declares_a_non_empty_allow_list(blueprint):
-    # Weaker than the broker rule on purpose: promop-db declares no ipAllowList
-    # at all today, so requiring one here would assert a state this repository
-    # does not have. Adding the key is a production change and belongs in its
-    # own PR; this catches the blueprint growing an open list in the meantime.
-    for database in blueprint.get('databases', []):
-        declared = database.get('ipAllowList')
-        assert declared in (None, []), f'{database.get("name")}: {declared!r}'
+def test_the_blueprint_declares_and_links_no_database(blueprint):
+    """A sync creates a declared database that does not exist, open to the
+    public internet when no ipAllowList is given, and a fromDatabase link
+    repoints the service at it. Databases are managed in the dashboard."""
+    assert not blueprint.get('databases')
+    for project in blueprint.get('projects', []):
+        for environment in project.get('environments', []):
+            assert not environment.get('databases'), environment.get('name')
+    assert not (blueprint.get('ungrouped') or {}).get('databases')
+    for owner, key, entry in environments(blueprint):
+        assert 'fromDatabase' not in entry, f'{owner}.{key}'
+        if key == 'DATABASE_URL':
+            assert 'value' not in entry, owner
 
 
 def test_nothing_declares_a_host_or_origin_wildcard(blueprint):
