@@ -133,7 +133,7 @@ from omop_core.mapping.therapy import (
 )
 from omop_core.services.concept_cache import concept_by_id as _cc_by_id, concept_by_loinc as _cc_by_loinc, concept_by_name_ilike as _cc_by_name, concept_by_vocab as _cc_by_vocab
 from omop_core.services.access import (
-    MAPPING_WRITE_ROLES, PROFESSIONAL_ROLES, get_visible_orgs, build_trusting_map, get_admin_orgs,
+    MAPPING_WRITE_ROLES, PROFESSIONAL_ROLES, get_visible_orgs, build_trusting_map, get_admin_orgs, get_professional_org_ids,
     has_org_admin_access, has_explicit_org_admin_access, has_mapping_read_access,
     has_mapping_write_access, has_curation_access,
 )
@@ -7862,8 +7862,9 @@ class PatientRecordV1ViewSet(PatientRecordViewSet):
         """GET/PATCH /api/v1/patient-records/{person_id}/organization/
 
         The record's organization and the organizations the caller may assign
-        it to: those they can see (``get_visible_orgs``) and administer, all
-        active ones for staff. PATCH ``{"organization": "<slug>"}`` moves the
+        it to: those where they are a doctor and those they administer, all
+        active ones for staff. An organization that only shares its aggregate
+        counts is not one of them. PATCH ``{"organization": "<slug>"}`` moves the
         record, for any caller who may write that patient. A machine credential
         and a patient on their own record are refused: choosing a tenant is a
         professional's act.
@@ -7886,9 +7887,8 @@ class PatientRecordV1ViewSet(PatientRecordViewSet):
             from omop_core.authorization import can_write_patient
             if not can_write_patient(user, person.person_id):
                 return Response({'detail': 'Access denied.'}, status=status.HTTP_403_FORBIDDEN)
-            ids = set(get_visible_orgs(user).values_list('id', flat=True))
-            ids |= set(get_admin_orgs(user).values_list('id', flat=True))
-            options = Organization.objects.filter(id__in=ids, is_active=True)
+            options = Organization.objects.filter(
+                id__in=get_professional_org_ids(user), is_active=True)
         options = list(options.order_by('name'))
 
         def _block():
@@ -7951,6 +7951,22 @@ class PatientRecordV1ViewSet(PatientRecordViewSet):
             {'run_id': str(run.id), 'total': 1},
             status=status.HTTP_202_ACCEPTED,
         )
+
+    @staticmethod
+    def _may_resolve(request: Request, person_ids: set[int]) -> bool:
+        """Whether the caller reaches every one of ``person_ids``.
+
+        Administering some organization opens the action, not every patient.
+        """
+        if is_service_token(request) or getattr(request.user, 'is_staff', False):
+            return True
+        org = get_request_org(request)
+        if org is not None:
+            return PatientRecord.objects.filter(
+                organization=org, person_id__in=person_ids,
+            ).count() == len(person_ids)
+        from omop_core.authorization import accessible_person_ids
+        return accessible_person_ids(request.user, person_ids) == person_ids
 
     @action(detail=False, methods=['post'], url_path='bulk-resolve-source-codes',
             permission_classes=[ScopedTokenPermission, PatientSelfScopePermission])
@@ -8015,6 +8031,14 @@ class PatientRecordV1ViewSet(PatientRecordViewSet):
                 return Response(
                     {'detail': f'Maximum {BULK_RESOLVE_MAX_PERSONS} person_ids per request.'},
                     status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                )
+            if not self._may_resolve(request, set(person_ids)):
+                # One answer for "not yours" and "no such person", and nothing
+                # queued for the rest: an id here that the list never showed
+                # the caller is a mistake worth stopping at.
+                return Response(
+                    {'detail': 'The selection includes a patient you cannot access.'},
+                    status=status.HTTP_403_FORBIDDEN,
                 )
 
         run = create_and_dispatch_resolve_run(person_ids, user=request.user)
@@ -11575,12 +11599,25 @@ class EpisodeEventViewSet(viewsets.ModelViewSet):
         return qs
 
     def perform_create(self, serializer):
+        self._authorize_episode(serializer.validated_data.get('episode_id'))
+        serializer.save()
+
+    def perform_update(self, serializer):
+        # The row as it stands, and the episode it is being moved to: the
+        # queryset answers only for the first, and only for reading.
+        current = serializer.instance.episode_id
+        self._authorize_episode(current)
+        target = serializer.validated_data.get('episode_id', current)
+        if target != current:
+            self._authorize_episode(target)
+        serializer.save()
+
+    def _authorize_episode(self, episode_id):
+        """Refuse a write to an episode of a patient the caller may not write."""
         from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
         # Trusted backend (service-token): skip ACL — full cross-patient write access.
         if is_service_token(self.request):
-            serializer.save()
             return
-        episode_id = serializer.validated_data.get('episode_id')
         org = get_request_org(self.request)
         if org is not None:
             # Fail closed: if episode_id is absent the org check cannot be performed.
@@ -11607,7 +11644,6 @@ class EpisodeEventViewSet(viewsets.ModelViewSet):
                     raise PermissionDenied(
                         'You have read-only access to this patient. Contact a doctor or org admin to update patient data.'
                     )
-        serializer.save()
 
 
 # =============================================================================
@@ -13305,8 +13341,30 @@ def chronic_condition_frequency(request):
 # PatientRecord supplementary ViewSets
 # =============================================================================
 
+class _PersonScopedWriteMixin:
+    """Create, update and delete only for a person the caller may write.
+
+    ``_OmopFilterMixin`` scopes what is read, and with it the rows an update or
+    a delete can find. It says nothing about the ``person`` a request body
+    names, so without this an administrator of one organization could file a
+    row on another organization's patient.
+    """
+
+    def perform_create(self, serializer):
+        _authorize_person_write(self.request, serializer.validated_data['person'])
+        serializer.save()
+
+    def perform_update(self, serializer):
+        _authorize_person_write(self.request, serializer.instance.person)
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        _authorize_person_write(self.request, instance.person)
+        instance.delete()
+
+
 @method_decorator(csrf_exempt, name='dispatch')
-class PatientDocumentViewSet(_OmopFilterMixin, viewsets.ModelViewSet):
+class PatientDocumentViewSet(_PersonScopedWriteMixin, _OmopFilterMixin, viewsets.ModelViewSet):
     serializer_class = PatientDocumentSerializer
     permission_classes = [ScopedTokenPermission, PatientSelfScopePermission]
     queryset = PatientDocument.objects.all()
@@ -13403,7 +13461,7 @@ def _deny_unless_may_write_person(request, person_id):
     return None
 
 
-class PatientTrialEnrollmentViewSet(_OmopFilterMixin, viewsets.ModelViewSet):
+class PatientTrialEnrollmentViewSet(_PersonScopedWriteMixin, _OmopFilterMixin, viewsets.ModelViewSet):
     """CRUD for a patient's clinical trial enrollment status.
 
     Trial metadata (title, phase, eligibility, etc.) is NOT stored here.
@@ -14505,6 +14563,27 @@ class PatientMessageViewSet(viewsets.ModelViewSet):
     pagination_class = MessagePagination
     http_method_names = ['get', 'post', 'patch', 'head', 'options']
 
+    def _for_accessible_patients(self, qs):
+        """``qs`` narrowed to the patients the caller may read.
+
+        A machine credential bound to an organization reads that
+        organization's patients; anyone else the patients
+        ``can_access_patient`` gives them, which for staff is everyone. An
+        account with no role reaches none.
+        """
+        from omop_core.authorization import accessible_person_ids
+
+        org = get_request_org(self.request)
+        if org is not None:
+            return qs.filter(patient_user__person__in=PatientRecord.objects.filter(
+                organization=org).values('person_id'))
+        if getattr(self.request.user, 'is_staff', False):
+            return qs
+        with_messages = set(qs.order_by().values_list(
+            'patient_user__person_id', flat=True).distinct())
+        return qs.filter(patient_user__person_id__in=accessible_person_ids(
+            self.request.user, with_messages))
+
     def get_queryset(self):
         from patient_portal.models import PatientMessage
         from patient_portal.services import patient_person_for
@@ -14518,11 +14597,13 @@ class PatientMessageViewSet(viewsets.ModelViewSet):
             # The account holder sees their own thread at every confidentiality level.
             qs = qs.filter(patient_user__person=person)
         else:
-            # Staff/providers: restricted & very-restricted messages are visible only
+            # Staff/providers: only the threads of patients they may read, and
+            # of those, restricted & very-restricted messages are visible only
             # to their sender — sensitive content is not broadly visible to
             # staff (PHR-S FM PH.6.3#08). Only service tokens are unrestricted.
             from django.db.models import Q
             if not is_service_token(self.request):
+                qs = self._for_accessible_patients(qs)
                 qs = qs.filter(
                     Q(confidentiality=PatientMessage.CONFIDENTIALITY_NORMAL)
                     | Q(sender=self.request.user)
@@ -14577,11 +14658,11 @@ class PatientMessageViewSet(viewsets.ModelViewSet):
             resolved_pu = kwargs.get('patient_user') or serializer.validated_data.get('patient_user')
             if resolved_pu and not getattr(user, 'is_staff', False):
                 from omop_core.services.access import get_admin_orgs
-                pr = PatientRecord.objects.filter(person=resolved_pu.person).first()
-                if pr and pr.organization_id:
-                    admin_org_ids = set(get_admin_orgs(user).values_list('id', flat=True))
-                    if pr.organization_id not in admin_org_ids:
-                        raise PermissionDenied('You do not have access to this patient.')
+                # A patient in no organization is staff's alone, as everywhere.
+                if not PatientRecord.objects.filter(
+                    person=resolved_pu.person, organization__in=get_admin_orgs(user),
+                ).exists():
+                    raise PermissionDenied('You do not have access to this patient.')
 
         # Validate parent belongs to the same patient thread
         parent = serializer.validated_data.get('parent')

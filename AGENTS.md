@@ -800,6 +800,13 @@ mapping endpoint's reads with `_can_view_mappings` and its writes with
 that module); a mixed-verb view checks both. `AnalystRoleScopeTest` and
 `MappingApprovalRoleTest` in `patient_portal/tests.py` hold the roles to this.
 
+**A request never chooses an organization.** Access is computed from the account's grants,
+trusts and patient link, so a role in one organization opens nothing in another. A list of
+patient data is narrowed to the patients the caller reaches (`accessible_person_ids`), and a
+write that names a person in its body checks that person (`_authorize_person_write`), an
+update's new target included. `tests/test_cross_organization_access.py` asks every readable
+API route for another organization's patient; a new write that takes a person goes there too.
+
 An org admin creates a patient record from the Patients page ("Add patient",
 `POST /api/v1/patients/`, #2773): the record alone, with an emailed invitation
 (the existing `patient-invitations` flow, where the patient sets their own
