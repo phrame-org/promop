@@ -147,7 +147,11 @@ def upsert_therapy_line_episode(
         source_value: episode_source_value to store. Defaults to 'LOT-{n}'.
             Callers that record a human name or phase-labelled regimen
             (reverse sync, inference) pass their own value.
-        today: fallback for episode_start_date when start_date is None.
+        today: fills episode_start_date when a new line has neither a start nor
+            an end date. A line created without a start keeps its end date (or
+            ``today``) there as a placeholder and is marked
+            ``TherapyLineDetail.start_date_unknown`` (#2866); a later write with
+            a start date replaces the placeholder and clears the mark.
         replace_events: when True, the supplied drug_exposure_ids are the full
             membership of the episode and stale EpisodeEvent links are removed.
         assert_line: record that this line happened, even when no composition
@@ -206,7 +210,7 @@ def upsert_therapy_line_episode(
             episode_concept=tx_regimen_concept,
             episode_object_concept=object_concept,
             episode_type_concept=ehr_type_concept,
-            episode_start_date=effective_start or today,
+            episode_start_date=effective_start or effective_end or today,
             episode_end_date=effective_end,
             episode_number=line_number,
             episode_parent_id=parent.episode_id if parent else None,
@@ -214,6 +218,8 @@ def upsert_therapy_line_episode(
             episode_source_concept=regimen_source_concept,
         )
         episode.save()
+        if effective_start is None:
+            mark_start_unknown(episode, True)
     else:
         # Update fields the caller explicitly supplied (including None = clear).
         # _UNSET means "not supplied" and leaves the stored value untouched.
@@ -247,8 +253,14 @@ def upsert_therapy_line_episode(
                 and episode.episode_source_concept_id != regimen_source_concept.concept_id):
             episode.episode_source_concept = regimen_source_concept
             dirty.append('episode_source_concept')
-        if effective_start is not None and episode.episode_start_date != effective_start:
-            episode.episode_start_date = effective_start
+        start_to_store = effective_start
+        if episode.known_start_date is None:
+            if effective_start is not None:
+                mark_start_unknown(episode, False)
+            elif end_date is not _UNSET and effective_end is not None:
+                start_to_store = effective_end  # the placeholder follows the end date
+        if start_to_store is not None and episode.episode_start_date != start_to_store:
+            episode.episode_start_date = start_to_store
             dirty.append('episode_start_date')
         if (end_date is not _UNSET
                 and not (preserve_end_date_when_none and effective_end is None)
@@ -335,6 +347,15 @@ def upsert_therapy_line_episode(
     result = TherapyLineEpisodeResult(episode, created, event_ids)
     result.created_observations = created_observations
     return result
+
+
+def mark_start_unknown(episode, unknown):
+    """Record whether the line's start date is only a placeholder (#2866)."""
+    from omop_oncology.models import TherapyLineDetail
+
+    detail, _ = TherapyLineDetail.objects.update_or_create(
+        episode=episode, defaults={'start_date_unknown': unknown})
+    episode.detail = detail
 
 
 def _assert_therapy_line(episode, source):
@@ -784,7 +805,9 @@ def _author_therapy_line_inner(
     if episode is not None and write_guard is not None:
         write_guard(Episode, [episode.pk])
 
-    start = (episode.episode_start_date if episode else None) if start_date is _UNSET else start_date
+    start = (episode.known_start_date if episode else None) if start_date is _UNSET else start_date
+    # A line already recorded without a start can be edited without giving one.
+    start_stays_unknown = not start and episode is not None and episode.known_start_date is None
     end = (episode.episode_end_date if episode else None) if end_date is _UNSET else end_date
     if start and end and end < start:
         raise TherapyLineValidationError('end_before_start')
@@ -833,9 +856,9 @@ def _author_therapy_line_inner(
         if key in validated and (ref is not None or validated[key][0] != values):
             raise TherapyLineValidationError('duplicate_drug_source', repr(raw))
         validated[key] = (values, concept, raw)
-    if not start:
+    if not start and not start_stays_unknown:
         raise TherapyLineValidationError('start_date_required')
-    if start > timezone.localdate():
+    if start and start > timezone.localdate():
         raise TherapyLineValidationError('future_line')
 
     # Establish the line before exposures. Any later failure rolls back this
@@ -843,7 +866,7 @@ def _author_therapy_line_inner(
     result = upsert_therapy_line_episode(
         person, line_number=line_number, regimen_concept=object_regimen,
         regimen_source_concept=regimen, overwrite_source_concept=True,
-        start_date=start, end_date=end, outcome=outcome, intent=intent,
+        start_date=start or _UNSET, end_date=end, outcome=outcome, intent=intent,
         discontinuation_reason=discontinuation_reason, mrd_status=mrd_status,
         progression_date=progression_date, source_value=source_value,
         disease=disease, episode=episode,

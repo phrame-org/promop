@@ -35,6 +35,17 @@ class Episode(models.Model):
     def __str__(self):
         return f"Episode {self.episode_id} for Person {self.person_id}"
 
+    @property
+    def known_start_date(self):
+        """``episode_start_date``, or None when it only fills the required column.
+
+        A line of therapy recorded without a start keeps a placeholder there and
+        says so in its detail (#2866). Read the start from here wherever it
+        stands for a clinical date; ``select_related('detail')`` for a list.
+        """
+        detail = getattr(self, 'detail', None)
+        return None if detail is not None and detail.start_date_unknown else self.episode_start_date
+
 
 class EpisodeEvent(models.Model):
     """OMOP Oncology Extension Episode Event table - linking clinical events to episodes."""
@@ -108,7 +119,8 @@ class TherapyLineDetail(models.Model):
     received, whether it was part of a clinical trial, its maintenance (whether,
     which medicine, its dates), and when it is expected to end. Written by the
     survey record mapping (patient_portal.survey_record_mapping); a line no
-    answer described has none.
+    answer described has none, unless it was recorded without a start date
+    (``start_date_unknown``, written by ``episode_service``).
 
     ``source_references`` names every questionnaire response that wrote the
     line, so applying a response again updates the lines it wrote rather than
@@ -118,6 +130,10 @@ class TherapyLineDetail(models.Model):
     ANSWERS = [('yes', 'Yes'), ('no', 'No'), ('not_sure', 'Not sure')]
 
     episode = models.OneToOneField(Episode, on_delete=models.CASCADE, related_name='detail')
+    start_date_unknown = models.BooleanField(
+        default=False,
+        help_text="The Episode's start date is a placeholder: nobody has said when the line started (#2866).",
+    )
     start_date_precision = models.CharField(max_length=5, choices=PRECISIONS, blank=True, null=True)
     end_date_precision = models.CharField(max_length=5, choices=PRECISIONS, blank=True, null=True)
     progression_date_precision = models.CharField(max_length=5, choices=PRECISIONS, blank=True, null=True)
@@ -360,7 +376,7 @@ class AILineOfTherapySummary(models.Model):
 
     @property
     def start_date(self):
-        return self.episode.episode_start_date
+        return self.episode.known_start_date
 
     @property
     def end_date(self):

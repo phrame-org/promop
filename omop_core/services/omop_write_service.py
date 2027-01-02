@@ -999,7 +999,7 @@ def _sync_therapy_line(person, patient_info, line_number: int, prefix: str, toda
         return
 
     existing_episode = Episode.objects.filter(person=person, episode_number=line_number).first()
-    ep_start = (existing_episode.episode_start_date if existing_episode else None) or start_date
+    ep_start = (existing_episode.known_start_date if existing_episode else None) or start_date
     ep_end = (existing_episode.episode_end_date if existing_episode else None) or end_date
 
     drug_qs = DrugExposure.objects.filter(person=person)

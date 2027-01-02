@@ -12655,7 +12655,7 @@ class V1ProcedureOccurrenceViewSet(
 class EpisodeViewSet(_ProvenanceMixin, _OmopFilterMixin, viewsets.ModelViewSet):
     serializer_class = EpisodeSerializer
     permission_classes = [PatientCrudPermission, PatientSelfScopePermission]
-    queryset = Episode.objects.all()
+    queryset = Episode.objects.select_related('detail')
     allowed_list_query_params = (
         frozenset({'person_id', 'format'})
         | _OmopFilterMixin.pagination_query_params

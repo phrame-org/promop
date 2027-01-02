@@ -15,6 +15,11 @@ All notable changes to PRomop are documented here.
 
 ### Fixed
 
+- **A line of therapy recorded without a start date no longer gets an invented one** (#2866) —
+  the day the answer was given was stored as the line's start, often after its end, and the last
+  treatment date was then unknown. The line is now marked as having no known start
+  (`start_date_unknown`): the record, the patient's therapy list and the exports leave the start
+  empty, and a start given later replaces it. Lines stored before this are unchanged.
 - **Migration 0327 no longer stops a deploy when concept id 2100007900 is taken** (#2427) — an
   instance that minted local concepts at run time can already hold that id. The BCMA marker then
   takes an id above every existing concept, and the concept that holds 2100007900 is left as it is.

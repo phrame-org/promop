@@ -262,7 +262,7 @@ def _s(value: Any) -> str:
 
 def _when(start: str | None, end: str | None, ongoing: str) -> str:
     if not start:
-        return ''
+        return f'– {end}' if end else ''
     return f'{start} – {end or ongoing}'
 
 

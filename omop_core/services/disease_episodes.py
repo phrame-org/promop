@@ -239,7 +239,7 @@ def lines_by_disease(person) -> list[dict]:
     primary = next((e for e in diseases.values() if slug_of(e) == disease_key(primary_slug)), None)
     lines = list(
         regimen_episodes(person).filter(episode_number__isnull=False)
-        .select_related('episode_object_concept', 'episode_source_concept').order_by('episode_number')
+        .select_related('episode_object_concept', 'episode_source_concept', 'detail').order_by('episode_number')
     )
     observations = {
         (o.observation_event_id, o.observation_source_value): o.value_as_string
@@ -293,7 +293,7 @@ def lines_by_disease(person) -> list[dict]:
             'episode_id': line.episode_id,
             'line': n,
             'regimen': _regimen_name(line, drug_names.get(line.episode_id, [])),
-            'start_date': line.episode_start_date,
+            'start_date': line.known_start_date,
             'end_date': line.episode_end_date,
             'outcome': values.get(f'LOT-{n}-outcome'),
             'mrd_status': mrd_status,

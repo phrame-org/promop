@@ -40,7 +40,8 @@ The importer:
   - Episodes (lines of therapy) get new ids, and each episode event follows
     its episode and its clinical row to theirs. An event whose row is not in
     the export, or whose table is named by a concept the target lacks, is left
-    out and counted. Only the episode and its events travel: a line's
+    out and counted. Only the episode, its events and whether its start date is
+    a placeholder ("start_date_unknown") travel: a line's
     assertion and patient-reported detail (TherapyLineAssertion,
     TherapyLineDetail) are not in an export, so a line asserted with no drug
     exposures arrives as a header the derivation does not count.
@@ -88,7 +89,7 @@ from omop_core.management.commands.export_org_patients import referenced_concept
 from omop_core.services.pk import LOCAL_CONCEPT_MIN_ID, next_pk, next_pk_batch
 from omop_core.services.prolog_cleanup import delete_prolog_data_for_persons
 from omop_core.services.patient_record_service import refresh_patient_record
-from omop_oncology.models import Episode, EpisodeEvent
+from omop_oncology.models import Episode, EpisodeEvent, TherapyLineDetail
 from prolog_surveys.models import (
     SurveyAnswer as PrologSurveyAnswer,
     SurveyResponse as PrologSurveyResponse,
@@ -722,11 +723,16 @@ class Command(BaseCommand):
             ))
             Episode.objects.bulk_create([
                 Episode(**{
-                    **_build_omop_row(row, 'episode_id', episode_ids[row.get('episode_id')],
+                    **_build_omop_row({k: v for k, v in row.items() if k != 'start_date_unknown'},
+                                      'episode_id', episode_ids[row.get('episode_id')],
                                       new_pid, concept_map, ()),
                     'episode_parent_id': episode_ids.get(row.get('episode_parent_id')),
                 })
                 for row in episodes
+            ], batch_size=500)
+            TherapyLineDetail.objects.bulk_create([
+                TherapyLineDetail(episode_id=episode_ids[row.get('episode_id')], start_date_unknown=True)
+                for row in episodes if row.get('start_date_unknown')
             ], batch_size=500)
             events = []
             for event in omop_data.get('episode_events') or []:

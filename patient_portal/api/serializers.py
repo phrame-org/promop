@@ -1844,6 +1844,22 @@ class ProcedureOccurrenceSerializer(ConfidenceWriteMixin, serializers.ModelSeria
 
 
 class EpisodeSerializer(serializers.ModelSerializer):
+    """``start_date_unknown``: episode_start_date is only a placeholder (#2866).
+    Writing another start date clears it."""
+    start_date_unknown = serializers.SerializerMethodField()
+
+    def get_start_date_unknown(self, obj):
+        return obj.known_start_date is None
+
+    def update(self, instance, validated_data):
+        before = instance.episode_start_date
+        episode = super().update(instance, validated_data)
+        if episode.known_start_date is None and episode.episode_start_date != before:
+            from omop_core.services.episode_service import mark_start_unknown
+
+            mark_start_unknown(episode, False)
+        return episode
+
     class Meta:
         model = Episode
         fields = [
@@ -1851,7 +1867,7 @@ class EpisodeSerializer(serializers.ModelSerializer):
             'episode_start_date', 'episode_start_datetime',
             'episode_end_date', 'episode_end_datetime',
             'episode_number', 'episode_object_concept', 'episode_type_concept',
-            'episode_source_value', 'episode_source_concept',
+            'episode_source_value', 'episode_source_concept', 'start_date_unknown',
         ]
 
 

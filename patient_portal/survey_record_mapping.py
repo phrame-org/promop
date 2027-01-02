@@ -362,7 +362,7 @@ def _detail_fields() -> set[str]:
     """The line details a mapping may write: TherapyLineDetail's answer columns."""
     from omop_oncology.models import TherapyLineDetail
 
-    own = {'id', 'episode', 'source_references', 'updated_at'}
+    own = {'id', 'episode', 'start_date_unknown', 'source_references', 'updated_at'}
     return {f.name for f in TherapyLineDetail._meta.get_fields() if getattr(f, 'concrete', False)} - own
 
 
