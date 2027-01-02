@@ -5409,13 +5409,14 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         # Parse the file
         FILE_KINDS = {'garmin': 'Garmin .fit', 'apple': 'Apple Health export.zip',
                       'oura': 'Oura Ring export'}
+        by_start = []       # the file's sleep as it was dated before, to replace
         try:
             if device_type == 'garmin':
-                samples = parse_garmin_fit(file_bytes)
+                samples = parse_garmin_fit(file_bytes, by_start=by_start)
             elif device_type == 'oura':
                 samples = parse_oura_export(file_bytes, name)
             else:
-                samples = parse_apple_health_export(file_bytes)
+                samples = parse_apple_health_export(file_bytes, by_start=by_start)
         except Exception as e:
             if isinstance(e, OuraExportRefused):
                 # The parser's own refusals (not an archive, no export files, too
@@ -5431,13 +5432,14 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
 
         # An Oura export holds one total per day, and Oura revises recent days,
         # so a later export replaces the days an earlier one wrote (as a Garmin
-        # sync does); .fit and Apple Health files are pieces of a day and stack.
+        # sync does); .fit and Apple Health files are pieces of a day and stack,
+        # sleep apart (``_write_wearable_samples``).
         return self._store_wearable_samples(
             request, person, device_type, samples, uploaded.name or 'unknown',
-            replace_daily=device_type == 'oura')
+            replace_daily=device_type == 'oura', superseded=by_start)
 
     def _store_wearable_samples(self, request, person, device_type, samples, filename,
-                                replace_daily=False):
+                                replace_daily=False, superseded=()):
         """Write wearable samples as OMOP rows, record the upload, and answer.
 
         Shared by the file upload and the Garmin Connect sync, so both resolve
@@ -5479,7 +5481,8 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
             if not record_permitted(person):
                 return Response({'error': RECORD_OFF}, status=status.HTTP_403_FORBIDDEN)
             result = self._write_wearable_samples(
-                request.user, person, device_type, samples, filename, replace_daily)
+                request.user, person, device_type, samples, filename, replace_daily,
+                superseded=superseded)
         if isinstance(result, Response):
             return result
 
@@ -5491,7 +5494,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         return Response(result)
 
     def _write_wearable_samples(self, uploaded_by, person, device_type, samples, filename,
-                                replace_daily, keep_larger=False):
+                                replace_daily, keep_larger=False, superseded=()):
         """The rows and the history row of one upload. Call inside a
         transaction holding the patient's lock (``_store_wearable_samples``).
         Returns the result to answer with, or a Response that refuses.
@@ -5499,7 +5502,20 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         ``keep_larger`` is for a source whose day value is a running total
         that may still be partial (a phone's sync): for a summed metric it
         does not replace a larger figure this device already stored for the
-        day, a file's or an earlier sync's."""
+        day, a file's or an earlier sync's.
+
+        ``superseded`` is what this file's data was stored as when sleep was
+        dated by its start (``_sleep_by_start``). A file's sleep entry in the
+        history says ``night`` when it is dated by wake date; a file row
+        without it is from before, and would count a night twice:
+
+        * An Apple export holds whole nights, so on every date it covers, by
+          either rule, the older rows of earlier exports are removed. Among
+          rows dated by night the larger figure for a day stands.
+        * ``.fit`` files are pieces of a day: an older row goes only when it is
+          exactly what this file's data was stored as, and rows stack. A day
+          the Garmin Connect sync or push holds is theirs unless the file has
+          more of it."""
         from django.db import connection
         from omop_core.services.pk import next_pk_batch as _next_pk_batch
         from omop_core.services import wearable_rows as device_rows
@@ -5626,7 +5642,8 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         own_rows, other_rows = set(), set()
         own_values = set()                          # (metric_key, date, value)
         # Only the days in this upload can hold a duplicate of one of its samples.
-        days = (min(s.date for s in samples), max(s.date for s in samples))
+        dates = [s.date for s in (*samples, *superseded)]
+        days = (min(dates), max(dates))
         # Build set of (metric_key, date, value) that already exist. Both
         # tables are read: a code whose mapping moved table has rows in the
         # one it left until they are relocated, and a day must not be stored
@@ -5688,6 +5705,17 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         # would come back to replace it.
         synced_days = {} if replace_daily else self._synced_days(person, device_type, days)
 
+        slept = [s for s in samples if s.metric_key == 'sleep_duration']
+        from_file = not replace_daily and filename.lower().endswith(('.zip', '.fit'))
+        # A night is one day's sleep in an Apple export, which holds it whole.
+        whole_nights = from_file and device_type == 'apple'
+        old_rows, night_rows, garmin_sync_rows = {}, {}, {}
+        if from_file and (slept or superseded):
+            old_rows, night_rows, sync_rows = self._sleep_rows_by_upload(
+                person, device_type, days, wearable_rows)
+            if device_type == 'garmin':
+                garmin_sync_rows = sync_rows
+
         pending_measurements = []
         pending_observations = []
         # dedup key -> (table, the row this upload writes for it)
@@ -5699,6 +5727,48 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         unmapped_metrics = set()
 
         unresolved_samples = 0
+
+        def drop(row_table, row_id):
+            (stale_observation_ids if row_table == 'observation'
+             else stale_measurement_ids).append(row_id)
+
+        def outdated(day, rows):
+            for row in rows:
+                drop(row[0], row[1])
+                existing_keys.discard(('sleep_duration', day, row[2]))
+
+        # A phone sync may have filed a night under either date, so its row for
+        # a day can hold part of the next day's night. An export leaves both
+        # days' sleep as it is: replacing or adding there loses a night or
+        # counts one twice.
+        phone_days = set()
+        if whole_nights and slept:
+            for metric_key, day in self._synced_days(
+                    person, device_type, (days[0] - timedelta(days=1), days[1])):
+                if metric_key == 'sleep_duration':
+                    held_day = _date.fromisoformat(day)
+                    phone_days.update((held_day, held_day + timedelta(days=1)))
+        # (date) -> the stored row that already says what this upload does.
+        unchanged = {}
+
+        if whole_nights:
+            new_values = {s.date: round(s.value, 2) for s in slept}
+            for day in {s.date for s in (*slept, *superseded)} - phone_days:
+                rows = old_rows.pop(day, [])
+                # A row that needs no change is kept: rewriting it would leave the
+                # earlier upload's history naming a row that is gone, and deleting
+                # that upload would then take the new one for the same row moved.
+                same = next((r for r in rows if round(r[2], 2) == new_values.get(day)), None)
+                if same is not None:
+                    unchanged[day] = same
+                outdated(day, [r for r in rows if r is not same])
+        else:
+            current = {(s.date, round(s.value, 2)) for s in slept}
+            for old in superseded:
+                value = round(old.value, 2)
+                if (old.date, value) not in current:
+                    rows = old_rows.get(old.date, [])
+                    outdated(old.date, [r for r in rows if round(r[2], 2) == value])
 
         for sample in samples:
             code = codes.get(sample.metric_key)
@@ -5721,6 +5791,10 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
             table = code.table
             day_rows = wearable_rows.get((sample.metric_key, sample.date), ())
             summed = sample.metric_key in CUMULATIVE_METRICS
+
+            if sample.metric_key == 'sleep_duration' and sample.date in phone_days:
+                duplicates_skipped += 1
+                continue
 
             synced_row = synced_days.get((sample.metric_key, sample.date.isoformat()))
             if synced_row is not None:
@@ -5745,6 +5819,17 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                 # phone has not sent the whole day (yet). Left as stored.
                 duplicates_skipped += 1
                 continue
+
+            if sample.metric_key == 'sleep_duration':
+                held = garmin_sync_rows.get(sample.date, [])
+                if whole_nights:
+                    held = night_rows.get(sample.date, [])
+                if any(round(value, 2) >= dedup_key[2] for _table, _id, value in held):
+                    duplicates_skipped += 1
+                    continue
+                for row_table, row_id, value in held:
+                    drop(row_table, row_id)
+                    existing_keys.discard(('sleep_duration', sample.date, value))
 
             if replace_daily:
                 # Keep one stored row that already says this, drop the rest of
@@ -5843,6 +5928,11 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                      'row_id': None if row is None else row.pk}
             if row is not None:
                 entry['row_table'] = table
+            if from_file and s.metric_key == 'sleep_duration':
+                entry['night'] = True       # dated by wake date
+                kept = unchanged.get(s.date)
+                if row is None and kept is not None:
+                    entry['row_table'], entry['row_id'] = kept[0], kept[1]
             sample_summary.append(entry)
         WearableUpload.objects.create(
             person=person,
@@ -5937,6 +6027,49 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         if replace_daily or replaced_count:
             result['replaced'] = replaced_count
         return result
+
+    @staticmethod
+    def _sleep_rows_by_upload(person, device_type, days, stored):
+        """``(old, night, sync)``, each ``{date: [(table, id, value), ...]}``:
+        the ``sleep_duration`` rows of ``stored`` within ``days`` that this
+        device's files wrote dated by start and by night, and that its syncs
+        wrote.
+
+        On the evidence of the upload history: an entry that names the row, or,
+        from before rows were recorded, one that lists the value of a file
+        where no other upload names the row.
+        """
+        suffix = {'apple': '.zip', 'garmin': '.fit'}.get(device_type)
+        named, others, values = {}, set(), set()
+        for upload in WearableUpload.objects.filter(person=person).only(
+                'device_type', 'filename', 'sample_summary'):
+            own = upload.device_type == device_type
+            a_file = suffix is not None and (upload.filename or '').lower().endswith(suffix)
+            for entry in upload.sample_summary or []:
+                if not isinstance(entry, dict) or entry.get('metric') != 'sleep_duration':
+                    continue
+                if 'row_id' in entry:
+                    if entry['row_id'] is None:
+                        continue
+                    key = (entry.get('row_table'), entry['row_id'])
+                    if not own:
+                        others.add(key)
+                    elif named.get(key) != 'night':     # once dated by night, it stays so
+                        named[key] = ('night' if entry.get('night') else 'old') if a_file else 'sync'
+                elif own and a_file and isinstance(entry.get('value'), (int, float)):
+                    values.add((str(entry.get('date')), round(entry['value'], 2)))
+        found = {kind: defaultdict(list) for kind in ('old', 'night', 'sync')}
+        for (metric, day), rows in stored.items():
+            if metric != 'sleep_duration' or not days[0] <= day <= days[1]:
+                continue
+            for row_table, row_id, value in rows:
+                key = (row_table, row_id)
+                kind = named.get(key)
+                if kind is None and key not in others and (day.isoformat(), round(value, 2)) in values:
+                    kind = 'old'
+                if kind is not None:
+                    found[kind][day].append((row_table, row_id, value))
+        return found['old'], found['night'], found['sync']
 
     @staticmethod
     def _close_synced_days(person, upload):
@@ -8755,6 +8888,25 @@ class _OmopFilterMixin(_ListQueryParamsMixin):
             raise ValueError(raw)
         return value
 
+    def _id_order(self, model):
+        """The order for a read by id, keyset or numbered pages.
+
+        For one patient's rows it is ``<pk> + 0``, which no index serves.
+        Ordering by the bare pk lets PostgreSQL walk the primary key past every
+        other patient's rows for a small page, over 30s on a large table (#3401);
+        with the expression it reads the patient's rows and sorts them. A read
+        of no one patient keeps the bare pk: sorting the whole table is worse.
+        """
+        pk = model._meta.pk.name
+        if self.request.query_params.get('person_id'):
+            return (F(pk) + 0).asc()
+        return pk
+
+    def _ordered_for_pagination(self, queryset):
+        if queryset.ordered or not self.clinical_filter_fields:
+            return super()._ordered_for_pagination(queryset)
+        return queryset.order_by(self._id_order(queryset.model))
+
     def paginate_queryset(self, queryset):
         if self._keyset_after() is not None:
             self.paginator.django_paginator_class = _UncappedPaginator
@@ -8868,7 +9020,7 @@ class _OmopFilterMixin(_ListQueryParamsMixin):
         after = self._keyset_after() if self.action == 'list' else None
         if after is not None:
             pk = qs.model._meta.pk.name
-            qs = qs.filter(**{f'{pk}__gt': after}).order_by(pk)
+            qs = qs.filter(**{f'{pk}__gt': after}).order_by(self._id_order(qs.model))
         return qs
 
 

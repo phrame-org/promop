@@ -23,6 +23,7 @@ from patient_portal.models import Identity
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import connection
 from django.test import RequestFactory, TestCase, TransactionTestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from django.core.management import call_command
 from django.core.management.base import CommandError
@@ -1859,6 +1860,30 @@ class OmopClinicalPaginationTest(TestCase):
         self.assertTrue(appeared)
         self.assertEqual([r['measurement_id'] for r in resp.data['results']],
                          [889001, 889030, 889031, 889032])
+
+    def _page_order(self, route, table, **params):
+        with CaptureQueriesContext(connection) as queries:
+            resp = self.client.get(f'/api/v1/{route}/', {'page_size': 2, **params})
+        self.assertEqual(resp.status_code, status.HTTP_200_OK, resp.data)
+        sql = next(q['sql'] for q in queries.captured_queries
+                   if f'FROM "{table}"' in q['sql'] and 'LIMIT' in q['sql'])
+        return sql.split('ORDER BY ')[1].split(' LIMIT')[0]
+
+    def test_one_patients_pages_are_not_ordered_by_the_bare_primary_key(self):
+        # ORDER BY <pk> makes PostgreSQL walk the primary key for a small page.
+        for route, pk, _ in self.KEYSET_ROUTES:
+            table = pk.removesuffix('_id')
+            for extra in ({}, {f'{pk}__gt': 0}):
+                with self.subTest(route=route, extra=extra):
+                    order = self._page_order(
+                        route, table, person_id=self.person.person_id, **extra)
+                    self.assertEqual(order, f'("{table}"."{pk}" + 0) ASC')
+
+    def test_pages_of_no_one_patient_keep_the_primary_key_order(self):
+        for extra in ({}, {'measurement_id__gt': 0}):
+            with self.subTest(extra=extra):
+                order = self._page_order('measurements', 'measurement', **extra)
+                self.assertEqual(order, '"measurement"."measurement_id" ASC')
 
     def test_keyset_does_not_widen_the_reader_scope(self):
         other = Person.objects.create(person_id=88902, year_of_birth=1980)
@@ -18898,6 +18923,17 @@ class WearableHrvStatisticTest(TestCase):
             from omop_core.services.wearable_parsers import parse_garmin_fit
             return parse_garmin_fit(b'not-a-real-fit-file')
 
+    def test_fit_sleep_levels_are_on_the_date_each_night_ends(self):
+        import datetime
+
+        at = lambda day, hour: datetime.datetime(2024, 7, day, hour, 0, 0)
+        levels = [(at(1, 23), 1), (at(2, 1), 2), (at(2, 4), 3), (at(2, 7), 0),
+                  (at(2, 23), 1), (at(3, 2), 0)]
+        samples = self._parse_fit_with_messages(
+            [('sleep_level', {'timestamp': ts, 'sleep_level': level}) for ts, level in levels])
+        nights = {s.date.isoformat(): s.value for s in samples if s.metric_key == 'sleep_duration'}
+        self.assertEqual(nights, {'2024-07-02': 8.0, '2024-07-03': 3.0})
+
     def test_garmin_hrv_status_is_stored_as_rmssd(self):
         import datetime
 
@@ -19167,6 +19203,165 @@ class WearableUploadEndpointTest(TestCase):
         )
         self.assertEqual(resp.status_code, 200, resp.data)
         return resp.data
+
+    # ── Sleep is dated by the night's wake date ─────────────────────────────
+
+    def _export(self, *spans, name='export.zip'):
+        import io as _io
+        import zipfile
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        records = ''.join(
+            '<Record type="HKCategoryTypeIdentifierSleepAnalysis" '
+            f'value="HKCategoryValueSleepAnalysisAsleepCore" startDate="{a} -0700" endDate="{b} -0700"/>'
+            for a, b in spans)
+        buf = _io.BytesIO()
+        with zipfile.ZipFile(buf, 'w') as zf:
+            zf.writestr('apple_health_export/export.xml',
+                        f'<?xml version="1.0" encoding="UTF-8"?><HealthData>{records}</HealthData>')
+        return SimpleUploadedFile(name, buf.getvalue(), content_type='application/zip')
+
+    def _upload_export(self, *spans, old_dating=False):
+        """Upload an export; ``old_dating`` as before, each record on its start date."""
+        from unittest import mock
+        from omop_core.services import wearable_parsers
+        from omop_core.services.wearable_parsers import parse_apple_health_export
+
+        upload = lambda: self._client_as(self.identity).post(
+            '/api/v1/patient-records/upload-wearable/',
+            {'device_type': 'apple', 'file': self._export(*spans)}, format='multipart')
+        if old_dating:
+            def parse(file_bytes, by_start=None):
+                with mock.patch.object(wearable_parsers, 'NIGHT_START_SHIFT', timedelta(0)):
+                    return parse_apple_health_export(file_bytes)
+            with mock.patch.object(wearable_parsers, 'parse_apple_health_export', parse):
+                response = upload()
+            from omop_core.models import WearableUpload
+            for row in WearableUpload.objects.filter(person=self.person):
+                for entry in row.sample_summary:
+                    entry.pop('night', None)
+                row.save(update_fields=['sample_summary'])
+        else:
+            response = upload()
+        self.assertEqual(response.status_code, 200, response.data)
+
+    def _sleep_rows(self):
+        concept = self.wearable_concepts['sleep_duration']
+        return sorted((d.isoformat(), float(v)) for d, v in Observation.objects.filter(
+            person=self.person, observation_concept=concept
+        ).values_list('observation_date', 'value_as_number'))
+
+    # 23:00 to 07:00, then the next night with a longer evening.
+    NIGHTS = [('2024-07-01 23:00:00', '2024-07-02 01:00:00'), ('2024-07-02 01:00:00', '2024-07-02 07:00:00'),
+              ('2024-07-02 20:00:00', '2024-07-03 00:00:00'), ('2024-07-03 00:00:00', '2024-07-03 01:00:00')]
+
+    def test_uploading_again_replaces_sleep_dated_by_its_start(self):
+        self._upload_export(*self.NIGHTS, old_dating=True)
+        self.assertEqual(self._sleep_rows(), [('2024-07-01', 2.0), ('2024-07-02', 10.0), ('2024-07-03', 1.0)])
+        self._upload_export(*self.NIGHTS)
+        # One row a day, the night's own: the larger old figure does not stand.
+        nights = [('2024-07-02', 8.0), ('2024-07-03', 5.0)]
+        self.assertEqual(self._sleep_rows(), nights)
+        self._upload_export(*self.NIGHTS)
+        self.assertEqual(self._sleep_rows(), nights)
+
+    def test_a_later_export_with_more_of_a_night_replaces_the_day(self):
+        self._upload_export(*self.NIGHTS[:1])
+        self._upload_export(*self.NIGHTS[:2])
+        self.assertEqual(self._sleep_rows(), [('2024-07-02', 8.0)])
+        self._upload_export(*self.NIGHTS[:1])
+        self.assertEqual(self._sleep_rows(), [('2024-07-02', 8.0)])
+
+    def test_an_old_row_is_replaced_even_when_the_new_export_dates_the_records_differently(self):
+        # As a re-export after the clocks changed writes them: an hour earlier.
+        self._upload_export(('2024-07-02 00:30:00', '2024-07-02 06:30:00'),
+                            ('2024-07-02 22:00:00', '2024-07-03 00:00:00'), old_dating=True)
+        self.assertEqual(self._sleep_rows(), [('2024-07-02', 8.0)])
+        self._upload_export(('2024-07-01 23:30:00', '2024-07-02 05:30:00'),
+                            ('2024-07-02 21:00:00', '2024-07-02 23:00:00'))
+        self.assertEqual(self._sleep_rows(), [('2024-07-02', 6.0), ('2024-07-03', 2.0)])
+
+    def test_an_export_leaves_the_sleep_the_phone_sync_holds(self):
+        from omop_core.services.wearable_parsers import WearableSample
+        from patient_portal.api.views import PatientRecordViewSet
+
+        # The sync filed two nights under the dates they began.
+        PatientRecordViewSet()._write_wearable_samples(
+            self.identity, self.person, 'apple',
+            [WearableSample('sleep_duration', date(2024, 7, 1), 8.0),
+             WearableSample('sleep_duration', date(2024, 7, 2), 6.0)],
+            'Open Wearables sync (iPhone) 2024-07', True, keep_larger=True)
+        held = [('2024-07-01', 8.0), ('2024-07-02', 6.0)]
+        self._upload_export(('2024-07-01 23:00:00', '2024-07-02 07:30:00'),
+                            ('2024-07-02 23:00:00', '2024-07-03 05:00:00'))
+        self.assertEqual(self._sleep_rows(), held)
+        # A night the sync holds nothing near is still the file's.
+        self._upload_export(('2024-07-09 23:00:00', '2024-07-10 05:00:00'))
+        self.assertEqual(self._sleep_rows(), held + [('2024-07-10', 6.0)])
+
+    def test_deleting_the_older_upload_after_uploading_again_keeps_a_changed_night_only(self):
+        from omop_core.models import WearableUpload
+
+        night = ('2024-07-02 01:00:00', '2024-07-02 07:00:00')       # the same date by either rule
+        self._upload_export(night, old_dating=True)
+        row = Observation.objects.get(person=self.person,
+                                      observation_concept=self.wearable_concepts['sleep_duration'])
+        self._upload_export(night)
+        self.assertEqual(self._sleep_rows(), [('2024-07-02', 6.0)])
+        newest = WearableUpload.objects.filter(person=self.person).order_by('-id').first()
+        entry = next(e for e in newest.sample_summary if e['metric'] == 'sleep_duration')
+        self.assertEqual((entry['row_id'], entry['night']), (row.pk, True))
+
+    def test_a_fit_file_leaves_a_day_the_garmin_sync_holds_unless_it_has_more(self):
+        from unittest import mock
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from omop_core.services.wearable_parsers import WearableSample
+        from patient_portal.api.views import PatientRecordViewSet
+
+        slept = lambda hours: WearableSample('sleep_duration', date(2024, 7, 2), hours)
+        PatientRecordViewSet()._write_wearable_samples(
+            self.identity, self.person, 'garmin', [slept(7.2)], 'Garmin Connect sync x', True)
+        for hours, expected in ((7.0, 7.2), (7.5, 7.5)):
+            with mock.patch('omop_core.services.wearable_parsers.parse_garmin_fit',
+                            return_value=[slept(hours)]):
+                response = self._client_as(self.identity).post(
+                    '/api/v1/patient-records/upload-wearable/',
+                    {'device_type': 'garmin', 'file': SimpleUploadedFile('n.fit', b'x')},
+                    format='multipart')
+            self.assertEqual(response.status_code, 200, response.data)
+            self.assertEqual(self._sleep_rows(), [('2024-07-02', expected)])
+
+    def test_a_fit_file_uploaded_again_replaces_its_old_rows_and_other_files_stack(self):
+        from unittest import mock
+
+        def upload(samples, by_start=()):
+            def parse(file_bytes, by_start=None, _old=by_start):
+                by_start.extend(_old)
+                return samples
+            with mock.patch('omop_core.services.wearable_parsers.parse_garmin_fit', parse):
+                response = self._client_as(self.identity).post(
+                    '/api/v1/patient-records/upload-wearable/',
+                    {'device_type': 'garmin',
+                     'file': SimpleUploadedFile('night.fit', b'x', content_type='application/octet-stream')},
+                    format='multipart')
+            self.assertEqual(response.status_code, 200, response.data)
+
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from omop_core.services.wearable_parsers import WearableSample
+
+        def unmarked():
+            from omop_core.models import WearableUpload
+            for row in WearableUpload.objects.filter(person=self.person):
+                for entry in row.sample_summary:
+                    entry.pop('night', None)
+                row.save(update_fields=['sample_summary'])
+
+        slept = lambda day, hours: WearableSample('sleep_duration', date(2024, 7, day), hours)
+        old = [slept(1, 1.0), slept(2, 7.0)]
+        upload(old)
+        unmarked()                                    # as before the change
+        upload([slept(2, 1.5)])                       # a nap, another file
+        upload([slept(2, 8.0)], by_start=old)         # the night's file again
+        self.assertEqual(self._sleep_rows(), [('2024-07-02', 1.5), ('2024-07-02', 8.0)])
 
     def test_observation_domain_metrics_are_written_to_observation(self):
         """Routing follows concept.domain_id, not a hard-coded metric list.
@@ -37051,6 +37246,49 @@ class OpenWearablesEndpointTest(TestCase):
                                   token=tokens['access_token'])
         return response, used
 
+    def _sleep_days(self):
+        from omop_core.models import OpenWearablesDay
+        return dict(OpenWearablesDay.objects.filter(metric_key='sleep_duration').values_list('day', 'total'))
+
+    def _night_records(self, evening):
+        """23:00 to 07:00 in Denver, two stages either side of midnight."""
+        morning = evening + timedelta(days=1)
+        return [
+            {'id': f'light-{evening}', 'stage': 'light', 'zoneOffset': '-07:00',
+             'startDate': f'{evening}T23:00:00-07:00', 'endDate': f'{morning}T01:00:00-07:00'},
+            {'id': f'deep-{evening}', 'stage': 'deep', 'zoneOffset': '-07:00',
+             'startDate': f'{morning}T01:00:00-07:00', 'endDate': f'{morning}T07:00:00-07:00'},
+        ]
+
+    def test_a_night_across_midnight_is_stored_on_its_wake_date(self):
+        tokens = self._connect()
+        evening = self.day - timedelta(days=1)
+        response, _ = self._sync(tokens, sleep=self._night_records(evening))
+        self.assertEqual(response.status_code, 202, response.content)
+        self.assertEqual(self._sleep_days(), {self.day: 8.0})
+
+    def test_sleep_counted_by_start_date_is_not_counted_again_when_resent(self):
+        from omop_core.models import OpenWearablesConnection
+
+        from unittest import mock
+
+        tokens = self._connect()
+        evening = self.day - timedelta(days=1)
+        by_start = lambda readings, _last: [r._replace(day=r.started) if r.started else r for r in readings]
+        with mock.patch('omop_core.services.open_wearables.date_as_counted', by_start):
+            self._sync(tokens, sleep=self._night_records(evening))
+        before = {evening: 2.0, self.day: 6.0}
+        self.assertEqual(self._sleep_days(), before)
+        OpenWearablesConnection.objects.update(sleep_dated_by_night_after=None)   # as before the field
+
+        response, _ = self._sync(tokens, sleep=self._night_records(evening))
+        self.assertEqual(response.status_code, 202, response.content)
+        self.assertEqual(self._sleep_days(), before)
+        self.assertEqual(OpenWearablesConnection.objects.get().sleep_dated_by_night_after, self.day)
+
+        self._sync(tokens, sleep=self._night_records(self.day))
+        self.assertEqual(self._sleep_days(), {**before, self.day + timedelta(days=1): 8.0})
+
     def _values(self, metric_key, person=None, day=None):
         from omop_core.models import Measurement, Observation
         concept = self.wearable_concepts[metric_key]
@@ -37866,7 +38104,7 @@ class OpenWearablesEndpointTest(TestCase):
         # 01:00 to 07:15 in Denver, less a quarter of an hour awake.
         self.assertEqual(self._values('sleep_duration'), [6.0])
 
-    def test_a_stage_belongs_to_the_day_it_started_on_as_in_an_export(self):
+    def test_a_stage_belongs_to_the_night_it_is_part_of_as_in_an_export(self):
         tokens = self._connect()
         night = self.day.isoformat()
         self._sync(tokens, sleep=[
@@ -37874,8 +38112,8 @@ class OpenWearablesEndpointTest(TestCase):
             {'id': 'a', 'stage': 'light', 'startDate': f'{night}T06:00:00Z', 'endDate': f'{night}T07:30:00Z'},
             {'id': 'b', 'stage': 'deep', 'startDate': f'{night}T07:30:00Z', 'endDate': f'{night}T09:30:00Z'},
         ])
-        self.assertEqual(self._values('sleep_duration', day=self.day - timedelta(days=1)), [1.5])
-        self.assertEqual(self._values('sleep_duration'), [2.0])
+        self.assertEqual(self._values('sleep_duration', day=self.day - timedelta(days=1)), [])
+        self.assertEqual(self._values('sleep_duration'), [3.5])
 
     def test_a_late_evening_record_belongs_to_that_evening(self):
         tokens = self._connect(time_zone='America/Denver')
