@@ -56,7 +56,7 @@ or apply Blueprint environment settings. If staging is not Blueprint-managed,
 associate the existing service when creating the Blueprint. Do not attach a
 service already managed by one Blueprint to a second Blueprint.
 
-The worker uses a 2 GB plan (`1c-2g`) with concurrency 1 and prefetch 1. This
+The worker uses a 4 GB plan (`2c-4g`) with concurrency 1 and prefetch 1. This
 avoids four processes independently loading the embedding model; it is not a
 diagnosis of the reported memory failure. The broker is 256 MB with
 `noeviction`, so memory pressure cannot silently evict queued jobs. These are

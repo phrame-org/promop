@@ -53,6 +53,13 @@ def test_production_yaml_keeps_http_settings_on_web_service():
     assert env['CELERY_BROKER_URL'] == {'key': 'CELERY_BROKER_URL', 'sync': False}
     assert {'ALLOWED_HOSTS', 'CORS_ALLOWED_ORIGINS', 'ADMIN_EMAIL'} <= env.keys()
     assert 'SERVICE_AUTH_SCOPES' not in env
+    # The worker uses whatever database the web service uses.
+    assert env['DATABASE_URL'] == {'key': 'DATABASE_URL', 'sync': False}
+    worker = next(s for s in config['services'] if s['name'] == 'promop-worker')
+    worker_env = {e['key']: e for e in worker['envVars']}
+    assert worker_env['DATABASE_URL']['fromService'] == {
+        'name': 'promop', 'type': 'web', 'envVarKey': 'DATABASE_URL',
+    }
 
 
 @pytest.mark.parametrize('service_name', ['promop', 'promop-worker'])
@@ -134,7 +141,8 @@ def test_staging_hosts_identity_for_phr_and_production_does_not_yet():
     # PROMOP's own audience first, then each sibling that checks `aud` (exact#700).
     assert staging['FAMILY_AUTH_AUDIENCE']['value'] == 'promop-api,exact-api,soc-api,labs-api'
     assert staging['PHR_AUDIENCE']['value'] == 'promop-api'
-    assert staging['FAMILY_AUTH_SIGNUP_ORGS']['value'] == 'phr:PHRAME'
+    # Whether patients may sign up is the deployment's choice, not a sync's.
+    assert staging['FAMILY_AUTH_SIGNUP_ORGS'] == {'key': 'FAMILY_AUTH_SIGNUP_ORGS', 'sync': False}
     # phr's sign-ups verify on phr, at the origin CORS lets call the API.
     app_slug, app_url = staging['FAMILY_AUTH_APP_URLS']['value'].split('=')
     assert app_slug == 'phr'

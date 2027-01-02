@@ -43,10 +43,11 @@ services:
         generateValue: true
       - key: DEBUG
         value: "False"
+      # Dashboard-managed, as on staging. No database is declared in this file:
+      # a sync creates a declared database that does not exist, and a link to
+      # it replaces the address the service is using.
       - key: DATABASE_URL
-        fromDatabase:
-          name: promop-db
-          property: connectionString
+        sync: false
       # Deliberately dashboard-managed, not wired from the blueprint. Setting
       # it here would make production the first place the queued path ever
       # runs. Paste the redis connection string in once the path has been
@@ -154,9 +155,10 @@ services:
       - key: DEBUG
         value: "False"
       - key: DATABASE_URL
-        fromDatabase:
-          name: promop-db
-          property: connectionString
+        fromService:
+          name: promop
+          type: web
+          envVarKey: DATABASE_URL
       - key: CELERY_BROKER_URL
         fromService:
           name: promop-redis
@@ -291,9 +293,12 @@ services:
       # rejects every sign-in.
       - key: FAMILY_AUTH_AUDIENCE
         value: promop-api,exact-api,soc-api,labs-api
-      # phr's sign-up org, kept in place by every deploy (ensure_signup_orgs).
+      # phr's sign-up org as slug:Name, kept in place by every deploy
+      # (ensure_signup_orgs). Dashboard-managed: a value here is put back by
+      # every sync, which would turn public sign-up on again after it was
+      # switched off for a deployment.
       - key: FAMILY_AUTH_SIGNUP_ORGS
-        value: "phr:PHRAME"
+        sync: false
       # Where phr's patients verify their email: the phr installation itself.
       - key: FAMILY_AUTH_APP_URLS
         value: "phr=https://phr-7kf7.onrender.com"
@@ -318,7 +323,7 @@ services:
     branch: dev
     region: oregon
     autoDeploy: true
-    plan: 1c-2g
+    plan: 2c-4g
     # CPU-only torch: see the staging web service's build command (#2937).
     buildCommand: python scripts/verify_source_catalog_snapshots.py && bash scripts/install-python-deps.sh
     startCommand: bash start-worker.sh
@@ -420,8 +425,3 @@ services:
     plan: 256mb
     ipAllowList: []
     maxmemoryPolicy: noeviction
-
-databases:
-  - name: promop-db
-    databaseName: promop
-    user: promop

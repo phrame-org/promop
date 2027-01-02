@@ -15,6 +15,14 @@ a value written in `render.yaml` is put back by every Blueprint sync, which
 removes a custom domain added on the Environment page and makes every request
 to that domain a 400. Keep custom domains in the dashboard value.
 
+`DATABASE_URL` is `sync: false` on `promop` for that reason too, and
+`promop-worker` takes its value from `promop`. `render.yaml` declares no
+database: a sync would create a declared database that does not exist (open to
+the public internet unless it has an `ipAllowList`), and a `fromDatabase` link
+would repoint production at it. Create databases in the dashboard, and after
+changing `promop`'s `DATABASE_URL` set the same value on `promop-worker`, which
+holds its own copy between syncs.
+
 `scripts/prepare-deployment.sh`, which `start.sh` invokes, runs `check --deploy --fail-level ERROR`
 before migrations. This check
 now applies the same production settings guard as the web process and the
