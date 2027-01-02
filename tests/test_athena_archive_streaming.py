@@ -211,6 +211,8 @@ def test_archive_can_be_scanned_then_loaded_into_postgres(tmp_path):
     command._direct = False
     assert command._load_concepts(dry_run=True) == 1
     assert command._load_concepts(dry_run=False) == 1
+    warning = next(line for line in command.stdout.getvalue().splitlines() if 'this bundle has no' in line)
+    assert 'HemOnc' in warning and 'NAACCR' in warning and 'LOINC' not in warning
     concept = loader.Concept.objects.get(pk=999001)
     assert concept.concept_name == 'Streamed concept é'
     assert concept.vocabulary_id == 'LOINC'

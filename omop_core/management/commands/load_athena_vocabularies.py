@@ -1364,6 +1364,15 @@ class Command(EmbeddingLoadCommand):
                 self._record_incoming_concept_ids(incoming_ids)
         self._cleanup('CONCEPT.csv')
         self._log(f'  concepts: {count:,} loaded from {scanned:,} rows in {time.monotonic() - t:.0f}s')
+        if getattr(self, '_concept_code_scope', None) is None:
+            # Athena exports only what was ticked, so a bundle can lack a
+            # vocabulary promop uses and load without an error.
+            missing = sorted(VOCAB_SCOPE - vocab_counts.keys())
+            if missing:
+                self._log(
+                    f'  WARNING: this bundle has no concepts for {len(missing)} '
+                    f'vocabularies promop uses: {", ".join(missing)}'
+                )
         self._vocab_counts = vocab_counts
         self._concept_scanned = scanned
         return count
