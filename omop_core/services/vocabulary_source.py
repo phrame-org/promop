@@ -35,7 +35,7 @@ import requests
 from django.core.management.base import CommandError
 
 LFS_ENV = 'ATHENA_VOCABULARY_LFS_URL'
-LFS_TOKEN_ENV = 'ATHENA_VOCABULARY_LFS_TOKEN'
+LFS_TOKEN_ENV = 'ATHENA_VOCABULARY_LFS_TOKEN'  # nosec B105 - the variable's name, not a token
 GDRIVE_ENV = 'ATHENA_VOCABULARY_GDRIVE_URL'
 DEFAULT_LFS_URL = 'https://github.com/phrame-org/omop-vocabularies'
 MANIFEST_NAME = 'manifest.json'
