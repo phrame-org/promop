@@ -180,6 +180,7 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
+    'patient_portal.api.middleware.SettingChangeContextMiddleware',
     'patient_portal.api.middleware.AuditLogMiddleware',
     'patient_portal.api.middleware.ForcePasswordChangeMiddleware',
     # Ends a provider sign-in at its deadline, and a staff session that began

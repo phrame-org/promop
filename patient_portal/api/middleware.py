@@ -197,6 +197,24 @@ def _should_audit(request):
     return request.path.startswith(_AUDITED_PREFIXES)
 
 
+class SettingChangeContextMiddleware:
+    """Lets the setting-change log name the request behind a change
+    (patient_portal.setting_changes). The account is read when a change is made,
+    not here: a token's account is known only once the view has authenticated it."""
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        from patient_portal.setting_changes import current_request
+
+        token = current_request.set(request)
+        try:
+            return self.get_response(request)
+        finally:
+            current_request.reset(token)
+
+
 class AuditLogMiddleware:
     """
     Persists an audit-trail entry (HL7 PHR-S FM TI.2) for every audited API

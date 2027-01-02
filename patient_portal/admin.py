@@ -3,7 +3,7 @@ from django.contrib import admin
 from django.contrib.auth.admin import GroupAdmin, UserAdmin
 from django.contrib.auth.models import Group
 from .models import (
-    Identity, PatientMessage, PatientConsent, PatientInvitation, StaffInvitation, AuditEvent, BreakGlassGrant,
+    Identity, PatientMessage, PatientConsent, PatientInvitation, StaffInvitation, AuditEvent, BreakGlassGrant, SettingChange,
     ConsentPurpose, ConsentText, LegalDocument, LegalDocumentVersion, ConsentEvent,
     DocumentAcceptance, ConsentLedgerEntry,
 )
@@ -621,6 +621,36 @@ class AuditEventAdmin(admin.ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return False  # indelible via admin; deletion only through the audited retention job
+
+
+@admin.register(SettingChange)
+class SettingChangeAdmin(admin.ModelAdmin):
+    """Who changed an organization's settings or access, and how. Read-only: the
+    database writes it. Addresses are for superusers, as in the audit trail."""
+    list_display = ['changed_at', 'organization_slug', 'table_name', 'action', 'account_email',
+                    'old_values', 'new_values', 'made_by', 'source']
+    list_filter = ['action', 'table_name']
+    search_fields = ['=organization_slug', '^account_email', '^actor_email', '=actor_id']
+    ordering = ['-id']
+    _ADDRESSES = ('ip_address', 'database_address')
+
+    @admin.display(description='made by')
+    def made_by(self, change):
+        return (change.actor_email or change.actor_id or change.client_id
+                or (f'database login {change.database_user}' if not change.source else 'no signed-in account'))
+
+    def get_fields(self, request, obj=None):
+        return [f.name for f in SettingChange._meta.fields
+                if _is_superuser(request) or f.name not in self._ADDRESSES]
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(BreakGlassGrant)

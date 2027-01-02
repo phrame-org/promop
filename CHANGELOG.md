@@ -13,6 +13,10 @@ All notable changes to PRomop are documented here.
   give `patient`, and verification never raises the role. A `patient` grant at a public demo
   organization no longer lists or exports that organization's patients; professional grants there
   still do. Existing grants are not changed: review `doctor` grants held by self-signed-up accounts.
+- **Every change to an organization's settings or access is logged** (#3489) — old and new values,
+  when, which account or command, for sign-up settings, trusts, professional roles and staff accounts.
+  Changes made directly in the database are recorded too. Read it in the admin under Setting changes
+  ([docs](docs/setting-change-log_architecture.md)).
 - **Only staff can turn on public demo access** — an organization's own admins can still turn it off.
 
 ### Changed
