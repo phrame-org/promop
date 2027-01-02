@@ -6,7 +6,7 @@ from io import StringIO
 import pytest
 from django.core.management import call_command
 
-from omop_core.models import Concept, DrugExposure, PatientRecord
+from omop_core.models import Concept, ConditionOccurrence, DrugExposure, PatientRecord
 from omop_core.services.episode_service import author_therapy_line, upsert_therapy_line_episode
 from omop_core.services.mappings import (
     CONCEPT_DRUG_EXPOSURE_FIELD, CONCEPT_EHR_TYPE, CONCEPT_TREATMENT_REGIMEN,
@@ -170,10 +170,35 @@ def test_the_episode_api_shows_the_mark_and_clears_it_with_a_new_start(person):
     assert PatientRecord.objects.get(person=person).first_line_start_date == STARTED
 
 
-def test_the_episode_api_can_confirm_the_placeholder_day(person):
+def test_the_mark_is_read_only_in_the_episode_api(person):
     episode = _write(person, end_date=ENDED)
-    assert _patch(episode, start_date_unknown=False) is False
-    assert _stored(episode) == (ENDED, ENDED, ENDED)
+    assert _patch(episode, start_date_unknown=False) is True
+
+
+def test_a_start_corrected_in_django_admin_reaches_the_record(person, admin_client):
+    from django.forms.models import model_to_dict
+
+    episode = _write(person, end_date=ENDED)
+    refresh_patient_record(person)
+    form = {k: v for k, v in model_to_dict(Episode.objects.get(pk=episode.pk)).items() if v is not None}
+    form.update(episode_start_date=STARTED, episode_start_datetime_0='', episode_start_datetime_1='',
+                episode_end_datetime_0='', episode_end_datetime_1='')
+    response = admin_client.post(f'/admin/omop_oncology/episode/{episode.pk}/change/', form)
+    assert response.status_code == 302, response.content[:500]
+    assert _stored(episode) == (STARTED, ENDED, STARTED)
+    assert PatientRecord.objects.get(person=person).first_line_start_date == STARTED
+
+
+def test_the_raw_omop_tab_shows_the_mark(person, admin_user):
+    from rest_framework.test import APIClient
+
+    _write(person, end_date=ENDED)
+    refresh_patient_record(person)
+    client = APIClient()
+    client.force_authenticate(admin_user)
+    tables = client.get(f'/api/patient-info/{person.person_id}/omop/').data['tables']
+    row, = next(table for table in tables if table['key'] == 'episodes')['rows']
+    assert row['start_date_unknown'] is True
 
 
 def test_the_episode_api_moves_the_placeholder_with_the_end_date(person):
@@ -218,6 +243,37 @@ def test_a_resend_links_no_drugs_by_date_to_a_line_without_a_start(person, end):
     taken(2, date(2023, 10, 1))
     send(first_line_start_date=STARTED)
     assert linked() == {2}
+
+
+def test_another_cancers_line_does_not_decide_the_drug_window(person):
+    from types import SimpleNamespace
+
+    from omop_core.services.omop_write_service import sync_to_omop
+    from omop_core.services.mappings import CONCEPT_DISEASE_FIRST_OCCURRENCE
+
+    first_occurrence = ConceptFactory(
+        concept_id=CONCEPT_DISEASE_FIRST_OCCURRENCE, concept_name='Disease First Occurrence',
+        concept_code=str(CONCEPT_DISEASE_FIRST_OCCURRENCE), vocabulary=VocabularyFactory(vocabulary_id='OMOP'))
+    refresh_patient_record(person)
+    PatientRecord.objects.filter(person=person).update(disease='Multiple myeloma', disease_slug='multiple-myeloma')
+    ehr = Concept.objects.get(pk=CONCEPT_EHR_TYPE)
+    # bulk_create: a saved row would derive the record again and make this cancer the primary one.
+    ConditionOccurrence.objects.bulk_create([ConditionOccurrence(
+        condition_occurrence_id=1, person=person, condition_concept_id=0, condition_start_date=STARTED,
+        condition_type_concept=ehr, condition_source_value='Prostate cancer')])
+    other = Episode.objects.create(
+        episode_id=1, person=person, episode_concept=first_occurrence, episode_start_date=STARTED,
+        episode_object_concept_id=0, episode_type_concept=ehr, episode_source_value='disease:prostate-cancer')
+    secondary = _write(person, end_date=ENDED)
+    Episode.objects.filter(pk=secondary.pk).update(episode_parent_id=other.pk)
+    primary = _write(person, start_date=STARTED, end_date=ENDED)
+    assert primary.pk > secondary.pk
+    DrugExposure.objects.bulk_create([DrugExposure(
+        drug_exposure_id=1, person=person, drug_concept_id=0, drug_exposure_start_date=date(2023, 10, 1),
+        drug_type_concept=ehr, drug_source_value='bortezomib')])
+    sync_to_omop(SimpleNamespace(person=person, first_line_therapy='VRd', first_line_end_date=ENDED),
+                 {'first_line_therapy'}, today=TODAY)
+    assert list(EpisodeEvent.objects.values_list('episode_id', flat=True)) == [primary.pk]
 
 
 def test_the_printed_record_shows_the_end_alone():

@@ -998,7 +998,9 @@ def _sync_therapy_line(person, patient_info, line_number: int, prefix: str, toda
     if field_concept is None:
         return
 
-    existing_episode = Episode.objects.filter(person=person, episode_number=line_number).first()
+    # The primary cancer's line, as the writer below picks it (#1739).
+    from omop_core.services.disease_episodes import primary_lines
+    existing_episode = primary_lines(person).filter(episode_number=line_number).order_by('episode_id').first()
     ep_start = (existing_episode.known_start_date if existing_episode else None) or start_date
     ep_end = (existing_episode.episode_end_date if existing_episode else None) or end_date
 
