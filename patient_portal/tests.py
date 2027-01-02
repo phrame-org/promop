@@ -16895,6 +16895,18 @@ class OrganizationSerializerTest(TestCase):
         resp = self.client.patch('/api/orgs/ser-org/', {'allows_patient_only_signup': True}, format='json')
         self.assertEqual(resp.status_code, 200, resp.data)
 
+    def test_the_detail_read_says_whether_the_org_has_patients(self):
+        for prefix in ('/api/orgs/', '/api/v1/orgs/'):
+            self.assertIs(self.client.get(f'{prefix}ser-org/').data['has_patients'], False)
+        PatientRecord.objects.create(person=Person.objects.create(person_id=150237), organization=self.org)
+        admin = _make_user('ser-admin@test.com')
+        GroupAccess.objects.create(identity=admin, org=self.org, role='org_admin')
+        for user in (self.staff, admin):
+            self.client.force_authenticate(user=user)
+            for prefix in ('/api/orgs/', '/api/v1/orgs/'):
+                self.assertIs(self.client.get(f'{prefix}ser-org/').data['has_patients'], True)
+        self.assertNotIn('has_patients', self.client.get('/api/orgs/').data[0])
+
     def test_another_orgs_patients_do_not_stop_a_public_demo(self):
         PatientRecord.objects.create(person=Person.objects.create(person_id=150234),
                                      organization=_make_org('Elsewhere', 'elsewhere'))
