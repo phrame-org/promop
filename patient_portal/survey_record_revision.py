@@ -333,7 +333,7 @@ def _changed_lines(mapping: dict, person, record, previous: dict, written_lines:
 
         if not given or episode.episode_source_value != kwargs.get('source_value'):
             found.update(_regimen_answers(line_rule, episode.episode_source_value))
-        for key, value in (('start_date', episode.episode_start_date), ('end_date', episode.episode_end_date),
+        for key, value in (('start_date', episode.known_start_date), ('end_date', episode.episode_end_date),
                            ('progression_date', now['progression_date'])):
             question_key = line_rule.get(key)
             if not question_key or value is None:

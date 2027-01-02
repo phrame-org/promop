@@ -60,6 +60,16 @@ def test_what_the_record_changed_since_replaces_the_last_answer(mapped, patient,
     assert answers == {**ANSWERS, 'ended': {'date': '2020-03'}}
 
 
+def test_a_placeholder_start_is_not_offered_as_an_answer(mapped, patient, django_capture_on_commit_callbacks):
+    record, _ = patient
+    submit(mapped, record, ANSWERS, django_capture_on_commit_callbacks)
+    line = _line(record)
+    Episode.objects.filter(pk=line.pk).update(episode_start_date=dt.date(2020, 2, 2))
+    TherapyLineDetail.objects.filter(episode=line).update(start_date_unknown=True)
+
+    assert revision_answers(record.person_id, DEFINITION, dict(ANSWERS)) == ANSWERS
+
+
 def test_a_question_left_unanswered_is_filled_from_the_record(mapped, patient, django_capture_on_commit_callbacks):
     record, _ = patient
     without_stage = {k: v for k, v in ANSWERS.items() if k != 'stage'}

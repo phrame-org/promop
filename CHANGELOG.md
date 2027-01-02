@@ -15,6 +15,14 @@ All notable changes to PRomop are documented here.
 
 ### Fixed
 
+- **A line of therapy recorded without a start date no longer gets an invented one** (#2866) —
+  the day the answer was given was stored as the line's start, often after its end, and the last
+  treatment date was then unknown. The line is now marked as having no known start
+  (`start_date_unknown`): the record and the patient's therapy list leave the start empty, the
+  organization export and the Episode API carry the mark beside the placeholder date, and a start
+  given later replaces it. CancerBot's line sync no longer links drugs by date to a line with no
+  known start. Lines stored before this are unchanged, and `bulk_import_fhir_bundle` (synthetic
+  cohorts) still dates a line without a start today.
 - **Migration 0327 no longer stops a deploy when concept id 2100007900 is taken** (#2427) — an
   instance that minted local concepts at run time can already hold that id. The BCMA marker then
   takes an id above every existing concept, and the concept that holds 2100007900 is left as it is.

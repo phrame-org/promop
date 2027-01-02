@@ -96,7 +96,7 @@ def _line_rows(person, episode_id: int | None) -> list[DrugExposure]:
     )
 
 
-def _line_source(ctx: '_Context', rows: list[DrugExposure], start: date,
+def _line_source(ctx: '_Context', rows: list[DrugExposure], start: date | None,
                  episode_id: int | None = None) -> dict[str, Any]:
     """Where the line was given: its first medicine's care site, else the record's facility.
 
@@ -107,7 +107,7 @@ def _line_source(ctx: '_Context', rows: list[DrugExposure], start: date,
         first = row_sources(DrugExposure, rows[:1], type_attr='drug_type_concept',
                             date_attr='drug_exposure_start_date')[rows[0].pk]
         if first.get('facility') or first['kind'] == PATIENT:
-            return {**first, 'date': start.isoformat()}
+            return {**first, 'date': start.isoformat() if start else None}
     elif episode_id is not None and Episode.objects.filter(
         pk=episode_id, episode_type_concept_id=PATIENT_SELF_REPORT_TYPE_CONCEPT_ID,
     ).exists():
@@ -197,15 +197,20 @@ class _Context:
 
 
 def _shape(ctx: _Context, entry: dict) -> dict[str, Any] | None:
-    """One line for display, from PRomop's line fields (derived or per-cancer)."""
+    """One line for display, from PRomop's line fields (derived or per-cancer).
+
+    A line recorded without a start (#2866) has no ``start`` and lists no
+    procedures, which are found by date; any other line with none is not shown.
+    """
     start, end = _d(entry.get('start_date')), _d(entry.get('end_date'))
-    if start is None:
+    detail = ctx.details.get(entry.get('episode_id'))
+    if start is None and not (detail is not None and detail.start_date_unknown):
         return None
     window_end = end or ctx.today
     procs = []
     for row in ctx.procedures:
         name = procedure_name(row, ctx.memo)
-        if start <= row.procedure_date <= window_end and _treatment_procedure(row, name, ctx.memo):
+        if start and start <= row.procedure_date <= window_end and _treatment_procedure(row, name, ctx.memo):
             procs.append({'name': name.strip(), 'date': row.procedure_date.isoformat(),
                           'source': ctx.proc_sources[row.pk]})
     reason = (entry.get('discontinuation_reason') or '').strip()
@@ -213,7 +218,7 @@ def _shape(ctx: _Context, entry: dict) -> dict[str, Any] | None:
         'id': str(entry.get('episode_id') or f"line-{entry['line']}"),
         'number': entry['line'],
         'regimen': (entry.get('regimen') or '').strip() or None,
-        'start': start.isoformat(),
+        'start': start.isoformat() if start else None,
         'end': end.isoformat() if end else None,
         'current': end is None or end >= ctx.today,
         'medications': _medications(ctx.person, entry.get('episode_id')),
@@ -223,7 +228,7 @@ def _shape(ctx: _Context, entry: dict) -> dict[str, Any] | None:
         'stopped_because': STOP_REASONS.get(reason.lower().replace(' ', '_'), reason) or None,
         'source': _line_source(ctx, _line_rows(ctx.person, entry.get('episode_id')), start, entry.get('episode_id')),
     }
-    line.update(_line_detail(ctx.details.get(entry.get('episode_id')), entry))
+    line.update(_line_detail(detail, entry))
     told = ctx.reasons.get(line['id'])
     if told is not None:
         from .statements import END_REASONS

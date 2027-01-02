@@ -50,7 +50,9 @@ create it from this entry (import_org_patients --create-missing-concepts).
 
 Lines of therapy travel as their episode and its events only. A line whose
 assertion was retracted (TherapyLineAssertion) is left out, and no line's
-assertion or patient-reported detail (TherapyLineDetail) is exported.
+assertion or patient-reported detail (TherapyLineDetail) is exported. A line
+recorded without a start date carries "start_date_unknown": true, because its
+episode_start_date is only a placeholder.
 
 Episodes (lines of therapy) are exported with the events that tie them to drug
 exposures and other rows. An event names its row by id alone; "event_table"
@@ -93,7 +95,7 @@ from omop_core.models import (
     VisitDetail,
     VisitOccurrence,
 )
-from omop_oncology.models import Episode, EpisodeEvent, TherapyLineAssertion
+from omop_oncology.models import Episode, EpisodeEvent, TherapyLineAssertion, TherapyLineDetail
 
 # An episode event names a clinical row by id and says which table through its
 # field concept, whose name is "<table>.<column>". Table -> the export list
@@ -374,6 +376,10 @@ class Command(BaseCommand):
                     episode for episode in episodes if episode.episode_id not in retracted]
             total_omop_rows -= len(retracted)
             self.stdout.write(f'  (left out {len(retracted):,} retracted line(s) of therapy)')
+        start_unknown = set(
+            TherapyLineDetail.objects
+            .filter(episode__person_id__in=person_ids, start_date_unknown=True)
+            .values_list('episode_id', flat=True))
         episode_events = _episode_events(fetched_omop['episodes'])
         event_count = sum(len(rows) for rows in episode_events.values())
         total_omop_rows += event_count
@@ -436,7 +442,9 @@ class Command(BaseCommand):
                     'condition_eras':        _rows(fetched_omop['condition_eras'], pid),
                     'drug_eras':             _rows(fetched_omop['drug_eras'], pid),
                     'dose_eras':             _rows(fetched_omop['dose_eras'], pid),
-                    'episodes':              _rows(fetched_omop['episodes'], pid),
+                    'episodes':              [
+                        {**episode, 'start_date_unknown': True} if episode['episode_id'] in start_unknown else episode
+                        for episode in _rows(fetched_omop['episodes'], pid)],
                     'episode_events':        episode_events.get(pid, []),
                 },
                 'documents':         _rows(fetched_related['documents'], pid),

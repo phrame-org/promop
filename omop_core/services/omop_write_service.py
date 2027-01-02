@@ -998,13 +998,16 @@ def _sync_therapy_line(person, patient_info, line_number: int, prefix: str, toda
     if field_concept is None:
         return
 
-    existing_episode = Episode.objects.filter(person=person, episode_number=line_number).first()
-    ep_start = (existing_episode.episode_start_date if existing_episode else None) or start_date
+    # The primary cancer's line, as the writer below picks it (#1739).
+    from omop_core.services.disease_episodes import primary_lines
+    existing_episode = primary_lines(person).filter(episode_number=line_number).order_by('episode_id').first()
+    ep_start = (existing_episode.known_start_date if existing_episode else None) or start_date
     ep_end = (existing_episode.episode_end_date if existing_episode else None) or end_date
 
-    drug_qs = DrugExposure.objects.filter(person=person)
-    if ep_start:
-        drug_qs = drug_qs.filter(drug_exposure_start_date__gte=ep_start)
+    # With no known start there is no window: everything the person took before
+    # the line ended would become part of it (#2866).
+    drug_qs = (DrugExposure.objects.filter(person=person, drug_exposure_start_date__gte=ep_start)
+               if ep_start else DrugExposure.objects.none())
     if ep_end:
         drug_qs = drug_qs.filter(drug_exposure_start_date__lte=ep_end)
 

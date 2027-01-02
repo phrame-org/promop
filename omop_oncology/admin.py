@@ -9,6 +9,15 @@ class EpisodeAdmin(admin.ModelAdmin):
     search_fields = ('episode_id', 'person__person_id')
     date_hierarchy = 'episode_start_date'
 
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        if obj.start_date_unknown and 'episode_start_date' in form.changed_data:
+            from omop_core.services.episode_service import mark_start_unknown
+            from omop_core.services.patient_record_service import refresh_patient_record
+
+            mark_start_unknown(obj, False)
+            refresh_patient_record(obj.person)
+
 
 @admin.register(EpisodeEvent)
 class EpisodeEventAdmin(admin.ModelAdmin):

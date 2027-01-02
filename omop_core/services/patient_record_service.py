@@ -688,7 +688,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 79
+DERIVATION_VERSION = 80
 
 # Sentinels for "no projection provided this refresh". Direct callers of
 # _compute_derived_fields (unit tests, legacy call sites) and recompute did not
@@ -4315,7 +4315,7 @@ def _get_treatment_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
             # and trial eligibility counts prior lines for the cancer it matches.
             primary_slug = _get_disease_data(person, snapshot).get('disease_slug') or ''
             episodes = primary_lines(person, primary_slug).select_related(
-                'episode_source_concept', 'episode_object_concept').order_by('episode_number')
+                'episode_source_concept', 'episode_object_concept', 'detail').order_by('episode_number')
             if episodes.exists():
                 return _get_treatment_data_from_episodes(person, data, episodes, drug_exposures, snapshot,
                                                          disease_slug=primary_slug)
@@ -5058,7 +5058,7 @@ def _get_treatment_data_from_episodes(person, data, episodes, drug_exposures, sn
                 or 'Unknown'
             )
 
-        start_date = str(episode.episode_start_date) if episode.episode_start_date else None
+        start_date = str(episode.known_start_date) if episode.known_start_date else None
         end_date = str(episode.episode_end_date) if episode.episode_end_date else None
         maint_drugs = [
             _usable_concept_name(de.drug_concept) or de.drug_source_value
@@ -5112,10 +5112,10 @@ def _get_treatment_data_from_episodes(person, data, episodes, drug_exposures, sn
                 data['later_therapy_ids'] = ids
             if not data.get('later_therapy'):
                 data['later_therapy'] = drug_names
-            if not data.get('later_date'):
-                data['later_date'] = start_date
-            if not data.get('later_start_date'):
-                data['later_start_date'] = start_date
+            # The first later line's start even when it is not known: another
+            # line's would stand beside this one's therapy.
+            data.setdefault('later_date', start_date)
+            data.setdefault('later_start_date', start_date)
             if end_date and not data.get('later_end_date'):
                 data['later_end_date'] = end_date
 
@@ -5362,8 +5362,9 @@ def _apply_treatment_assertions(data, person, episodes, snapshot: OmopSnapshot =
     import re
 
     bounds = {
-        e.episode_number: (e.episode_start_date, e.episode_end_date or e.episode_start_date)
-        for e in episodes if e.episode_number and e.episode_start_date
+        # No start, or neither date, for a line recorded without a start (#2866).
+        e.episode_number: (e.known_start_date, e.episode_end_date or e.known_start_date)
+        for e in episodes if e.episode_number
     }
     if not bounds:
         return
@@ -5422,7 +5423,7 @@ def _apply_treatment_assertions(data, person, episodes, snapshot: OmopSnapshot =
     for measurement in intent_measurements:
         candidate_lines = [
             line for line, (start, end) in bounds.items()
-            if start <= measurement.measurement_date <= end
+            if start and start <= measurement.measurement_date <= end
         ]
         if len(candidate_lines) != 1:
             continue
@@ -5457,7 +5458,7 @@ def _apply_treatment_assertions(data, person, episodes, snapshot: OmopSnapshot =
     gaps = [
         (next_start - current_end).days
         for (_, (_, current_end)), (_, (next_start, _)) in zip(ordered, ordered[1:])
-        if next_start > current_end
+        if next_start and current_end and next_start > current_end
     ]
     if gaps:
         data['washout_period_duration'] = f'{min(gaps)} days'
