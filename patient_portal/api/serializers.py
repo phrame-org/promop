@@ -1371,6 +1371,12 @@ class PatientDocumentSerializer(serializers.ModelSerializer):
             'status', 'effective_date',
         ]
 
+    def validate_person(self, value):
+        """Set at creation, never moved, as on a trial enrollment below."""
+        if self.instance is not None and value != self.instance.person:
+            raise serializers.ValidationError('person cannot be changed on an existing document.')
+        return value
+
 
 # ---------------------------------------------------------------------------
 # Clinical trial enrollment (status tracker — metadata from EXACT)
