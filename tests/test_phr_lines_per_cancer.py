@@ -63,6 +63,17 @@ def test_each_cancer_gets_its_own_track_and_its_own_line_1(two_cancers):
     assert by_name['Basal cell carcinoma']['lines'] == []
 
 
+def test_a_second_cancers_line_without_a_start_is_listed_without_one(two_cancers):
+    from omop_oncology.models import TherapyLineDetail
+
+    _, client, _, prostate = two_cancers
+    TherapyLineDetail.objects.create(episode=prostate, start_date_unknown=True)
+    tracks = client.get('/api/v1/phr/therapy/').data['tracks']
+    line, = next(t for t in tracks if t['diagnosis']['name'] == 'Prostate cancer')['lines']
+    assert 'start' not in line
+    assert line['end'] == '2026-03-20'
+
+
 def test_the_patient_can_say_why_the_second_cancer_s_line_ended(two_cancers):
     _, client, _, prostate = two_cancers
     saved = client.put(f'/api/v1/phr/therapy/{prostate.episode_id}/reason/',

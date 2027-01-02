@@ -5112,8 +5112,8 @@ def _get_treatment_data_from_episodes(person, data, episodes, drug_exposures, sn
                 data['later_therapy_ids'] = ids
             if not data.get('later_therapy'):
                 data['later_therapy'] = drug_names
-            # The first later line's start even when it is not known: a later
-            # line's would stand beside this one's therapy and end date.
+            # The first later line's start even when it is not known: another
+            # line's would stand beside this one's therapy.
             data.setdefault('later_date', start_date)
             data.setdefault('later_start_date', start_date)
             if end_date and not data.get('later_end_date'):

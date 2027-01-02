@@ -13,7 +13,7 @@ from omop_core.services.mappings import (
 )
 from omop_core.services.patient_record_service import refresh_patient_record
 from omop_core.services.therapy_errors import TherapyLineValidationError
-from omop_oncology.models import Episode, TherapyLineDetail
+from omop_oncology.models import Episode, EpisodeEvent, TherapyLineDetail
 from tests.factories import ConceptFactory, PersonFactory, VocabularyFactory
 
 pytestmark = pytest.mark.django_db
@@ -153,17 +153,78 @@ def test_a_questionnaire_cannot_write_the_mark():
     assert 'start_date_unknown' not in _detail_fields()
 
 
-def test_the_episode_api_shows_the_mark_and_clears_it_with_a_new_start(person):
+def _patch(episode, **data):
     from patient_portal.api.serializers import EpisodeSerializer
 
-    episode = Episode.objects.get(pk=_write(person, end_date=ENDED).pk)
-    assert EpisodeSerializer(episode).data['start_date_unknown'] is True
-    for start, unknown in ((ENDED, True), (STARTED, False)):  # an echo of the placeholder is not an answer
-        serializer = EpisodeSerializer(episode, data={'episode_start_date': start}, partial=True)
-        serializer.is_valid(raise_exception=True)
-        serializer.save()
-        episode = Episode.objects.get(pk=episode.pk)
-        assert EpisodeSerializer(episode).data['start_date_unknown'] is unknown
+    serializer = EpisodeSerializer(Episode.objects.get(pk=episode.pk), data=data, partial=True)
+    serializer.is_valid(raise_exception=True)
+    serializer.save()
+    return EpisodeSerializer(Episode.objects.get(pk=episode.pk)).data['start_date_unknown']
+
+
+def test_the_episode_api_shows_the_mark_and_clears_it_with_a_new_start(person):
+    episode = _write(person, end_date=ENDED)
+    refresh_patient_record(person)
+    assert _patch(episode, episode_start_date=ENDED) is True  # an echo of the placeholder is not an answer
+    assert _patch(episode, episode_start_date=STARTED) is False
+    assert PatientRecord.objects.get(person=person).first_line_start_date == STARTED
+
+
+def test_the_episode_api_can_confirm_the_placeholder_day(person):
+    episode = _write(person, end_date=ENDED)
+    assert _patch(episode, start_date_unknown=False) is False
+    assert _stored(episode) == (ENDED, ENDED, ENDED)
+
+
+def test_the_episode_api_moves_the_placeholder_with_the_end_date(person):
+    episode = _write(person, end_date=ENDED)
+    assert _patch(episode, episode_end_date=date(2024, 1, 10)) is True
+    assert _stored(episode) == (date(2024, 1, 10), date(2024, 1, 10), None)
+
+
+def test_an_answer_can_be_added_to_a_line_with_neither_date(person):
+    _write(person)
+    author_therapy_line(person, line_number=1, outcome='Complete Response', intent='Curative')
+    assert refresh_patient_record(person).first_line_outcome == 'Complete Response'
+
+
+@pytest.mark.parametrize('end', [ENDED, None])
+def test_a_resend_links_no_drugs_by_date_to_a_line_without_a_start(person, end):
+    from types import SimpleNamespace
+
+    from omop_core.services.omop_write_service import sync_to_omop
+
+    unrelated = ConceptFactory(concept_id=6809, concept_name='metformin', concept_code='6809',
+                               vocabulary=VocabularyFactory(vocabulary_id='RxNorm', vocabulary_name='RxNorm'))
+
+    def taken(pk, on):
+        DrugExposure.objects.create(
+            drug_exposure_id=pk, person=person, drug_concept=unrelated, drug_exposure_start_date=on,
+            drug_type_concept=Concept.objects.get(pk=CONCEPT_EHR_TYPE), drug_source_value='metformin')
+
+    def send(**fields):
+        sync_to_omop(SimpleNamespace(
+            person=person, first_line_therapy='VRd', first_line_end_date=end, **fields),
+            {'first_line_therapy', *fields}, today=TODAY)
+
+    def linked():
+        return set(EpisodeEvent.objects.values_list('event_id', flat=True))
+
+    taken(1, date(2015, 1, 1))
+    send()
+    send(first_line_outcome='Complete Response')
+    assert linked() == set()
+    assert refresh_patient_record(person).first_line_therapy == 'VRd'
+    taken(2, date(2023, 10, 1))
+    send(first_line_start_date=STARTED)
+    assert linked() == {2}
+
+
+def test_the_printed_record_shows_the_end_alone():
+    from patient_portal.api.phr.export import _when
+
+    assert _when(None, '2024-03-01', 'ongoing') == '– 2024-03-01'
+    assert _when(None, None, 'ongoing') == ''
 
 
 def test_the_mark_travels_with_an_export(person, tmp_path):

@@ -2787,7 +2787,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
             ('measurements', 'Measurements', Measurement.objects.filter(person=person)),
             ('observations', 'Observations', Observation.objects.filter(person=person)),
             ('procedure_occurrences', 'Procedure Occurrences', ProcedureOccurrence.objects.filter(person=person)),
-            ('episodes', 'Episodes', Episode.objects.filter(person=person)),
+            ('episodes', 'Episodes', Episode.objects.filter(person=person).select_related('detail')),
             ('episode_events', 'Episode Events', EpisodeEvent.objects.filter(episode_id__in=episode_ids)),
             ('visit_occurrences', 'Visit Occurrences', VisitOccurrence.objects.filter(person=person)),
             ('visit_details', 'Visit Details', VisitDetail.objects.filter(person=person)),
@@ -2810,6 +2810,9 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                 continue
             include = _OMOP_COLUMNS.get(key)
             rows = [_serialize_omop_row(obj, include=include) for obj in qs]
+            if key == 'episodes':
+                for row, episode in zip(rows, qs):
+                    row['start_date_unknown'] = episode.start_date_unknown
             tables_data.append((key, rows))
             tables.append({
                 'key': key,

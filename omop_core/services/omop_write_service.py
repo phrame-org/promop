@@ -1002,9 +1002,10 @@ def _sync_therapy_line(person, patient_info, line_number: int, prefix: str, toda
     ep_start = (existing_episode.known_start_date if existing_episode else None) or start_date
     ep_end = (existing_episode.episode_end_date if existing_episode else None) or end_date
 
-    drug_qs = DrugExposure.objects.filter(person=person)
-    if ep_start:
-        drug_qs = drug_qs.filter(drug_exposure_start_date__gte=ep_start)
+    # With no known start there is no window: everything the person took before
+    # the line ended would become part of it (#2866).
+    drug_qs = (DrugExposure.objects.filter(person=person, drug_exposure_start_date__gte=ep_start)
+               if ep_start else DrugExposure.objects.none())
     if ep_end:
         drug_qs = drug_qs.filter(drug_exposure_start_date__lte=ep_end)
 

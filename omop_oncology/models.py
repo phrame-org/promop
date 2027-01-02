@@ -43,8 +43,12 @@ class Episode(models.Model):
         says so in its detail (#2866). Read the start from here wherever it
         stands for a clinical date; ``select_related('detail')`` for a list.
         """
+        return None if self.start_date_unknown else self.episode_start_date
+
+    @property
+    def start_date_unknown(self):
         detail = getattr(self, 'detail', None)
-        return None if detail is not None and detail.start_date_unknown else self.episode_start_date
+        return detail is not None and detail.start_date_unknown
 
 
 class EpisodeEvent(models.Model):

@@ -875,6 +875,7 @@ def _author_therapy_line_inner(
         asserted_by=asserted_by,
         write_guard=write_guard,
         type_concept_id=type_concept_id,
+        today=timezone.localdate(),  # dates an answer about a line with neither date
     )
     if result.episode is None:
         raise TherapyLineValidationError('vocabulary_lost')

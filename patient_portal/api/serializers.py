@@ -1845,19 +1845,38 @@ class ProcedureOccurrenceSerializer(ConfidenceWriteMixin, serializers.ModelSeria
 
 class EpisodeSerializer(serializers.ModelSerializer):
     """``start_date_unknown``: episode_start_date is only a placeholder (#2866).
-    Writing another start date clears it."""
-    start_date_unknown = serializers.SerializerMethodField()
 
-    def get_start_date_unknown(self, obj):
-        return obj.known_start_date is None
+    Another start date clears it, and so does ``false`` when the start happens to
+    be the placeholder's day. Until then the placeholder follows the end date.
+    """
+    start_date_unknown = serializers.BooleanField(required=False)
+
+    def create(self, validated_data):
+        from omop_core.services.episode_service import mark_start_unknown
+
+        unknown = validated_data.pop('start_date_unknown', False)
+        with transaction.atomic():
+            episode = super().create(validated_data)
+            if unknown:
+                mark_start_unknown(episode, True)
+        return episode
 
     def update(self, instance, validated_data):
-        before = instance.episode_start_date
-        episode = super().update(instance, validated_data)
-        if episode.known_start_date is None and episode.episode_start_date != before:
-            from omop_core.services.episode_service import mark_start_unknown
+        from omop_core.services.episode_service import mark_start_unknown
+        from omop_core.services.patient_record_service import refresh_patient_record
 
-            mark_start_unknown(episode, False)
+        was_unknown = instance.start_date_unknown
+        unknown = validated_data.pop('start_date_unknown', was_unknown)
+        start = validated_data.get('episode_start_date', instance.episode_start_date)
+        if was_unknown and start != instance.episode_start_date:
+            unknown = False
+        if unknown and validated_data.get('episode_end_date'):
+            validated_data['episode_start_date'] = validated_data['episode_end_date']
+        with transaction.atomic():
+            episode = super().update(instance, validated_data)
+            if unknown != was_unknown:
+                mark_start_unknown(episode, unknown)
+                refresh_patient_record(episode.person)
         return episode
 
     class Meta:
