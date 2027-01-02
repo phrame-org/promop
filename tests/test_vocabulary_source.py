@@ -388,6 +388,92 @@ def test_failed_loinc_download_is_a_warning_not_a_failure(monkeypatch, tmp_path)
     assert vs.download_loinc_archive({'kind': 'lfs', 'loinc_archive_id': None}, tmp_path) is None
 
 
+# --- a private repository ---------------------------------------------------
+
+SIGNED = 'https://objects.example/abc?X-Amz-Signature=sekrit'
+
+
+def _private(monkeypatch, gets, batch=None):
+    """A token, the batch API, and ``gets`` answering the downloads in turn."""
+    monkeypatch.setenv(vs.LFS_TOKEN_ENV, 'tok')
+    seen = {'get': [], 'post': []}
+    body = {'objects': [{'actions': {'download': {'href': SIGNED, 'header': {'X-Extra': '1'}}}}]}
+
+    def get(url, **kw):
+        seen['get'].append((url, kw.get('headers')))
+        answer = gets.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    def post(url, **kw):
+        seen['post'].append((url, kw))
+        return batch or _Response(body=body)
+
+    monkeypatch.setattr(vs.requests, 'get', get)
+    monkeypatch.setattr(vs.requests, 'post', post)
+    return seen
+
+
+def test_the_token_is_sent_for_the_manifest_only_when_set(monkeypatch):
+    seen = _private(monkeypatch, [_Response(body=MANIFEST), _Response(body=MANIFEST)])
+    assert vs.resolve_lfs_vocabulary(LFS)['loinc_size'] == 5
+    monkeypatch.delenv(vs.LFS_TOKEN_ENV)
+    vs.resolve_lfs_vocabulary(LFS)
+    assert seen['get'][0][1]['Authorization'] == 'Bearer tok'
+    assert 'Authorization' not in seen['get'][1][1]
+
+
+def test_a_private_archive_comes_through_the_batch_api_and_resumes(monkeypatch, tmp_path):
+    content = b'private zip' * 100
+    sha = hashlib.sha256(content).hexdigest()
+    seen = _private(monkeypatch, [
+        _Broken(content[:400]),
+        _Response(status=206, content=content[400:], headers=_range(400, len(content))),
+    ])
+    selection = {
+        'kind': 'lfs', 'source_url': LFS, 'sha256': sha, 'size': len(content),
+        'download_url': 'https://media/x.zip', 'fallback_gdrive_url': None,
+    }
+
+    archive = vs.download_vocabulary_archive(selection, tmp_path)
+
+    assert archive.read_bytes() == content
+    url, kwargs = seen['post'][0]
+    assert url == 'https://github.com/phrame-org/omop-vocabularies.git/info/lfs/objects/batch'
+    assert kwargs['auth'] == ('x-access-token', 'tok')
+    assert kwargs['json']['objects'] == [{'oid': sha, 'size': len(content)}]
+    assert len(seen['post']) == 2  # a signed URL expires: every attempt asks again
+    # The GitHub token never goes to the storage host.
+    assert seen['get'] == [
+        (SIGNED, {'X-Extra': '1'}), (SIGNED, {'X-Extra': '1', 'Range': 'bytes=400-'}),
+    ]
+
+
+def test_a_signed_url_is_kept_out_of_errors_and_logs(monkeypatch, tmp_path):
+    _private(monkeypatch, [
+        requests.ConnectionError(f'broken for {SIGNED}') for _ in range(vs.DOWNLOAD_ATTEMPTS)
+    ])
+    log = []
+    with pytest.raises(vs.LfsSourceError) as caught:
+        vs.download_lfs_file('https://media/x.zip', tmp_path / 'x.zip', ATHENA_SHA, log.append,
+                             repo_url=LFS, size=10)
+    assert 'sekrit' not in str(caught.value) + ''.join(log)
+    assert caught.value.__cause__ is None and caught.value.__suppress_context__
+
+
+@pytest.mark.parametrize('batch, size', [
+    (_Response(status=404), 10),
+    (_Response(body={'objects': [{'error': {'code': 404}}]}), 10),
+    (None, None),
+])
+def test_a_refused_private_download_is_an_lfs_error(monkeypatch, tmp_path, batch, size):
+    _private(monkeypatch, [], batch)
+    with pytest.raises(vs.LfsSourceError):
+        vs.download_lfs_file('https://media/x.zip', tmp_path / 'x.zip', ATHENA_SHA,
+                             repo_url=LFS, size=size)
+
+
 # --- manifest ---------------------------------------------------------------
 
 def test_build_manifest_hashes_the_archives_and_reads_the_loinc_version(tmp_path):

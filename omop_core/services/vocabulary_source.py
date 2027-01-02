@@ -2,11 +2,13 @@
 
 Two sources, tried in order:
 
-1. **Git LFS** -- a public GitHub repository that holds both ZIPs as LFS objects
+1. **Git LFS** -- a GitHub repository that holds both ZIPs as LFS objects
    and a ``manifest.json`` naming each file with its SHA-256 and size. Resolving
    a release is one small HTTPS request for the manifest; the archive itself is
    fetched from GitHub's LFS media endpoint only when the installed vocabulary
-   differs. No Google account, quota or ``gdown`` is involved.
+   differs. No Google account, quota or ``gdown`` is involved. When the
+   repository is private, ``ATHENA_VOCABULARY_LFS_TOKEN`` holds a GitHub token
+   that can read it, and archives are fetched through the LFS batch API.
 2. **Google Drive** -- the governed folder the project used before, through
    ``gdown``. It is the fallback when the LFS manifest or download fails, and
    the only path when no LFS URL is configured.
@@ -33,6 +35,7 @@ import requests
 from django.core.management.base import CommandError
 
 LFS_ENV = 'ATHENA_VOCABULARY_LFS_URL'
+LFS_TOKEN_ENV = 'ATHENA_VOCABULARY_LFS_TOKEN'
 GDRIVE_ENV = 'ATHENA_VOCABULARY_GDRIVE_URL'
 DEFAULT_LFS_URL = 'https://github.com/phrame-org/omop-vocabularies'
 MANIFEST_NAME = 'manifest.json'
@@ -137,6 +140,44 @@ def configured_sources(lfs=None, gdrive=None):
 
 # --- LFS ------------------------------------------------------------------
 
+def _lfs_token():
+    return (os.environ.get(LFS_TOKEN_ENV) or '').strip() or None
+
+
+def _without_query(text):
+    """Drop URL query strings: a signed LFS URL carries its credential there."""
+    return re.sub(r'\?[^\s\'")]+', '?<redacted>', str(text))
+
+
+def _authorized_object(repo_url, sha256, size, token):
+    """Ask GitHub's LFS batch API where an object of a private repository is.
+
+    An LFS object's id is its SHA-256, which the manifest already states.
+    Returns the signed ``(url, headers)`` to download it with; they expire, so
+    each download attempt asks again.
+    """
+    if not isinstance(size, int) or isinstance(size, bool) or size < 0:
+        raise LfsSourceError('a private LFS download needs the "size" of the manifest entry')
+    owner, repo, _ref = parse_lfs_url(repo_url)
+    response = requests.post(
+        f'https://github.com/{owner}/{repo}.git/info/lfs/objects/batch',
+        json={
+            'operation': 'download', 'transfers': ['basic'],
+            'objects': [{'oid': sha256, 'size': size}],
+        },
+        headers={
+            'Accept': 'application/vnd.git-lfs+json',
+            'Content-Type': 'application/vnd.git-lfs+json',
+        },
+        auth=('x-access-token', token), timeout=MANIFEST_TIMEOUT,
+    )
+    response.raise_for_status()
+    try:
+        action = response.json()['objects'][0]['actions']['download']
+        return action['href'], dict(action.get('header') or {})
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+        raise LfsSourceError(f'GitHub returned no download for LFS object {sha256[:12]}...') from None
+
 def _manifest_entry(manifest, key):
     entry = manifest.get(key)
     if not isinstance(entry, dict):
@@ -157,12 +198,16 @@ def _manifest_entry(manifest, key):
 
 def fetch_manifest(url):
     target = manifest_url(url)
+    headers = {'Cache-Control': 'no-cache'}
+    token = _lfs_token()
+    if token:
+        headers['Authorization'] = f'Bearer {token}'
     try:
         # raw.githubusercontent.com caches branch refs for minutes; a deploy
         # right after a publish must not read an old manifest against a new
         # object (the SHA mismatch would send it to Drive).
         response = requests.get(
-            target, timeout=MANIFEST_TIMEOUT, headers={'Cache-Control': 'no-cache'},
+            target, timeout=MANIFEST_TIMEOUT, headers=headers,
         )
         response.raise_for_status()
         manifest = response.json()
@@ -201,6 +246,7 @@ def resolve_lfs_vocabulary(url, log=lambda _msg: None):
         'identity': f'lfs-file:{athena["sha256"]}:{athena["name"]}{loinc_suffix}',
         'loinc_archive_id': loinc['sha256'] if loinc else None,
         'loinc_archive_name': loinc['name'] if loinc else None,
+        'loinc_size': loinc.get('size') if loinc else None,
         'loinc_download_url': media_url(url, loinc['name']) if loinc else None,
     }
 
@@ -217,7 +263,7 @@ def _received(partial):
     return partial.stat().st_size if partial.exists() else 0
 
 
-def _stream(url, partial, log):
+def _stream(url, partial, log, headers=None):
     """Fetch ``url`` into ``partial``, continuing from the bytes already there.
 
     A resume asks for a Range. A server that answers 200 instead of 206 sent
@@ -225,7 +271,9 @@ def _stream(url, partial, log):
     What arrived before a broken stream stays on disk for the next attempt.
     """
     received = _received(partial)
-    headers = {'Range': f'bytes={received}-'} if received else {}
+    headers = dict(headers or {})
+    if received:
+        headers['Range'] = f'bytes={received}-'
     with requests.get(url, stream=True, timeout=DOWNLOAD_TIMEOUT, headers=headers) as response:
         if received and response.status_code == 416:
             # Nothing past what is on disk: the stream broke after the last
@@ -244,27 +292,34 @@ def _stream(url, partial, log):
                     out.write(chunk)
 
 
-def download_lfs_file(url, dest, sha256=None, log=lambda _msg: None):
+def download_lfs_file(url, dest, sha256=None, log=lambda _msg: None, *, repo_url=None, size=None):
     """Stream one LFS object to ``dest`` and verify its SHA-256 when given.
 
     A broken stream is resumed from where it stopped, up to
     ``DOWNLOAD_ATTEMPTS`` tries; the SHA-256 is taken over the finished file.
+    With ``repo_url`` and a configured token the object is fetched through the
+    LFS batch API, which a private repository requires; ``url`` is then only
+    the name used in messages.
     """
     dest = Path(dest)
     partial = dest.with_name(dest.name + '.part')
+    token = _lfs_token() if repo_url and sha256 else None
     log(f'  Downloading {dest.name} from {url}...')
     try:
         dest.parent.mkdir(parents=True, exist_ok=True)
         _discard(partial)
         for attempt in range(1, DOWNLOAD_ATTEMPTS + 1):
             try:
-                _stream(url, partial, log)
+                target, headers = (
+                    _authorized_object(repo_url, sha256, size, token) if token else (url, {})
+                )
+                _stream(target, partial, log, headers)
                 break
             except requests.RequestException as exc:
                 if attempt == DOWNLOAD_ATTEMPTS or not _retriable(exc):
                     raise
                 log(
-                    f'  WARNING: download interrupted after {_received(partial):,} bytes ({exc}); '
+                    f'  WARNING: download interrupted after {_received(partial):,} bytes ({_without_query(exc)}); '
                     f'resuming (attempt {attempt + 1} of {DOWNLOAD_ATTEMPTS})...'
                 )
                 time.sleep(min(2 ** attempt, DOWNLOAD_BACKOFF_MAX))
@@ -273,7 +328,9 @@ def download_lfs_file(url, dest, sha256=None, log=lambda _msg: None):
         # decision is the same, and the receipt should say which file failed.
         # ValueError: a path open() refuses.
         _discard(partial)
-        raise LfsSourceError(f'LFS download failed for {url}: {exc}') from exc
+        error = LfsSourceError(f'LFS download failed for {url}: {_without_query(exc)}')
+        # A chained traceback would print the signed URL.
+        raise error from (None if token else exc)
     actual = sha256_file(partial)
     if sha256 and actual != sha256:
         _discard(partial)
@@ -349,6 +406,7 @@ def download_vocabulary_archive(selection, download_dir, log=lambda _msg: None):
             return download_lfs_file(
                 selection['download_url'], download_dir / 'athena-vocabulary.zip',
                 selection.get('sha256'), log,
+                repo_url=selection.get('source_url'), size=selection.get('size'),
             )
         except LfsSourceError as exc:
             gdrive = selection.get('fallback_gdrive_url')
@@ -385,6 +443,7 @@ def download_loinc_archive(selection, download_dir, log=lambda _msg: None):
                 selection['loinc_download_url'],
                 download_dir / LOINC_LOCAL_NAME,
                 selection['loinc_archive_id'], log,
+                repo_url=selection.get('source_url'), size=selection.get('loinc_size'),
             )
         except LfsSourceError as exc:
             log(f'  WARNING: {exc}; LOINC axes will not be loaded.')

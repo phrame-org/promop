@@ -15,6 +15,11 @@ All notable changes to PRomop are documented here.
   still do. Existing grants are not changed: review `doctor` grants held by self-signed-up accounts.
 - **Only staff can turn on public demo access** — an organization's own admins can still turn it off.
 
+### Added
+
+- **The Athena vocabulary repository can be private** — set `ATHENA_VOCABULARY_LFS_TOKEN` on the web
+  service and the worker. The loader also warns when a bundle lacks a vocabulary promop uses.
+
 ### Changed
 
 - **AI-written wearable notes and workout tips are now opt-in, off by default** — nothing about

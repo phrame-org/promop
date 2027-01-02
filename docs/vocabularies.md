@@ -33,14 +33,16 @@ This is the easiest path for local setup and staging repairs. The same two
 archives are published in two places, and every command that loads them tries
 them in this order (#2288):
 
-1. **Git LFS** -- the public
+1. **Git LFS** -- the
    [phrame-org/omop-vocabularies](https://github.com/phrame-org/omop-vocabularies)
    repository holds the Athena bundle and the LOINC release as LFS objects, with
    a `manifest.json` naming each file, its SHA-256 and size. Resolving a release
    is one small HTTPS request; the archives are fetched from GitHub's LFS media
    endpoint only when the installed vocabulary differs. No Google account,
    quota or `gdown` is involved. `--lfs` on the commands below, or
-   `ATHENA_VOCABULARY_LFS_URL`; append `/tree/<tag>` to pin a release.
+   `ATHENA_VOCABULARY_LFS_URL`; append `/tree/<tag>` to pin a release. A private
+   repository also needs `ATHENA_VOCABULARY_LFS_TOKEN`; see
+   [Private vocabulary repository](#private-vocabulary-repository).
 2. **Google Drive** -- the
    [governed folder](https://drive.google.com/drive/u/1/folders/1HoRWGepqcH3pMKK03KNb1oWpaVs0Avl7)
    the project used before, through `gdown`. It is the fallback when the LFS
@@ -52,6 +54,23 @@ publishes a `vocabulary_release` manifest. The source a run used, and any
 fallback it took, is in its log. Publishing a new release to the LFS repository
 is described in its README; `vocabulary_source.build_manifest` writes the
 manifest.
+
+Athena exports only the vocabularies ticked when the download was made. The
+loader logs a `WARNING` naming every vocabulary promop uses that the bundle has
+no concepts for; check it after publishing a bundle. `CPT4` is always named
+unless Athena's CPT4 utility was run on the export, because Athena ships CPT4
+codes without their names and outside `CONCEPT.csv`.
+
+#### Private vocabulary repository
+
+Some vocabularies may not be redistributed publicly, so a bundle that holds
+them belongs in a private repository. Set `ATHENA_VOCABULARY_LFS_TOKEN` to a
+GitHub token that can read it (a fine-grained token with read-only **Contents**
+on that one repository), on **both** the web service and its worker: the web
+service runs the bootstrap load and the worker runs the later syncs. promop
+sends the token to GitHub only, and fetches the archives through the LFS batch
+API. Without a valid token the LFS source fails and the Google Drive fallback
+is used when one is configured. The token is a secret: never commit it.
 
 ## Athena freshness and insert-only updates
 
@@ -141,6 +160,7 @@ to create a vocabulary download. Select these vocabularies:
 | Core clinical terminology and mappings | **SNOMED**, **ICD10CM**, **CPT4**, **HCPCS**, **LOINC**, **CIEL**, **RxNorm**, **RxNorm Extension**, **OMOP Extension**, **UCUM** |
 | Immunizations and visits | **CVX**, **Visit**, **Type Concept** |
 | Drug classification and oncology treatment | **ATC**, **HemOnc** |
+| Cytogenetic and genomic field concepts | **MeSH** |
 | Genomics, cancer registry, and clinical study data | **OMOP Genomic**, **ICDO3**, **NCIt**, **Cancer Modifier**, **NAACCR**, **CDISC** |
 | OMOP metadata and demographics | **Episode**, **CDM**, **Gender**, **Race**, **Ethnicity** |
 
