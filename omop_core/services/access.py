@@ -220,6 +220,21 @@ def get_admin_orgs(user) -> QuerySet:
     )
 
 
+def get_professional_org_ids(user) -> set[int]:
+    """Organizations where the user holds a live doctor or org_admin grant, at
+    the organization or in one of its groups, and those they administer.
+
+    Narrower than ``get_visible_orgs``, which also names organizations that
+    only publish aggregate counts.
+    """
+    grants = GroupAccess.objects.filter(identity=user, role__in=CURATION_ROLES).filter(
+        Q(expires_at__isnull=True) | Q(expires_at__gt=timezone.now()))
+    ids = set(get_admin_orgs(user).values_list('id', flat=True))
+    for org_id, group_org_id in grants.values_list('org_id', 'group__organization_id'):
+        ids |= {org_id, group_org_id}
+    return ids - {None}
+
+
 def has_org_admin_access(user, slug: str | None = None) -> bool:
     """Return True when the user may administer any org or a specific org slug."""
     admin_orgs = get_admin_orgs(user)

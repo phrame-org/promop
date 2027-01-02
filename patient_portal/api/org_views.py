@@ -385,6 +385,20 @@ class OrgDetailView(APIView):
 # Invitations
 # ---------------------------------------------------------------------------
 
+def _may_link_person(inviter, org, person) -> bool:
+    """Whether an invitation from ``inviter`` at ``org`` may open ``person``'s record.
+
+    Accepting a patient invitation links the invitee's account to the record it
+    names, so the record has to be this organization's, or one the inviter can
+    already write. Administering some organization is not enough.
+    """
+    from omop_core.authorization import can_write_patient
+
+    if PatientRecord.objects.filter(person=person, organization=org).exists():
+        return True
+    return inviter is not None and can_write_patient(inviter, person.person_id)
+
+
 class OrgInviteView(APIView):
     permission_classes = [IsStaffOrAccessAdmin, OrgAdminTokenScopePermission]
 
@@ -416,7 +430,7 @@ class OrgInviteView(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
             linked_person = Person.objects.filter(person_id=person_id).first()
-            if not linked_person:
+            if not linked_person or not _may_link_person(request.user, org, linked_person):
                 return Response(
                     {'error': f'Person {person_id} not found.'},
                     status=status.HTTP_404_NOT_FOUND,
@@ -548,6 +562,15 @@ def confirm_invitation(request):
         pw_errors = password_validation_errors(password, email=invitation.email)
         if pw_errors:
             return Response({'error': ' '.join(pw_errors)}, status=status.HTTP_400_BAD_REQUEST)
+
+    # Asked again here: the record may have moved since, and an invitation sent
+    # before this was checked is still good for its seven days.
+    if invitation.person is not None and not _may_link_person(
+            invitation.invited_by, invitation.org, invitation.person):
+        return Response(
+            {'error': 'This invitation can no longer be used. Ask for a new one.'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
 
     with transaction.atomic():
         if set_local_password:
