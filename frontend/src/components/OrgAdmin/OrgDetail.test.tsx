@@ -292,6 +292,45 @@ describe("OrgDetail — Settings", () => {
     await confirmButton(TURN_OFF);
     expect(screen.getByRole("alertdialog")).toHaveTextContent(text);
   });
+
+  it.each([
+    ["on", "Allow public demo access", { allows_patient_signup: false }, { allows_patient_signup: true, has_patients: true }],
+    ["off", "Allow public demo access", { allows_patient_signup: true }, { allows_patient_signup: false }],
+    ["off", "Allow patient sign-up (own record only)", { allows_patient_signup: true },
+      { allows_patient_signup: false, allows_patient_only_signup: true }],
+  ])("says it is already %s when somebody else changed it (%s)", async (state, label, loaded, stored) => {
+    setupMocks(loaded);
+    renderOrgDetail();
+    await screen.findByText("Acme Clinic");
+    setupMocks(stored);
+    fireEvent.click(screen.getByLabelText(label));
+    expect(await screen.findByText(`Public demo access is already ${state}`)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Turn o/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(mockPatch).not.toHaveBeenCalled();
+    const now = { ...ORG_DATA, ...stored };
+    expect((screen.getByLabelText("Allow public demo access") as HTMLInputElement).checked)
+      .toBe(now.allows_patient_signup);
+    expect((screen.getByLabelText("Allow patient sign-up (own record only)") as HTMLInputElement).checked)
+      .toBe(now.allows_patient_only_signup);
+  });
+
+  it("announces the explanation and keeps Tab inside the question", async () => {
+    setupMocks({ allows_patient_signup: true });
+    renderOrgDetail();
+    await screen.findByText("Acme Clinic");
+    fireEvent.click(screen.getByLabelText("Allow public demo access"));
+    const confirm = await confirmButton(TURN_OFF);
+    expect(document.getElementById("public-demo-text")).toHaveAttribute("aria-live", "polite");
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    expect(cancel).toHaveFocus();
+    fireEvent.keyDown(document, { key: "Tab" });
+    expect(confirm).toHaveFocus();
+    fireEvent.keyDown(document, { key: "Tab" });
+    expect(cancel).toHaveFocus();
+    fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
+    expect(confirm).toHaveFocus();
+  });
 });
 
 describe("OrgDetail — Invite form", () => {

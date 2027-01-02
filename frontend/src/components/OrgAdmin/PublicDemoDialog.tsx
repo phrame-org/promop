@@ -10,12 +10,20 @@ import api from '@/api/axios';
  */
 export type PublicDemoChange = 'on' | 'off' | 'patient-only';
 
+/** The two sign-up settings as the server has them now. */
+export interface SignupSettings {
+  allows_patient_signup: boolean;
+  allows_patient_only_signup: boolean;
+}
+
 interface Props {
   slug: string;
   orgName: string;
   change: PublicDemoChange;
   /** "Allow patient sign-up" is on now, so turning the demo on switches it off. */
   patientSignupOn: boolean;
+  /** Called with the settings read on opening, so the page shows what is stored. */
+  onRead: (settings: SignupSettings) => void;
   onCancel: () => void;
   onConfirm: () => void;
 }
@@ -23,40 +31,59 @@ interface Props {
 /**
  * Asks before public demo access changes, and says what the change does.
  *
- * It reads whether the organization has patients when it opens, not when the
- * page loaded: with patients, the demo can't be turned on, and turning it off
- * is for good. The server decides either way; this only explains.
+ * It reads the organization when it opens, not when the page loaded: with
+ * patients, the demo can't be turned on, and turning it off is for good; and
+ * somebody else may have made the change already. The server decides either way;
+ * this only explains.
  */
 export default function PublicDemoDialog({
-  slug, orgName, change, patientSignupOn, onCancel, onConfirm,
+  slug, orgName, change, patientSignupOn, onRead, onCancel, onConfirm,
 }: Props) {
   // undefined while it is being read, null when it could not be.
   const [hasPatients, setHasPatients] = useState<boolean | null | undefined>(undefined);
+  // Public demo access as stored, null when it could not be read.
+  const [demoOn, setDemoOn] = useState<boolean | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const onCancelRef = useRef(onCancel);
-  useEffect(() => { onCancelRef.current = onCancel; });
+  const onReadRef = useRef(onRead);
+  useEffect(() => { onCancelRef.current = onCancel; onReadRef.current = onRead; });
 
   useEffect(() => {
     let current = true;
     (async () => {
-      let answer: boolean | null = null;
       try {
-        const res = await api.get<{ has_patients?: boolean }>(`/orgs/${slug}/`);
-        answer = res.data.has_patients ?? null;
+        const { data } = await api.get<Partial<SignupSettings> & { has_patients?: boolean }>(`/orgs/${slug}/`);
+        if (!current) return;
+        setHasPatients(data.has_patients ?? null);
+        if (data.allows_patient_signup === undefined) return;
+        setDemoOn(data.allows_patient_signup);
+        onReadRef.current({
+          allows_patient_signup: data.allows_patient_signup,
+          allows_patient_only_signup: data.allows_patient_only_signup ?? false,
+        });
       } catch {
         // Not known: the text below covers both cases.
+        if (current) setHasPatients(null);
       }
-      if (current) setHasPatients(answer);
     })();
     return () => { current = false; };
   }, [slug]);
 
-  // A modal takes focus when it opens, closes on Escape and gives focus back.
+  // A modal takes focus when it opens, keeps Tab inside it, closes on Escape
+  // and gives focus back.
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
     cancelRef.current?.focus();
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onCancelRef.current();
+      if (event.key !== 'Tab') return;
+      const buttons = [...(dialogRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled)') ?? [])];
+      if (!buttons.length) return;
+      event.preventDefault();
+      const at = buttons.indexOf(document.activeElement as HTMLElement);
+      const next = event.shiftKey ? (at <= 0 ? buttons.length : at) - 1 : (at + 1) % buttons.length;
+      buttons[next].focus();
     };
     document.addEventListener('keydown', onKey);
     return () => {
@@ -66,12 +93,16 @@ export default function PublicDemoDialog({
   }, []);
 
   const turningOn = change === 'on';
-  const refused = turningOn && hasPatients === true;
+  // Somebody else made this change after the page loaded.
+  const alreadyDone = demoOn === turningOn;
+  const refused = !alreadyDone && turningOn && hasPatients === true;
+  const asking = !alreadyDone && !refused;
   const loading = hasPatients === undefined;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
       <div
+        ref={dialogRef}
         role="alertdialog"
         aria-modal="true"
         aria-labelledby="public-demo-title"
@@ -80,12 +111,17 @@ export default function PublicDemoDialog({
       >
         <h2 id="public-demo-title" className="border-b border-gray-200 px-5 py-4 text-lg font-semibold text-gray-900">
           {refused && "Public demo access can't be turned on"}
-          {!refused && turningOn && 'Are you sure you want to turn on public demo access?'}
-          {!turningOn && 'Are you sure you want to turn off public demo access?'}
+          {alreadyDone && `Public demo access is already ${turningOn ? 'on' : 'off'}`}
+          {asking && turningOn && 'Are you sure you want to turn on public demo access?'}
+          {asking && !turningOn && 'Are you sure you want to turn off public demo access?'}
         </h2>
 
-        <div id="public-demo-text" className="space-y-3 px-5 py-4 text-sm text-gray-700">
-          {loading && <p role="status">Checking whether {orgName} has patients…</p>}
+        <div id="public-demo-text" aria-live="polite" className="space-y-3 px-5 py-4 text-sm text-gray-700">
+          {loading && <p>Checking whether {orgName} has patients…</p>}
+
+          {alreadyDone && (
+            <p>Someone changed it after you opened this page, which now shows the current settings.</p>
+          )}
 
           {refused && (
             <p>
@@ -94,7 +130,7 @@ export default function PublicDemoDialog({
             </p>
           )}
 
-          {!loading && !refused && turningOn && (
+          {!loading && asking && turningOn && (
             <>
               <p>This is only for a demo with sample patients. Never use it for real patients.</p>
               <ul className="list-disc space-y-1 pl-5">
@@ -112,7 +148,7 @@ export default function PublicDemoDialog({
             </>
           )}
 
-          {!loading && !turningOn && (
+          {!loading && asking && !turningOn && (
             <>
               {change === 'patient-only' && (
                 <p>
@@ -155,9 +191,9 @@ export default function PublicDemoDialog({
             onClick={onCancel}
             className="rounded border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50"
           >
-            {refused ? 'Close' : 'Cancel'}
+            {asking ? 'Cancel' : 'Close'}
           </button>
-          {!refused && (
+          {asking && (
             <button
               type="button"
               disabled={loading}

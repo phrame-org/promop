@@ -539,6 +539,10 @@ export default function OrgDetail({ slug, isStaff, onBack }: OrgDetailProps) {
           orgName={org.name}
           change={demoChange}
           patientSignupOn={allowsPatientOnlySignup}
+          onRead={(settings) => {
+            setAllowsPatientSignup(settings.allows_patient_signup);
+            setAllowsPatientOnlySignup(settings.allows_patient_only_signup);
+          }}
           onCancel={() => setDemoChange(null)}
           onConfirm={confirmDemoChange}
         />
